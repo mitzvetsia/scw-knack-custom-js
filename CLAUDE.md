@@ -792,7 +792,7 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   made at only two moments — 11.04 [75] at a Knack 2 greenlight, and "CONVERT | SOW -> Install" (scenario 4837766)
   [75] at a Knack 1 → 2 conversion. Polyguard was greenlit on Knack 1 (quote 20260401-8111, acceptance #1313, June
   2026) and was still unconverted while SW1890CO was drafted, issued (10/06, re-issued 11/03) and signed (11/20):
-  **nothing stopped a change order on an unconverted project** (the page now does — the next note but one), and nothing Knack 2 existed under it. It was converted
+  **nothing stopped a change order on an unconverted project** (the page now refuses it: the next note), and nothing Knack 2 existed under it. It was converted
   on 11/23 (ClickUp: "Converted to Knack 2.0 on 11/23/2026"). **The conversion runs once PER ACCEPTANCE RECORD**:
   [125] "find Acceptance record" matches ANY of `field_932` is the project / `field_934` contains the K1 quote and
   nothing limits it to one, so each bundle drives [75] closeout, [8] install items (the same new SOW's lines each
