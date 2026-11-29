@@ -787,6 +787,22 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   doubles; no Xero invoice or 11.06 run exists for it) — it creates a Xero invoice (CO total $32,643 before tax), the
   install records and the equipment order, so it needs Micah's go-ahead. Rule: never hang a scenario's main line on a
   search for an optional record; put it on a side route with a "found one" filter.
+- **Why that project had no closeout record, and what the K1 → K2 conversion does to a project with several
+  acceptances (2026-11-29, read off Make + ClickUp)**: a closeout record (object_132, project link `field_2893`) is
+  made at only two moments — 11.04 [75] at a Knack 2 greenlight, and "CONVERT | SOW -> Install" (scenario 4837766)
+  [75] at a Knack 1 → 2 conversion. Polyguard was greenlit on Knack 1 (quote 20260401-8111, acceptance #1313, June
+  2026) and was still unconverted while SW1890CO was drafted, issued (10/06, re-issued 11/03) and signed (11/20):
+  **nothing stops a change order on an unconverted project**, and nothing Knack 2 existed under it. It was converted
+  on 11/23 (ClickUp: "Converted to Knack 2.0 on 11/23/2026"). **The conversion runs once PER ACCEPTANCE RECORD**:
+  [125] "find Acceptance record" matches ANY of `field_932` is the project / `field_934` contains the K1 quote and
+  nothing limits it to one, so each bundle drives [75] closeout, [8] install items (the same new SOW's lines each
+  time), [42] questionnaire, [91] 11.05 and [133] (`field_2766` = true). Polyguard had 3 acceptances (#1313 base,
+  #1496 and #1556 = the two issues of SW1890CO) → closeouts #200–#202, 168 install items (56 × 3), 3 questionnaires,
+  11.05 three times, and the superseded 10/06 CO acceptance marked signed. Two of the other three conversions Make
+  still shows did the same: 11/19 project 39349107809 (acceptances #1179 / #1187 → 68 = 34 × 2) and 11/20 Glenn
+  Heights 38741616945 (#1180 / #1188, two K1 acceptances of one quote → 112 = 56 × 2); 10/30 had one acceptance and
+  ran once. NOT fixed and NOT cleaned up: which acceptance is "the" one when a project has two is Micah's call.
+  13.06b's closeout lookup now finds 3 on Polyguard and links the CO acceptance to each (its side route).
 - **No-signature approvals are settled paperwork (2026-10-30)**: the acceptance card's accordion tally
   (`acceptance-card.js` `rollup`, both the ops view_3914 and the sub view_4066 loops) counted every row whose
   `field_2766` was No as "awaiting signature", so two COs authorized as not billable kept the deploy page's
