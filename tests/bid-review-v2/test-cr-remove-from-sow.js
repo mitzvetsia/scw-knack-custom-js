@@ -67,7 +67,9 @@ const v1 = window.SCW.bidReview;
 const toasts = []; v1.renderToast = (m, t) => toasts.push([t, m]); v1.rerender = () => {};
 load('bid-review/change-requests.js');
 const cr = v1.changeRequests;
-Object.assign(cr._unlink, { gapMs: 0, baseMs: 1, jitterMs: 0, attempts: 3 });
+Object.assign(cr._unlink, { gapMs: 0, baseMs: 1, jitterMs: 0, attempts: 3, secondPassMs: 5 });
+let refreshes = 0; v1.refresh = () => { refreshes++; };
+const notice = () => document.getElementById('scw-bid-cr-unlink-notice');
 
 let fails = 0;
 function check(label, got, want) {
@@ -176,6 +178,24 @@ const lastToast = () => toasts[toasts.length - 1];
   check('a permanent 4xx is not retried; no cascade event; the toast names the item, the status and the SOW, and asks for the worksheet',
     [bodies('PUT').length, triggers.filter(t => t.name === 'knack-cell-update.view_3921').length, lastToast()],
     [2, 0, ['error', 'Could not remove C-003 (HTTP 403) from SOW 1589 — take them off on the worksheet.']]);
+  // The toast is gone in seconds; the notice stays, says why, and can re-send.
+  check('a failure also leaves a notice that stays: the count, the item and its SOW, the reason in plain words, three buttons (primary last)',
+    [!!notice(), txt(notice().querySelector('.scw-cr-un__head')), txt(notice().querySelector('.scw-cr-un__item')), txt(notice().querySelector('.scw-cr-un__why')),
+     Array.from(notice().querySelectorAll('.scw-cr-un__btn')).map(b => b.textContent)],
+    [true, '1 item was NOT removed from the SOW', 'C-003 · SOW 1589',
+     'Knack refused the write (HTTP 403): this login or this page is not allowed to change the item, or the session has expired.', ['Close', 'Copy details', 'Try again']]);
+  check('the last run is kept for the console', [cr.lastUnlinkReport().groups[0].results[0].status, cr.lastUnlinkReport().groups[0].results[0].step], [403, 'write']);
+  reqs.length = 0; toasts.length = 0; refreshes = 0;
+  notice().querySelector('[data-scw-cr-un="retry"]').click();
+  await sleep(10);
+  check('Try again re-reads only the failed item; the button says so and is off meanwhile',
+    [bodies('GET').map(b => b.url), notice().querySelector('[data-scw-cr-un="retry"]').disabled, notice().querySelector('[data-scw-cr-un="retry"]').textContent], [['li3'], true, 'Trying again…']);
+  last('GET', /li3/).success(items.li3);
+  await sleep(10);
+  last('PUT', /li3/).success(Object.assign({}, items.li3, { field_2154_raw: [{ id: SOW_B, identifier: '1628' }] }));
+  await sleep(10);
+  check('the retry lands: the notice comes down, the toast reports the removal, the grids are re-read once',
+    [!!notice(), lastToast(), refreshes], [false, ['success', 'Removed 1 item from SOW 1589.'], 1]);
 
   // ── one package, removals ticked on two SOW tabs: each unlink goes to ITS SOW ─────────────────
   // (the pending package is keyed by the bid alone; before 2026-10-29 every flagged removal went to
@@ -259,7 +279,7 @@ const lastToast = () => toasts[toasts.length - 1];
   const res2 = await (async () => {
     const p = cr.removeItemsFromSow([{ sowItemId: 'li1', displayLabel: 'C-001' }, { sowItemId: 'li4', displayLabel: 'MB-001' }], SOW_A);
     await sleep(5); last('GET', /li1/).success(items.li1); last('GET', /li4/).success(items.li4);
-    await sleep(5); last('PUT', /li1/).success(items.li1); last('PUT', /li4/).success(items.li4);
+    await sleep(5); last('PUT', /li1/).success(Object.assign({}, items.li1, { field_2154_raw: [{ id: SOW_B }] })); last('PUT', /li4/).success(Object.assign({}, items.li4, { field_2154_raw: [{ id: SOW_B }] }));
     return p;
   })();
   check('parent + accessory in one batch: neither result is flagged', res2.map(r => [r.itemId, r.ok, r.followsParent]), [['li1', true, ''], ['li4', true, '']]);
@@ -326,7 +346,8 @@ const lastToast = () => toasts[toasts.length - 1];
   await sleep(10);
   check('a wrapped PUT reply feeds the cell-update with the record', triggers.filter(t => t.name === 'knack-cell-update.view_3921').map(t => [t.args[1].id, t.args[1].field_2154_raw.map(r => r.id)]), [['li3', [SOW_B]]]);
   check('… and the toast reports the removal', lastToast(), ['success', 'Removed 1 item from SOW 1589.']);
-  // A reply that carries no SOW field at all is never "already off": reported, no PUT.
+  // A reply that carries no SOW field at all is never "already off": the write is made from the SOW list
+  // the page has loaded (what the tray's "+ Add to this SOW" writes from); with neither, it is reported.
   openRemove('bid5', 'li5', 'C-005');
   q('[data-scw-cr-remove-sow]').checked = true; q('.scw-bid-cr-modal__btn--remove').click();
   reqs.length = 0; toasts.length = 0; logs.length = 0;
@@ -335,9 +356,92 @@ const lastToast = () => toasts[toasts.length - 1];
   await sleep(10);
   last('GET', /li5/).success({ id: 'li5', field_1950: 'C-005' });
   await sleep(10);
-  check('a reply without the SOW field: no PUT, an error toast, a console warning naming the field and the view',
-    [bodies('PUT').length, lastToast(), logs.some(l => l[0] === 'warn' && /C-005 — the read-back carries no field_2154 \(is it a column on view_3921\?\)/.test(l[1]))],
-    [0, ['error', 'Could not remove C-005 (its SOW list could not be read) from SOW 1589 — take them off on the worksheet.'], true]);
+  check('a reply without the SOW field: the PUT is made from the loaded grid\'s list; a console warning names the field and the view',
+    [bodies('PUT').map(b => [b.url, b.body.field_2154]), logs.some(l => l[0] === 'warn' && /C-005 — the read-back carries no field_2154 \(is it a column on view_3921\?\) — writing from the SOW list this page has loaded/.test(l[1]))],
+    [[['li5', [SOW_B]]], true]);
+  last('PUT', /li5/).success({ record: { id: 'li5' } });     // a reply that cannot confirm it
+  await sleep(10);
+  check('… a reply that carries no SOW field cannot contradict the write: reported as removed, flagged unverified',
+    [lastToast(), cr.lastUnlinkReport().groups[0].results[0].verified, cr.lastUnlinkReport().groups[0].results[0].source], [['success', 'Removed 1 item from SOW 1589.'], false, 'grid']);
+  // Not loaded on the page either: nothing to write from.
+  reqs.length = 0; toasts.length = 0; logs.length = 0;
+  let resU = await (async () => { const p = cr.removeItemsFromSow([{ sowItemId: 'ghost', displayLabel: 'G-001' }], SOW_A); await sleep(5); last('GET').success({ id: 'ghost' }); return p; })();
+  check('no SOW field in the reply and the item not loaded: no PUT, reported as unreadable',
+    [bodies('PUT').length, resU.map(r => [r.ok, r.unreadable, r.step])], [0, [[false, true, 'read']]]);
+
+  // ── a reply with only the formatted cell (no _raw): the ids are read off the connection spans ──
+  // (read as "no SOWs", that reply ended "already off — nothing to write")
+  reqs.length = 0;
+  let resF = await (async () => {
+    const p = cr.removeItemsFromSow([{ sowItemId: 'li2', displayLabel: 'C-002' }], SOW_A);
+    await sleep(5); last('GET').success({ id: 'li2', field_2154: '<span class="' + SOW_A + '" data-kn="connection-value">1589</span>' });
+    await sleep(5); last('PUT').success({ record: { id: 'li2', field_2154: '', field_2154_raw: [] } });
+    return p;
+  })();
+  check('formatted-only reply: the SOW is found and written off', [bodies('PUT').map(b => [b.url, b.body.field_2154]), resF.map(r => [r.ok, !!r.noop, r.verified])], [[['li2', []]], [[true, false, true]]]);
+
+  // ── the read-back is refused: the write is made from the loaded grid's list ───────────────────
+  reqs.length = 0; logs.length = 0;
+  let resG = await (async () => {
+    const p = cr.removeItemsFromSow([{ sowItemId: 'li1', displayLabel: 'C-001' }], SOW_A);
+    await sleep(5); last('GET').error({ status: 404 });
+    await sleep(5); last('PUT').success(Object.assign({}, items.li1, { field_2154_raw: [{ id: SOW_B }] }));
+    return p;
+  })();
+  check('a refused read is not the end: one GET, the PUT from the grid\'s list, ok',
+    [bodies('GET').length, bodies('PUT').map(b => [b.url, b.body.field_2154]), resG.map(r => [r.ok, r.source])], [1, [['li1', [SOW_B]]], [[true, 'grid']]]);
+
+  // ── a 200 that changed nothing is NOT a removal ───────────────────────────────────────────────
+  openRemove('bid3', 'li3', 'C-003');
+  q('[data-scw-cr-remove-sow]').checked = true; q('.scw-bid-cr-modal__btn--remove').click();
+  reqs.length = 0; toasts.length = 0; triggers.length = 0;
+  cr.submitForPackage('pkgA', { silent: true });
+  reqs[0].success({ success: true });
+  await sleep(10);
+  last('GET', /li3/).success(items.li3);
+  await sleep(10);
+  last('PUT', /li3/).success({ record: items.li3 });         // Knack answers 200, the record still lists 1589
+  await sleep(10);
+  check('the reply still lists the SOW: reported as not applied, no cascade event, the notice says what to check',
+    [lastToast(), triggers.filter(t => t.name === 'knack-cell-update.view_3921').length, txt(notice().querySelector('.scw-cr-un__why'))],
+    [['error', 'Could not remove C-003 (Knack answered the write but the item is still on the SOW) from SOW 1589 — take them off on the worksheet.'], 0,
+     'Knack answered the write but the item is still on the SOW. The SOW column may not be editable on this page’s line-item grid.']);
+  notice().querySelector('[data-scw-cr-un="close"]').click();
+  check('Close takes the notice down', !!notice(), false);
+
+  // ── Knack's own words reach the notice ────────────────────────────────────────────────────────
+  openRemove('bid3', 'li3', 'C-003');
+  q('[data-scw-cr-remove-sow]').checked = true; q('.scw-bid-cr-modal__btn--remove').click();
+  reqs.length = 0; toasts.length = 0;
+  cr.submitForPackage('pkgA', { silent: true });
+  reqs[0].success({ success: true });
+  await sleep(10);
+  last('GET', /li3/).success(items.li3);
+  await sleep(10);
+  last('PUT', /li3/).error({ status: 400, responseText: JSON.stringify({ errors: [{ field: 'field_2240', message: 'LABEL_drop prefix is required.' }] }) });
+  await sleep(10);
+  check('a 400 with Knack\'s message: the notice quotes it',
+    txt(notice().querySelector('.scw-cr-un__why')), 'Knack refused the write (HTTP 400). Knack says: “LABEL_drop prefix is required.”');
+  notice().querySelector('[data-scw-cr-un="close"]').click();
+
+  // ── busy (429) through every retry: one more pass later, which lands ──────────────────────────
+  openRemove('bid3', 'li3', 'C-003');
+  q('[data-scw-cr-remove-sow]').checked = true; q('.scw-bid-cr-modal__btn--remove').click();
+  reqs.length = 0; toasts.length = 0; logs.length = 0;
+  cr.submitForPackage('pkgA', { silent: true });
+  reqs[0].success({ success: true });
+  await sleep(10);
+  last('GET', /li3/).success(items.li3);
+  await sleep(10);
+  for (let k = 0; k < 3; k++) { last('PUT', /li3/).error({ status: 429 }); await sleep(12); }
+  check('three 429s use up the retries; a second pass is announced and re-reads the item',
+    [bodies('PUT').length, logs.some(l => /1 item\(s\) hit a busy or dropped request — one more pass/.test(l[1])), bodies('GET').length], [3, true, 2]);
+  last('GET', /li3/).success(items.li3);
+  await sleep(10);
+  last('PUT', /li3/).success(Object.assign({}, items.li3, { field_2154_raw: [{ id: SOW_B, identifier: '1628' }] }));
+  await sleep(10);
+  check('the second pass lands: a success toast, no notice, the result marked as a second pass',
+    [lastToast(), !!notice(), cr.lastUnlinkReport().groups[0].results[0].secondPass], [['success', 'Removed 1 item from SOW 1589.'], false, true]);
 
   console.log(fails ? 'RESULT: ' + fails + ' failed' : 'RESULT: all passed');
   process.exit(fails ? 1 : 0);

@@ -1497,6 +1497,25 @@ Make, not on the sub's acceptance (decided 2026-10-22):
   the view, and nothing is written. The tray's "+ Add to this SOW" (`sow-item-tray.js addToSow`) reads the set
   off the loaded model and only PUTs, which is why adding always worked while removing did not. Rule: every
   view-scoped GET / PUT reply goes through an `.record` unwrap before a field is read off it.
+- **A failed SOW unlink now stays on screen and says why (2026-11-29 — Michael, Slack: "the items remain on the
+  SoW. I saw a fleeting error message — too quick to screen capture")**. Read off Make: on 2026-11-25 Lee sent
+  two requests on bid 467 / SOW 2027 with the box ticked (8 switches 14:42:20 UTC, 5 more 14:43:23), 07.04 ran
+  clean both times, 06.02 / 06.04 did not run afterwards, so nothing put the items back — the page's own writes
+  did not land, and its only report was the 4 s toast (`CFG.toastDuration`). **The cause is NOT known** (no
+  record of those writes exists): ruled out — the SOW column is editable on view_3921, the 8 switches were on
+  the project and on SOW 2027 only (06.02 [89] created them 11-18, so the write was "clear the SOW"); the same
+  morning's 02.02 notification was product changes on another project (K-Bin Plant B). Unproven suspects: Knack
+  refusing requests for arriving too fast (each post-submit refresh re-reads every grid at once while the
+  unlinks run), or Knack refusing that one write. `change-requests.js` now: `showUnlinkFailures` — a notice that
+  stays until closed (each item · its SOW · the step that failed · HTTP status · Knack's own words via
+  `knackErrText`; `Close | Copy details | Try again`, the retry re-sends only the failed items);
+  `sowIdsIn(rec)` reads `_raw`, else the ids off the formatted cell's connection spans (a reply with no `_raw`
+  used to end "already off"); the read falls back to the SOW list the page has loaded when the read-back is
+  refused or carries no SOW field (what the tray's add has always written from); "removed" is said only when the
+  write's reply no longer lists the SOW (`notApplied` otherwise — a 200 that changed nothing); a busy / dropped
+  request gets one more pass `UNLINK.secondPassMs` (6 s) later (`runUnlinkGroup`); the five scheduled post-submit
+  refreshes skip while unlinks are in flight (`_unlinkBusy`). `changeRequests.lastUnlinkReport()` = the last run,
+  for the console. **Next report: ask for the notice's "Copy details" text** — it names the cause.
 - Test: `tests/bid-review-v2/test-cr-remove-from-sow.js` (drives the real module: the box + hints incl. the
   accessory sentence, the card / payload / HTML / text, the per-SOW plan, the 2-wide GET → PUT queue per
   group, the cell-update dispatch, the status-0 webhook, a 500 retry, a 403 report, two SOW tabs on one
