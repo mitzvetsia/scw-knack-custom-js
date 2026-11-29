@@ -770,6 +770,23 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   (docs/change-orders.md fix #2: 00.00 writes Accepted before calling 13.06b; stored incomplete executions +
   a failure notification on 13.06b; the Known Issue #24 repair on 13.06b module 73). Tests:
   `tests/deploy-page/test-co-status-drift.js`, `tests/change-orders/test-co-status-drift-strip.js`.
+- **A signed CO on a project with no closeout record did nothing (2026-11-29 — Lee: "SW1890CO was signed on the
+  20th and we got no notification, and no equipment order was generated")**: 13.06b ran 2 s after the signature and
+  stopped after 7 operations with status success. Its main line was [13] → [167] search INSTALL_closeout (object_132,
+  `field_2893` = the project) → [168] update closeout (filter `167.__IMTINDEX__ <= 1`) → [15] → [331] → … → router
+  [54]. Knack's search emits ONE bundle `{ __IMTLENGTH__: 0 }` on no match; it has no `__IMTINDEX__`, so the filter
+  stopped the only bundle and everything behind it: [15] acceptance, [331] CO Accepted, invoicing, install records,
+  the Slack / ClickUp notice and [330] → 11.06 equipment order. No error, no incomplete execution, no alert. The
+  closeout record is made by 11.04 [75] at greenlight; project `69cd29073966ea2b260ca262` (Polyguard, created
+  2026-04-01) has none. The e-sign receiver had already set `field_2766` + the signed PDF, so the CO read "Signed ·
+  status not updated" (the drift flag above). **Patched live 2026-11-29 through the Make connector** (`scenario_patch`,
+  two `module_move`s): [167] → [168] are now route 4 of router [54] ([168] filter `167.id` exists) and [15] follows
+  [13]. The DISABLED route's [135] (trigger 11.05) still maps `{{167.id}}`, which no longer resolves from there — fix
+  that mapping before ever enabling it. Make keeps about a month of runs: 10-27 → 11-29 shows this as the only run
+  that stopped there. Recovery = replay execution `8b6d3a4ce6a94571aa35f0b568de7134` (it wrote nothing, so nothing
+  doubles; no Xero invoice or 11.06 run exists for it) — it creates a Xero invoice (CO total $32,643 before tax), the
+  install records and the equipment order, so it needs Micah's go-ahead. Rule: never hang a scenario's main line on a
+  search for an optional record; put it on a side route with a "found one" filter.
 - **No-signature approvals are settled paperwork (2026-10-30)**: the acceptance card's accordion tally
   (`acceptance-card.js` `rollup`, both the ops view_3914 and the sub view_4066 loops) counted every row whose
   `field_2766` was No as "awaiting signature", so two COs authorized as not billable kept the deploy page's
