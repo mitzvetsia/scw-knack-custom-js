@@ -1399,6 +1399,50 @@
     return projectZipBlockReason() || publishFinalBlockReason();
   }
 
+  // ── Change orders need a deployment (2026-11-29) ─────────────────────
+  // A CO changes the project's deployment records; a project accepted on
+  // Knack 1 and not converted yet has none (co-deployment-guard.js reads the
+  // CO page's install-items grid through that page's address — this page has
+  // no such grid). ONLY a definite "none" locks Issue / Approve without
+  // signature; an unread or unknown answer leaves them as they were.
+  var CO_DEPLOY_STEPS = { 'issue-change-order': true, 'approve-without-signature': true };
+  var _coDeployChecking = '';
+  function coDeploymentBlockReason() {
+    var g = window.SCW && SCW.coDeployment;
+    if (!g || typeof g.cached !== 'function') return '';
+    var id = getSourceRecordId();
+    var r = id ? g.cached(id) : null;
+    return (r && r.state === 'none') ? g.reason() : '';
+  }
+  function scheduleCoDeploymentCheck() {
+    var g = window.SCW && SCW.coDeployment;
+    if (!g || typeof g.check !== 'function') return;
+    var id = getSourceRecordId();
+    if (!id || g.cached(id) || _coDeployChecking === id) return;
+    _coDeployChecking = id;
+    g.check(id, function (res) {
+      _coDeployChecking = '';
+      if (res && res.state === 'none') render();
+    });
+  }
+  function buildCoDeployNotice() {
+    var reason = coDeploymentBlockReason();
+    if (!reason) return null;
+    var el = document.createElement('div');
+    el.className = 'scw-ops-zip-warn';
+    el.setAttribute('data-scw-ops-co-nodeploy', '');
+    el.setAttribute('style', 'display:flex;gap:8px;align-items:flex-start;margin:6px 0 10px;' +
+      'padding:8px 10px;border:1px solid #fcd34d;border-radius:8px;background:#fffbeb;' +
+      'color:#78350f;font-size:12.5px;line-height:1.4;');
+    el.innerHTML =
+      '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#b45309" stroke-width="2" ' +
+      'stroke-linecap="round" stroke-linejoin="round" style="flex:0 0 auto;margin-top:2px" aria-hidden="true">' +
+      '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>' +
+      '<line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>' +
+      '<span><b style="color:#92400e">Issue is locked.</b> ' + escHtml(reason) + '</span>';
+    return el;
+  }
+
   /** The amber line under the stepper title while the zip is missing. */
   function buildZipNotice() {
     var reason = projectZipBlockReason();
@@ -3210,6 +3254,12 @@
       var gateReason = finalGateReason();
       if (gateReason) { alert('Can’t publish as final yet.\n\n' + gateReason); return; }
     }
+    // A change order needs a deployment to change (never a client-side
+    // guess: only a read that found zero deployment records refuses).
+    if (CO_DEPLOY_STEPS[step.id]) {
+      var coReason = coDeploymentBlockReason();
+      if (coReason) { alert('Can’t issue this change order yet.\n\n' + coReason); return; }
+    }
 
     // Mark Ready: say WHICH gesture this is. When a survey request is
     // armed (Pending Validation REQ on this SOW), validating ALSO sends
@@ -3511,6 +3561,11 @@
       var subBidPanel = buildSubBidPanel();
       if (subBidPanel) block.appendChild(subBidPanel);
       scheduleAutoRecheck();
+    } else {
+      // A CO on a project with no deployment records cannot be issued.
+      var coNotice = buildCoDeployNotice();
+      if (coNotice) block.appendChild(coNotice);
+      scheduleCoDeploymentCheck();
     }
 
     // Render every step in fixed order. Three possible states per step:
@@ -3530,6 +3585,10 @@
       var gateReason = '';
       if (!completed && available && step.id === 'publish-final') {
         gateReason = finalGateReason();
+        if (gateReason) available = false;
+      }
+      if (!completed && available && coMode && CO_DEPLOY_STEPS[step.id]) {
+        gateReason = coDeploymentBlockReason();
         if (gateReason) available = false;
       }
       var locked    = !completed && !available;
@@ -3618,6 +3677,9 @@
     recheck: recheckSource,
     // The project-address zip lock on Publish Final ('' = not locked).
     zipBlockReason: projectZipBlockReason,
+    // The no-deployment lock on Issue CO / Approve without signature
+    // ('' = not locked; reads the last SCW.coDeployment.check result).
+    coDeploymentBlockReason: coDeploymentBlockReason,
     // Pending survey requests Mark Ready would send (tooling, tests).
     armedSurveyCount: armedSurveyCount,
     setRecheckDelay: function (ms) { RECHECK_DELAY_MS = Number(ms) || RECHECK_DELAY_MS; },

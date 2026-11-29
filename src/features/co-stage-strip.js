@@ -1245,6 +1245,47 @@
       '</div>';
     }
 
+    // ── No deployment on the project (2026-11-29) ───────────────────────
+    // A CO changes the project's deployment records (INSTALL_line items). A
+    // project accepted on Knack 1 and not converted yet has none — the
+    // install-items grid on this page (co-deployment-guard.js, view_4086) is
+    // rendered and empty — and a CO on it has nothing to change: SW1890CO was
+    // sent, issued and signed that way. Ops only; 'unknown' never blocks.
+    function noDeployment() {
+      if (!IS_OPS) return false;
+      var g = window.SCW && SCW.coDeployment;
+      if (!g || typeof g.onPage !== 'function') return false;
+      try { return g.onPage().state === 'none'; } catch (e) { return false; }
+    }
+    function noDeployReason() {
+      var g = window.SCW && SCW.coDeployment;
+      return (g && typeof g.reason === 'function') ? g.reason()
+        : 'This project has no deployment records yet. Convert the project first.';
+    }
+    // `cur` = the stage the CO stands on: before Issue the verbs are replaced;
+    // once issued the notice says what to do before the client signs.
+    function noDeployNoteHtml(cur) {
+      var tail = cur === 3
+        ? ' This change order is already out for signature: convert the project before the ' +
+          'client signs, or reopen the change order.'
+        : cur === 1
+          ? ' Recall it from the sub until the project is converted.'
+          : ' It cannot be sent to the sub, issued or authorized until then.';
+      return '<div class="scw-co-stage-drift" data-scw-co-nodeploy>' +
+        '<div class="scw-co-stage-drift-title">No deployment records on this project</div>' +
+        '<div class="scw-co-stage-drift-body">' + esc(noDeployReason()) + esc(tail) + '</div>' +
+      '</div>';
+    }
+    // The click-side twin of the notice: a verb that moves the CO forward is
+    // refused while the project has no deployment (the notice may not have
+    // been on screen yet when the grid arrived late).
+    function guardDeployment() {
+      if (!noDeployment()) return true;
+      alert('This change order can\u2019t move forward yet.\n\n' + noDeployReason());
+      render();
+      return false;
+    }
+
     // Raw-only record snapshot — the exact rule proposal-pdf-export.js
     // stripNonRawFields applies to the preview page's publish payload:
     // drop every `field_xxx` (and dotted projection) that has a `_raw`
@@ -1678,6 +1719,10 @@
       var s = String(status || '').toLowerCase();
       var dr = acceptanceDrift();
       if (dr) return driftNoteHtml(dr);
+      // No deployment on the project: Draft / Ops Review lose their verbs;
+      // Sub Pricing and Issued keep the way back (Recall / Reopen).
+      var nd = noDeployment();
+      if (nd && (cur === 0 || cur === 2)) return noDeployNoteHtml(cur);
       if (cur === 0) {
         return '<button type="button" class="scw-co-stage-btn scw-co-stage-btn--primary" ' +
           'data-scw-co-act="send">Send to Sub</button>' +
@@ -1697,7 +1742,8 @@
           esc(waitingCopy()) + '</span>' +
           '<button type="button" class="scw-co-stage-btn scw-co-stage-btn--secondary" ' +
           'data-scw-co-act="recall">Recall from Sub</button>' +
-          '<span class="scw-co-stage-note">Recalling closes the sub’s pricing window and unlocks editing here.</span>';
+          '<span class="scw-co-stage-note">Recalling closes the sub’s pricing window and unlocks editing here.</span>' +
+          (nd ? noDeployNoteHtml(1) : '');
         // Nudge sub — shelved 2026-07-14 (nice-to-have; wire later). The
         // 'nudge' handler + webhook mode:'nudge' contract stay in place:
         // + '<button type="button" class="scw-co-stage-btn scw-co-stage-btn--secondary" '
@@ -1736,7 +1782,8 @@
         // proposal + a NEW e-sign agreement).
         return '<span class="scw-co-stage-note">' + copy + '</span>' +
           '<button type="button" class="scw-co-stage-btn scw-co-stage-btn--secondary" ' +
-          'data-scw-co-act="reopen">Reopen for Changes</button>';
+          'data-scw-co-act="reopen">Reopen for Changes</button>' +
+          (nd ? noDeployNoteHtml(3) : '');
       }
       if (cur === 4) {
         var nsig = noSignature();
@@ -1805,6 +1852,10 @@
             if (act === 'sub-submit') submitToScw();
             return;
           }
+          // Forward verbs need a deployment to change (the ways back —
+          // recall, send back, reopen — are never refused).
+          if ((act === 'send' || act === 'skip' || act === 'preview-issue' ||
+               act === 'nb-authorize') && !guardDeployment()) return;
           if (act === 'send')          sendToSub();
           if (act === 'skip')          skipSubPricing();
           if (act === 'nudge')         nudgeSub();
@@ -1936,6 +1987,11 @@
       if (STATUS_VIEW) SCW.onViewRender(STATUS_VIEW, soon, EVENT_NS);
       if (DEP.PUBLISHED_VIEW) SCW.onViewRender(DEP.PUBLISHED_VIEW, soon, EVENT_NS);
       if (IS_OPS && ACC.view) SCW.onViewRender(ACC.view, soon, EVENT_NS);
+      // The install-items grid decides the no-deployment notice; it can
+      // render after the header form.
+      if (IS_OPS && SCW.coDeployment && SCW.coDeployment.CONFIG) {
+        SCW.onViewRender(SCW.coDeployment.CONFIG.installView, soon, EVENT_NS);
+      }
     }
     // The published-proposals source grid is data-only — keep it out of
     // sight (display:none keeps the DOM + model readable).
@@ -1976,7 +2032,10 @@
       getAcceptance: acceptanceInfo,
       // { signed, noSignature, notBillable } or null — accepted on the
       // acceptance, not yet Accepted on the SOW (ops only).
-      getAcceptanceDrift: acceptanceDrift
+      getAcceptanceDrift: acceptanceDrift,
+      // true when the project has no deployment records (ops only) — the
+      // forward verbs are replaced by the notice.
+      hasNoDeployment: noDeployment
     };
   }
 

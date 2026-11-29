@@ -792,7 +792,7 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   made at only two moments — 11.04 [75] at a Knack 2 greenlight, and "CONVERT | SOW -> Install" (scenario 4837766)
   [75] at a Knack 1 → 2 conversion. Polyguard was greenlit on Knack 1 (quote 20260401-8111, acceptance #1313, June
   2026) and was still unconverted while SW1890CO was drafted, issued (10/06, re-issued 11/03) and signed (11/20):
-  **nothing stops a change order on an unconverted project**, and nothing Knack 2 existed under it. It was converted
+  **nothing stopped a change order on an unconverted project** (the page now does — the next note but one), and nothing Knack 2 existed under it. It was converted
   on 11/23 (ClickUp: "Converted to Knack 2.0 on 11/23/2026"). **The conversion runs once PER ACCEPTANCE RECORD**:
   [125] "find Acceptance record" matches ANY of `field_932` is the project / `field_934` contains the K1 quote and
   nothing limits it to one, so each bundle drives [75] closeout, [8] install items (the same new SOW's lines each
@@ -803,6 +803,44 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   Heights 38741616945 (#1180 / #1188, two K1 acceptances of one quote → 112 = 56 × 2); 10/30 had one acceptance and
   ran once. NOT fixed and NOT cleaned up: which acceptance is "the" one when a project has two is Micah's call.
   13.06b's closeout lookup now finds 3 on Polyguard and links the CO acceptance to each (its side route).
+- **A change order needs a deployment (2026-11-29) — `co-deployment-guard.js`**: Micah: "Agreed on blocking issuing a change
+  order if the project hasn't been converted, but how can we definitely see that?" Nothing on the project record says
+  converted: neither conversion scenario writes a flag, and `field_2982` / `field_2983` (greenlit SOW / proposal) are set
+  only by 11.04 at a Knack 2 greenlight. The definite signal is the records a change order acts on: **the project has no
+  INSTALL_line items** (both 11.04 and the conversion create them). `SCW.coDeployment.onPage()` reads view_4086, the
+  "WHAT WE'RE INSTALLING" grid on Edit-Change-Order (Projects → Project Dashboard → DEPLOY → Create Change Order →
+  Edit-Change-Order): every install item on the CO's project, no filter — `none` only when the grid has rendered and is
+  empty. `check(coSowId, cb)` answers from any page by reading that grid through the CO page's address
+  (`…/scenes/scene_1362/views/view_4086/records?…&edit-change-order_id=<coSowId>`), with a CONTROL read of the CO's own
+  lines (view_4079) on the same address: a wrong page crumb returns an empty list, so zero install items counts only when
+  the control found lines. Only `none` blocks; `unknown` never does. `co-stage-strip.js`: Draft and Ops Review lose their
+  verbs to an amber notice, Sub Pricing keeps Recall, Issued keeps Reopen, and Send to Sub / Skip / Preview & Issue /
+  Authorize are refused on a click (`SCW.coStage.hasNoDeployment()`). `ops-stepper.js` (preview page): "Issue Change
+  Order" and "Approve without client signature" lock with the reason and an amber line (`coDeploymentBlockReason`);
+  "Publish CO Preview" stays free. NOT verified live (the cross-page read is the proven view_4166 pattern, not this grid).
+  A browser-side block: Make 13.03 does not check. Tests: `tests/change-orders/test-co-deployment-guard.js`,
+  `tests/misc/test-ops-stepper-co-deployment.js`.
+- **Which acceptance the conversion should use (2026-11-29, NOT built)**: Micah: "we actually need to use the one that has
+  whatever invoice connection or agreement connection was paid." A Knack 1 acceptance stores neither: `field_2765` /
+  `field_2766` / `field_2767` are blank on them (the K1 flow never wrote them), `field_2758` (Xero invoice id) is blank,
+  and its project link `field_932` is junk (#1313 named "Pour Taproom Asheville", the Glenn Heights four name a deleted
+  record) — the conversion finds them through the quote, `field_934`. What they do carry: `field_1843` the eSignatures
+  contract id and `field_1847` the Xero online-invoice link. **The agreement's status in eSignatures settled all three
+  projects**: Heritage Park #1180 withdrawn / #1188 signed 11/24/2025; All Abilities Park #1179 withdrawn / #1187 signed
+  11/24/2025 (the city accepted both quotes on 11/14 and again on 11/21); Polyguard #1313 signed 6/25/2026, and its
+  other two (#1496 never signed, #1556 signed 11/20) are CHANGE ORDER acceptances (`field_2755` set), matched only
+  through the project. Proposed rule for [125]: only acceptances whose `field_934` is the quote being converted and
+  whose `field_2755` is empty; of those, the one whose agreement is signed; a paid Xero invoice as the tie-break;
+  not exactly one → stop and tell Ops, create nothing. Paid status was NOT checked (the Xero connector was signed out).
+- **Cleaning up the three converted projects (2026-11-29, approved, NOT run)**: every record each pass made was read off
+  the Make runs (348 duplicates: 202 install items, 130 empty photo slots, 8 file requirements, 4 closeouts, 4
+  questionnaires). Each pass re-pointed the project's existing photos (`field_2849`) and files (`field_2850`) at ITS OWN
+  records, so the LAST pass is the complete set — keep it, delete the earlier passes. On the two Glenn Heights projects
+  the last pass is the signed acceptance. On Polyguard it is the CO acceptance #1556, so the kept set (56 install items,
+  closeout #202, the questionnaire, 7 file records) must be re-linked to #1313. Delete by record id, never by an
+  acceptance filter (later passes re-pointed earlier passes' file requirements). Also: #1496 was marked signed by the
+  conversion ([133]) and is not; 11.05 ran once per pass. Do it BEFORE replaying SW1890CO. The lists were handed to
+  Micah as files (not in the repo: this repository is public).
 - **No-signature approvals are settled paperwork (2026-10-30)**: the acceptance card's accordion tally
   (`acceptance-card.js` `rollup`, both the ops view_3914 and the sub view_4066 loops) counted every row whose
   `field_2766` was No as "awaiting signature", so two COs authorized as not billable kept the deploy page's
