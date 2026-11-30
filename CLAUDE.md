@@ -836,8 +836,14 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   the Make runs (348 duplicates: 202 install items, 130 empty photo slots, 8 file requirements, 4 closeouts, 4
   questionnaires). Each pass re-pointed the project's existing photos (`field_2849`) and files (`field_2850`) at ITS OWN
   records, so the LAST pass is the complete set — keep it, delete the earlier passes. On the two Glenn Heights projects
-  the last pass is the signed acceptance. On Polyguard it is the CO acceptance #1556, so the kept set (56 install items,
-  closeout #202, the questionnaire, 7 file records) must be re-linked to #1313. Delete by record id, never by an
+  the last pass is the signed acceptance. On Polyguard it is the CO acceptance #1556, so the kept install items (56) and
+  questionnaire must be re-linked to #1313. **Closeouts are the exception (2026-11-30 — "we've got three on Polyguard
+  and I think we should only have one")**: a closeout connects only to the project, its acceptances, and files / photos
+  that name it — never to install items — so each project keeps the closeout made for its real acceptance (Polyguard
+  #200 for #1313, with its two file requirements; #201 and #202 go). Every file record on Polyguard carries #1556
+  (each pass re-pointed them) and goes back to #1313: 64 re-links in all. Closeouts are created by 11.04 [75] (one per
+  greenlit acceptance, from the webhook's acceptance) and the conversion's [75] (one per acceptance found); the inactive
+  copy 4809973 has the step and has never run; 13.06b only adds a CO's acceptance to the closeouts it finds. Delete by record id, never by an
   acceptance filter (later passes re-pointed earlier passes' file requirements). Also: #1496 was marked signed by the
   conversion ([133]) and is not; 11.05 ran once per pass. Do it BEFORE replaying SW1890CO. The lists were handed to
   Micah as files (not in the repo: this repository is public).
