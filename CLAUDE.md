@@ -686,6 +686,27 @@ Phase I top section shipped 2026-09-18 on branch `claude/sow-sync-bid-compare-au
   deployment dashboard scene_1353 (`SCENES` entry `sub: true` — same records, but no "Open in
   ShipEdge" link and no unlinked-queue attribution hint, neither of which a sub can use; both grids
   are hidden by `hide-data-source-views.js`).
+- **Project notes → ClickUp + Slack is a MANUAL push, and it needs the note's author (2026-11-30 — Michael B: "I don't
+  think my project notes are getting pushed to slack/Clickup")**: nothing pushes a note when it is saved. Each notes grid
+  carries an action link "Push Note to Clickup and Slack" (the paper plane; the card's "Push Note to Clickup and Slack ›"
+  proxies it) whose rule EMAILS the record id to a Make mail hook — view_4135, the "Project Notes" grid on DEPLOY
+  (Projects → Project Dashboard → DEPLOY), view_4150 on the sub's DEPLOYMENT DASHBOARD, and the older view_3237 /
+  view_3388 / view_3389 / view_3154. The scenario is "New Project Note -> Update Slack & Clickup" (4135335): [3] get the
+  note → [16] get the AUTHOR's account (`record_id = 3.field_678_raw[].id`) → [15] project → ClickUp task (`field_1199`)
+  → Slack message in the project's thread (#installation-deals) + ClickUp comment (+ the sub task's). **A note with no
+  author (`field_678` Account) stops the run at [16]** ("Validation failed for 1 parameter(s)", status warning, three
+  operations, nothing posted, no alert): 13 of the 17 runs Make still shows (11-04 → 11-30) ended that way. The notes had
+  no author because of the deploy page's add form: Builder added Note Date + Account inputs to view_4162 ("Add
+  DOC_note", same page) after 10-05, a Knack connection input carries a hidden `<input class="connection">` whose value
+  is URL-encoded JSON (`%5B%5D` with nothing picked), and `pinned-notes.js saveViaApi` sent that text as the author and
+  therefore skipped its own stamp. (Derived from the code and the records, not seen in the live DOM.) Now: `fieldValue`
+  decodes a connection carrier to its id(s) and sends nothing for an empty one; the author and the date are ALWAYS the
+  logged-in user and now, whatever the form's inputs hold (`hideStampInputs` keeps those two inputs out of sight); the
+  created record is checked and a missing author / date is written through the notes grid; a note that still has no
+  author says so in the form's status line. view_4162's own record rule sets Owned By (`field_3185`, a Knack system
+  field), not Account — the child-page forms view_4147 / view_4149 set Account. NOT done (needs a go): the scenario's
+  fallback to Created By (`field_3183`) at [16] / [19], and the replay of the failed pushes. Test:
+  `tests/deploy-page/test-notes-author-stamp.js`.
 - **Pending**: QA checklist per line item (Builder keys still needed — see the
   doc), contacts + pinned contacts, pinned files in the maps strip.
 
