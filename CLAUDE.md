@@ -705,9 +705,16 @@ Phase I top section shipped 2026-09-18 on branch `claude/sow-sync-bid-compare-au
   logged-in user and now, whatever the form's inputs hold (`hideStampInputs` keeps those two inputs out of sight); the
   created record is checked and a missing author / date is written through the notes grid; a note that still has no
   author says so in the form's status line. view_4162's own record rule sets Owned By (`field_3185`, a Knack system
-  field), not Account — the child-page forms view_4147 / view_4149 set Account. NOT done (needs a go): the scenario's
-  fallback to Created By (`field_3183`) at [16] / [19], and the replay of the failed pushes. Test:
-  `tests/deploy-page/test-notes-author-stamp.js`.
+  field), not Account — the child-page forms view_4147 / view_4149 set Account. **Scenario patched live 2026-11-30 18:33 UTC
+  (Micah: "go for a patch. Though i don't like blank authors")** through the Make connector: [16] reads
+  `ifempty(3.field_678_raw[].id; 3.field_3183_raw[].id)` (Account, else Knack's Created By), the two ClickUp comments
+  [19] / [21] name `ifempty(…identifier; …identifier)` the same way, and a new second route on router [5] — [24], filter
+  "Account blank AND Created By present" — WRITES the author onto the note (`field_678` = Created By), so a pushed note
+  stops being blank instead of only being worked around. Not run yet: the first push of a blank-author note is the
+  test (no failed run was replayed — replays post to Slack / ClickUp and were not asked for). Still blank: notes nobody
+  pushes (a one-off backfill, Account = Created By, proposed, NOT built) and any form with no author rule — the legacy
+  add-note forms view_1140 / view_1169 have neither an Account input nor a rule, view_947 / view_1179 / view_1309 /
+  view_3269 only a pickable input. Test: `tests/deploy-page/test-notes-author-stamp.js`.
 - **Pending**: QA checklist per line item (Builder keys still needed — see the
   doc), contacts + pinned contacts, pinned files in the maps strip.
 
