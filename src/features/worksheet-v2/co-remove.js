@@ -402,6 +402,15 @@
       '  border: 1px solid #c7d2fe; border-radius: 5px;',
       '  font: 600 11px/1.3 system-ui, -apple-system, sans-serif;',
       '}',
+      // Green "being added back" — a line on this change order re-adds an
+      // item an earlier one removed (co-adopt.js). Same slot, non-interactive.
+      '.scw-co-readd-flagged {',
+      '  display: inline-flex; align-items: center; gap: 4px;',
+      '  padding: 4px 9px; white-space: nowrap;',
+      '  background: #ecfdf5; color: #047857;',
+      '  border: 1px solid #a7f3d0; border-radius: 5px;',
+      '  font: 600 11px/1.3 system-ui, -apple-system, sans-serif;',
+      '}',
       // Whole-card indigo state for a drafted swap — the item stays visible
       // (it isn\'t leaving install scope; only its model is changing).
       '.scw-ws-v2-card.scw-co-swap-card--drafted {',
@@ -521,6 +530,29 @@
       if (id) counts[id] = (counts[id] || 0) + 1;
     }
     return sawField ? counts : null;
+  }
+
+  // Install ids that an ADD line on the CO worksheet targets and no Remove
+  // line there does (so never a swap pair). With the install record already
+  // removed by an earlier change order, that Add is an ADD-BACK: co-adopt.js
+  // re-adds the earlier removal line, and 13.06b [219] puts the install
+  // record back in scope at signature.
+  function coAddBackTargets(viewKey) {
+    var add = Object.create(null), rem = Object.create(null), out = Object.create(null);
+    var recs = (ns.data && typeof ns.data.readRecords === 'function')
+      ? ns.data.readRecords(coViewFor(viewKey)) : [];
+    for (var i = 0; i < recs.length; i++) {
+      var r = recs[i];
+      if (!r) continue;
+      var raw = r[TARGET_FIELD + '_raw'];
+      var id = Array.isArray(raw) ? (raw[0] && raw[0].id) : (raw && raw.id);
+      if (!id) continue;
+      var act = String(r['field_2965'] || '').replace(/<[^>]*>/g, '').trim();
+      if (/remove/i.test(act)) rem[id] = true;
+      else if (/add/i.test(act)) add[id] = true;
+    }
+    for (var k in add) { if (!rem[k]) out[k] = true; }
+    return out;
   }
 
   // Accessory children of an install item — install-object parent pointer is
@@ -961,6 +993,17 @@
         card.classList.add('scw-co-remove-card--flagged');
         card.classList.remove('scw-co-swap-card--drafted');
       }
+    } else if (state === 'readd') {
+      delete _sel[rid];
+      act.innerHTML = '<span class="scw-co-readd-flagged" ' +
+        'title="An earlier change order removed this item and a line on this ' +
+        'change order adds it back. It returns to active scope when this ' +
+        'change order is signed.">\u21ba Being added back</span>';
+      lockCheck();
+      if (card) {
+        card.classList.remove('scw-co-remove-card--flagged');
+        card.classList.remove('scw-co-swap-card--drafted');
+      }
     } else if (state === 'swapped') {
       delete _sel[rid];
       act.innerHTML = '<span class="scw-co-swap-flagged" ' +
@@ -1091,6 +1134,7 @@
     // install id = swap pair, 1 = plain remove. null until field_2966 is a
     // column on the CO view — then optimistic sets + field_2967 carry it.
     var tc = coTargetCounts(viewKey);
+    var addBack = coAddBackTargets(viewKey);
     var cards = container.querySelectorAll('.scw-ws-v2-card[data-scw-ws-v2-record]');
     for (var i = 0; i < cards.length; i++) {
       var card = cards[i];
@@ -1105,6 +1149,10 @@
       var state = 'live';
       if (_swappedOptimistic[rid] || (tc && tc[rid] >= 2)) {
         state = 'swapped';
+      } else if (addBack[rid] && isFlagged(rec, vcfg)) {
+        // Removed by an earlier change order, and a line on THIS one adds it
+        // back: not "slated for removal".
+        state = 'readd';
       } else if (isFlagged(rec, vcfg) || _flaggedOptimistic[rid] ||
                  (tc && tc[rid] === 1)) {
         // field_2967 (durable, flips at signature) OR the session-optimistic

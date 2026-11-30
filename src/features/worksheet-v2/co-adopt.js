@@ -336,6 +336,136 @@
     return false;
   }
 
+  // ── Adding back an item an earlier change order removed (2026-11-30) ──
+  // "I have a line item that was removed via CO and now we're adding it
+  // back… the quantity got flipped to -1. I need it flipped back to a
+  // positive number."
+  //
+  // A removal is a LINE of its own: Make 13.02 [6] creates it with
+  // quantity = the install item's quantity × −1, CO Action = Remove and
+  // Target install item = the install record, and [8] points the install
+  // record's Removed-by-CO (field_2967) at that line. That line never gets
+  // an install item of its own, so it is listed here among the "previously
+  // quoted" items — and adopting it wrote only the SOW link and
+  // CO Action = Add. The quantity stayed negative: the add-back read as a
+  // credit (−$ on every money column), and at signature 13.06b [219]
+  // (Add with a target = update the install record in place and clear
+  // Removed-by-CO) would have copied the −1 onto the install record.
+  //
+  // So an add-back writes the quantity positive too:
+  //   • fireAdopt — in the same PUT as the SOW link and the action
+  //   • healReAdded — for a line that was added back before this build
+  //     (a camera card has no quantity input to fix it by hand)
+  // and taking it off the change order again puts it back as the removal it
+  // was (init.js unlink: CO Action = Remove, quantity negative).
+  //
+  // ⚠ It is ONE record shared with the earlier change order: while it is on
+  // this one it reads Add / positive on both. The earlier change order's
+  // signed proposal and invoice are snapshots and do not change.
+  var QTY_FIELD    = 'field_1964';
+  var ACTION_FIELD = 'field_2965';
+  var TARGET_FIELD = 'field_2966';
+
+  function plain(v) {
+    return String(v == null ? '' : v).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+  }
+  function qtyOf(rec) {
+    if (!rec) return null;
+    var raw = rec[QTY_FIELD + '_raw'];
+    var n = (raw === null || raw === undefined || raw === '')
+      ? parseFloat(plain(rec[QTY_FIELD]).replace(/[^0-9.\-]/g, ''))
+      : Number(raw);
+    return isFinite(n) ? n : null;
+  }
+  function connId(rec, fk) {
+    var raw = rec ? rec[fk + '_raw'] : null;
+    var one = Array.isArray(raw) ? raw[0] : raw;
+    return (one && one.id) || '';
+  }
+  // The install record whose Removed-by-CO pointer names this line (read
+  // off the removal panel that feeds the same CO worksheet) — the proof
+  // that the line is a removal, whatever its action and quantity say now.
+  function removedInstallFor(lineId, coViewKey) {
+    if (!lineId) return null;
+    var vcfg = (ns.coRemove && typeof ns.coRemove.removalViewForCo === 'function')
+      ? ns.coRemove.removalViewForCo(coViewKey) : null;
+    var rb = vcfg && vcfg.remove && vcfg.remove.removedByField;
+    if (!rb) return null;
+    var recs = (ns.data && typeof ns.data.readRecords === 'function')
+      ? ns.data.readRecords(vcfg.sourceViewKey) : [];
+    for (var i = 0; i < recs.length; i++) {
+      if (recs[i] && connId(recs[i], rb) === lineId) return recs[i];
+    }
+    return null;
+  }
+  function isRemovalLine(rec, coViewKey) {
+    if (!rec || !rec.id) return false;
+    if (removedInstallFor(rec.id, coViewKey)) return true;
+    // No install record names it (the panel is not loaded): a line with a
+    // target install item AND a negative quantity only ever comes from the
+    // removal scenario. A hand-typed negative quantity has no target.
+    var q = qtyOf(rec);
+    return !!connId(rec, TARGET_FIELD) && q !== null && q < 0;
+  }
+
+  // A line added back BEFORE the quantity was written with it: CO Action =
+  // Add, quantity still negative, a removal line. One PUT per line per page
+  // load, and only while the change order can still be edited (a positive
+  // read of Draft / Ops Review — never an issued or accepted one).
+  var _healed = {};
+  function coIsEditable(coViewKey) {
+    var panel = document.getElementById('scw-ws-v2-' + coViewKey);
+    if (!panel || panel.classList.contains('scw-ws-v2--readonly')) return false;
+    var st = '';
+    try {
+      if (window.SCW && SCW.coStage && typeof SCW.coStage.getStatus === 'function') {
+        st = plain(SCW.coStage.getStatus());
+      }
+    } catch (e) { st = ''; }
+    return /^(draft|ops review)\b/i.test(st);
+  }
+  function healReAdded(coViewKey) {
+    if (!(window.SCW && typeof SCW.knackAjax === 'function' &&
+          typeof SCW.knackRecordUrl === 'function')) return 0;
+    var coId = getCoSowId();
+    if (!coId || !coIsEditable(coViewKey)) return 0;
+    var recs = (ns.data && typeof ns.data.readRecords === 'function')
+      ? ns.data.readRecords(coViewKey) : [];
+    var n = 0;
+    for (var i = 0; i < recs.length; i++) {
+      var r = recs[i];
+      if (!r || !r.id || _healed[r.id] || !isOnCo(r, coId)) continue;
+      if (!/^add$/i.test(plain(r[ACTION_FIELD]))) continue;
+      var q = qtyOf(r);
+      if (q === null || q >= 0 || !isRemovalLine(r, coViewKey)) continue;
+      _healed[r.id] = true;
+      n++;
+      (function (rid, was) {
+        var body = {};
+        body[QTY_FIELD] = Math.abs(was);
+        console.info(LOG_PREFIX, 'line ' + rid + ' is an earlier change order’s removal line ' +
+          'added back here with quantity ' + was + ' — writing ' + Math.abs(was) + '.');
+        queuedPut(SCW.knackRecordUrl(coViewKey, rid), body, function (err) {
+          if (err) {
+            console.warn(LOG_PREFIX, 'could not correct the quantity on ' + rid + ' (' + err + ')');
+            return;
+          }
+          if (ns.data && typeof ns.data.refetchAndNotify === 'function') {
+            ns.data.refetchAndNotify(coViewKey);
+          }
+        });
+      })(r.id, q);
+    }
+    return n;
+  }
+
+  ns.coAdopt = {
+    qtyOf:         qtyOf,
+    isRemovalLine: isRemovalLine,
+    healReAdded:   healReAdded,
+    _reset:        function () { _healed = {}; }
+  };
+
   // ── Row restructure + control state ──────────────────────────────────
   // One-time per row: prepend the checkbox cell, move the description cell
   // INSIDE the product cell (stacked beneath), append the action cell.
@@ -791,7 +921,14 @@
           settle(rid, err);
         });
       })(ids[i], (function (r) {
-        return { field_2154: plusCo(r), field_2965: 'Add' };
+        var body = { field_2154: plusCo(r), field_2965: 'Add' };
+        // An earlier change order's removal line carries a negative
+        // quantity (13.02 [6]). Added back, it is a charge: positive.
+        var q = qtyOf(r);
+        if (q !== null && q < 0 && isRemovalLine(r, putView)) {
+          body[QTY_FIELD] = Math.abs(q);
+        }
+        return body;
       })(rec));
     }
 
@@ -835,6 +972,20 @@
     // (deferred flushes, native refetches).
     $(document).on('knack-view-render.' + vcfg.sourceViewKey + '.scwCoAdopt',
       function () { decorateSoon(vcfg); });
+    // The CO worksheet this panel feeds: correct a removal line that was
+    // added back with its negative quantity (see healReAdded). Deferred so
+    // the stage strip and the lock have read the status first.
+    var coVk = coViewFor(vcfg.sourceViewKey);
+    var healSoon = function () {
+      setTimeout(function () {
+        try { healReAdded(coVk); } catch (e) { /* next render */ }
+      }, 400);
+    };
+    if (ns.data && typeof ns.data.subscribeRendered === 'function') {
+      ns.data.subscribeRendered(coVk, healSoon);
+    } else if (ns.data && typeof ns.data.subscribe === 'function') {
+      ns.data.subscribe(coVk, healSoon);
+    }
   });
 
   // Selection tracking — delegated so re-rendered checkboxes keep working.

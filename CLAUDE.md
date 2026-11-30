@@ -781,11 +781,15 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   2026-04-01) has none. The e-sign receiver had already set `field_2766` + the signed PDF, so the CO read "Signed ·
   status not updated" (the drift flag above). **Patched live 2026-11-29 through the Make connector** (`scenario_patch`,
   two `module_move`s): [167] → [168] are now route 4 of router [54] ([168] filter `167.id` exists) and [15] follows
-  [13]. The DISABLED route's [135] (trigger 11.05) still maps `{{167.id}}`, which no longer resolves from there — fix
-  that mapping before ever enabling it. Make keeps about a month of runs: 10-27 → 11-29 shows this as the only run
+  [13]. The DISABLED route's [135] (trigger 11.05) mapped `{{167.id}}`, which no longer resolved from there (the editor flagged
+  the module, 2026-11-30); its `CloseoutID` is now sent BLANK. Before ever enabling that route, move [135] behind [168]
+  on the closeout route so it has a closeout id again. Make keeps about a month of runs: 10-27 → 11-29 shows this as the only run
   that stopped there. Recovery = replay execution `8b6d3a4ce6a94571aa35f0b568de7134` (it wrote nothing, so nothing
-  doubles; no Xero invoice or 11.06 run exists for it) — it creates a Xero invoice (CO total $32,643 before tax), the
-  install records and the equipment order, so it needs Micah's go-ahead. Rule: never hang a scenario's main line on a
+  doubles; no Xero invoice or 11.06 run exists for it) — it creates a Xero invoice, the install records and the equipment
+  order, so it needs Micah's go-ahead. The SIGNED change order (eSignatures PDF) is all Adds, $32,628.00 = installation
+  $28,393 + equipment $4,235 (11 NanoBeam kits, 11 surge kits; the labor is 36 camera swaps onto existing cabling, 6
+  switch installs, 4 uplinks, a drop pendant and the NanoBeam installs); the CO SOW record read $32,643 / $4,250 the day
+  it was signed ($15 more, not explained) — the invoice should match the signed $32,628 before tax. Rule: never hang a scenario's main line on a
   search for an optional record; put it on a side route with a "found one" filter.
 - **Why that project had no closeout record, and what the K1 → K2 conversion does to a project with several
   acceptances (2026-11-29, read off Make + ClickUp)**: a closeout record (object_132, project link `field_2893`) is
@@ -973,6 +977,27 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   values SENT (it used to carry the stored phone, fragment and all). The lasting Make fix stands: build the
   contract body with Create JSON (a `"` in any name, title or note breaks a typed template the same way) and map
   the mobile from `field_195_raw.full`. Test: `tests/change-orders/test-co-issue-phone-check.js`.
+- **Adding back an item an earlier change order removed (2026-11-30)** — "a line item that was removed via CO and now
+  we're adding it back… the quantity got flipped to -1. I need the quantity flipped back to a positive number." A removal
+  is a LINE of its own: Make 13.02 [6] creates it with `field_1964` = the install quantity × −1, CO Action Remove and
+  `field_2966` = the install item, and [8] points the install record's `field_2967` at that line (at DRAFT time). It has
+  no install item of its own, so view_4088 ("Previously Quoted Items", filter `field_2964` < 1 = no install item made
+  from it) lists it, and "+ Add Item" wrote only the SOW link and CO Action = Add: the add-back read as a credit, and at
+  signature 13.06b [219] (Add with a target = update the install record in place, `field_2789` = the line's quantity,
+  clear `field_2967`) would have copied the −1 onto the install record. `co-adopt.js` now: `isRemovalLine(rec, coView)`
+  (an install record on the removal panel names the line in `field_2967`; else a target + a negative quantity — a
+  hand-typed negative has no target); `fireAdopt` writes `field_1964` positive in the same PUT; `healReAdded` corrects a
+  line added back before this build (Action Add, negative, a removal line), once per page load, 400 ms after the CO
+  worksheet renders, ONLY on a positive read of Draft / Ops Review off `SCW.coStage` and never on a read-only panel (a
+  camera card has no quantity input to fix it by hand). `init.js` unlink: such a line goes back as the removal it was
+  (`field_2965` Remove, quantity negative) instead of a cleared action. `co-remove.js`: the install row reads "↺ Being
+  added back" (`coAddBackTargets`: an Add line on this CO targets it, no Remove line does, and the item is flagged
+  removed), not "Slated for removal". ⚠ It is ONE record shared by both change orders: while it is on the new one, the
+  earlier one's live worksheet and rollups read it as Add / positive too (its signed proposal and invoice are snapshots).
+  The clean alternative, NOT built: a fresh Add line with the same target (13.01's swap branch, no Remove leg). Same
+  day: "Remove from this change order" on adopted rows wears a minus in a circle (`card.js MINUS_SVG`) — it had the
+  broken-link glyph, identical to the "not connected" warning beside it. Test:
+  `tests/worksheet-v2/test-co-readd-removal.js` (its harness keeps Node's timer for the global).
 - **Not built yet**: CO add/adopt/remove flows (add CTA is suppressed via
   `noAddItem`), the remaining Builder fields (CO Status, CO Action, Target
   install item, Removed-by-CO, Proposal/Acceptance Type), all Make scenarios,

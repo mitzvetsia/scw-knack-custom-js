@@ -2067,8 +2067,8 @@
     '  background: #fee2e2 !important; color: #b91c1c !important;',
     '}',
     /* Unlink (adopted CO rows) is NOT destructive — override the trash red
-       hover with a neutral blue, and lift its resting color so the broken-
-       chain glyph reads clearly instead of near-invisible gray. */
+       hover with a neutral blue, and lift its resting color so the minus
+       glyph reads clearly instead of near-invisible gray. */
     '.scw-ws-v2-card:hover .scw-ws-v2-unlink { color: #64748b !important; }',
     '.scw-ws-v2-unlink:hover {',
     '  background: #e0f2fe !important; color: #0369a1 !important;',

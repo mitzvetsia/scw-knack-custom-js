@@ -1093,6 +1093,17 @@
     '<line x1="16" y1="19" x2="16" y2="22"/>' +
     '<line x1="19" y1="16" x2="22" y2="16"/></svg>';
 
+  // Minus-in-a-circle — "take this row off the change order" (the adopted /
+  // SCW-added rows that cannot be deleted). It used the broken-chain glyph
+  // until 2026-11-30, which is also the "not connected" warning sitting in
+  // the cell right beside it: two identical icons, two different meanings.
+  var MINUS_SVG =
+    '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" ' +
+    'stroke="currentColor" stroke-width="2.2" stroke-linecap="round" ' +
+    'stroke-linejoin="round">' +
+    '<circle cx="12" cy="12" r="9"/>' +
+    '<line x1="8" y1="12" x2="16" y2="12"/></svg>';
+
   /** v1 parity (device-worksheet `hideDeleteWhenCountGtZero` on view_3586):
    *  a SOW line item that has associated SURVEY line items (field_2586 > 0)
    *  is survey-derived and must NOT be deletable from the worksheet — it has
@@ -1201,7 +1212,7 @@
           'title="' + (shared
             ? 'Remove from this change order (adopted item — stays on its original scope)'
             : 'Remove from this change order (SCW added this item — it can’t be deleted here)') + '">' +
-          UNLINK_SVG +
+          MINUS_SVG +
         '</button>';
       }
     }

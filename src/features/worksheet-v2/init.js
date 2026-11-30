@@ -1371,9 +1371,29 @@
         if (!ar || !ar.id || ar.id === rowId) continue;
         var aRaw = ar['field_2464_raw'];
         if (Array.isArray(aRaw) && aRaw[0] && aRaw[0].id === rowId) {
-          accJobs.push({ id: ar.id, remaining: minusCo(ar) });
+          accJobs.push({ id: ar.id, rec: ar, remaining: minusCo(ar) });
         }
       }
+
+      // What the record goes back to. An ordinary adopted item returns to
+      // being a plain line (CO Action cleared). An earlier change order's
+      // REMOVAL line that was added back here (co-adopt.js) goes back as the
+      // removal it was: CO Action = Remove and its quantity negative again
+      // — the add-back wrote it positive, and a cleared action would leave
+      // the earlier change order with a line that is neither.
+      function unlinkBody(r, remaining) {
+        var body = { field_2154: remaining, field_2965: '' };
+        var ca = ns.coAdopt;
+        if (r && remaining.length && ca && typeof ca.isRemovalLine === 'function' &&
+            ca.isRemovalLine(r, viewId)) {
+          body.field_2965 = 'Remove';
+          var q = ca.qtyOf(r);
+          if (q !== null && q !== 0) body.field_1964 = -Math.abs(q);
+        }
+        return body;
+      }
+      var mainBody = unlinkBody(rec, remaining);
+      var wasRemoval = mainBody.field_2965 === 'Remove';
 
       function doUnlink() {
         var pending = 1 + accJobs.length;
@@ -1386,11 +1406,12 @@
         }
         // field_2965: '' — clear the CO Action stamp co-adopt.js writes on
         // adoption. The record returns to being a plain base-scope line; a
-        // stale 'Add' would tint it as a CO add on other surfaces.
+        // stale 'Add' would tint it as a CO add on other surfaces. (A
+        // removal line goes back as a removal — unlinkBody.)
         SCW.knackAjax({
           url:  SCW.knackRecordUrl(viewId, rowId),
           type: 'PUT',
-          data: JSON.stringify({ field_2154: remaining, field_2965: '' }),
+          data: JSON.stringify(mainBody),
           success: settle,
           error: function (xhr) {
             console.warn('[scw-ws-v2] CO unlink PUT failed for ' + rowId, xhr && xhr.status);
@@ -1402,7 +1423,7 @@
           SCW.knackAjax({
             url:  SCW.knackRecordUrl(viewId, job.id),
             type: 'PUT',
-            data: JSON.stringify({ field_2154: job.remaining, field_2965: '' }),
+            data: JSON.stringify(unlinkBody(job.rec, job.remaining)),
             success: settle,
             error: function (xhr) {
               console.warn('[scw-ws-v2] CO unlink PUT failed for accessory ' +
@@ -1413,9 +1434,14 @@
         });
       }
 
-      var body = 'Remove this item from the change order? It was adopted from ' +
-        'survey/bid, so it stays on its original scope — only its link to this ' +
-        'CO is removed.' +
+      var body = (wasRemoval
+        ? 'Take this item off the change order? It is the removal line from an ' +
+          'earlier change order, added back here. It goes back to being that ' +
+          'change order’s removal (quantity negative again); the item stays ' +
+          'removed.'
+        : 'Remove this item from the change order? It was adopted from ' +
+          'survey/bid, so it stays on its original scope — only its link to this ' +
+          'CO is removed.') +
         (accJobs.length
           ? ' Its ' + (accJobs.length === 1 ? 'attached accessory comes' :
               accJobs.length + ' attached accessories come') + ' off the CO with it.'
