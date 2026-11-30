@@ -695,7 +695,8 @@ Phase I top section shipped 2026-09-18 on branch `claude/sow-sync-bid-compare-au
   note → [16] get the AUTHOR's account (`record_id = 3.field_678_raw[].id`) → [15] project → ClickUp task (`field_1199`)
   → Slack message in the project's thread (#installation-deals) + ClickUp comment (+ the sub task's). **A note with no
   author (`field_678` Account) stops the run at [16]** ("Validation failed for 1 parameter(s)", status warning, three
-  operations, nothing posted, no alert): 13 of the 17 runs Make still shows (11-04 → 11-30) ended that way. The notes had
+  operations, nothing posted, no alert): 12 of the 16 runs Make still shows (11-04 → 11-30) ended that way (the four of
+  11-30 were opened and are three notes with no author; the eight earlier ones have the same shape). The notes had
   no author because of the deploy page's add form: Builder added Note Date + Account inputs to view_4162 ("Add
   DOC_note", same page) after 10-05, a Knack connection input carries a hidden `<input class="connection">` whose value
   is URL-encoded JSON (`%5B%5D` with nothing picked), and `pinned-notes.js saveViaApi` sent that text as the author and
