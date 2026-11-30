@@ -998,6 +998,11 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   day: "Remove from this change order" on adopted rows wears a minus in a circle (`card.js MINUS_SVG`) — it had the
   broken-link glyph, identical to the "not connected" warning beside it. Test:
   `tests/worksheet-v2/test-co-readd-removal.js` (its harness keeps Node's timer for the global).
+  **Taking a row off the change order refreshes the other panels (same day — "it's making me refresh before it updates on
+  the list of previously quoted items available to add")**: the unlink re-read only view_4079. `co-adopt.js afterUnlink`
+  (called from init.js when the unlink settles) drops the CO from the panel's loaded record, puts the row back to
+  "+ Add Item" at once and re-reads view_4088 (now and 1.5 s later); `co-remove.js` repaints the install panel's row
+  states on every render of the CO worksheet (they are read off its lines, so they were stale after an adopt / unlink).
 - **Not built yet**: CO add/adopt/remove flows (add CTA is suppressed via
   `noAddItem`), the remaining Builder fields (CO Status, CO Action, Target
   install item, Removed-by-CO, Proposal/Acceptance Type), all Make scenarios,

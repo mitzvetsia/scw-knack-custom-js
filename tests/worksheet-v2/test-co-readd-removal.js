@@ -50,7 +50,9 @@ const base = (id, extra) => Object.assign({ id, field_1946_raw: MDF, field_2464_
 const quoted = [
   base('rmOld', { field_1950: 'E-002', field_1964: '-1', field_1964_raw: -1, field_2154_raw: conn(OLDCO, '1838CO') }),          // an earlier CO's removal line
   base('plain', { field_1950: 'E-010', field_1964: '2', field_1964_raw: 2, field_2154_raw: conn(ALT, '1590') }),                // an ordinary quoted line
-  base('negHand', { field_1950: 'E-011', field_1964: '-1', field_1964_raw: -1, field_2154_raw: conn(ALT, '1590') })            // a negative nobody's removal
+  base('negHand', { field_1950: 'E-011', field_1964: '-1', field_1964_raw: -1, field_2154_raw: conn(ALT, '1590') }),           // a negative nobody's removal
+  base('adopted', { field_1950: 'E-020', field_1964: '1', field_1964_raw: 1,
+    field_2154_raw: conn(ALT, '1590').concat(conn(CO, '1926CO')) })                                                            // already on this CO: "✓ Added"
 ];
 // The CO worksheet (view_4079 serves both fields):
 const co = [
@@ -204,12 +206,28 @@ function adoptClick(id) {
   unlinkClick('fixed');
   await sleep(20);
   check('the same for one whose quantity was already positive', putFor('fixed'), [{ field_2154: [OLDCO], field_2965: 'Remove', field_1964: -1 }]);
-  ajax.length = 0;
+  // The "Previously Quoted Items" panel lists the same record with its "✓ Added" pill.
+  const native4088 = document.createElement('div'); native4088.id = 'view_4088'; document.body.appendChild(native4088);
+  const ap = document.createElement('div');
+  ap.id = 'scw-ws-v2-view_4088';
+  ap.innerHTML = '<div class="scw-ws-v2-card" data-scw-ws-v2-record="adopted"><div class="scw-ws-v2-row" data-scw-co-adopt-row="1">' +
+    '<label class="scw-co-adopt-checkcell"><input type="checkbox" class="scw-co-adopt-check" style="visibility:hidden"></label>' +
+    '<span class="scw-co-adopt-actioncell"><span class="scw-co-adopt-added">✓ Added</span></span></div></div>';
+  document.body.appendChild(ap);
+  const apAct = () => ap.querySelector('.scw-co-adopt-actioncell');
+  ajax.length = 0; refetched.length = 0;
   unlinkClick('adopted');
   await sleep(20);
   check('an ordinary adopted line: off this CO, action cleared, quantity untouched (as before)',
     putFor('adopted'), [{ field_2154: [ALT], field_2965: '' }]);
   check('…with the usual question', /adopted from survey\/bid/.test((confirmOpts && confirmOpts.body) || ''), true);
+  check('the Previously Quoted panel flips the row back to "+ Add Item" at once, no reload',
+    [!!apAct().querySelector('.scw-co-adopt-added'), !!apAct().querySelector('.scw-co-adopt-btn[data-scw-co-adopt="adopted"]'),
+     ap.querySelector('.scw-co-adopt-check').style.visibility],
+    [false, true, '']);
+  check('…its loaded record no longer names this change order (a re-decorate cannot put the pill back)',
+    quoted.find(r => r.id === 'adopted').field_2154_raw.map(x => x.id), [ALT]);
+  check('…and both lists are re-read from the server', [refetched.indexOf('view_4079') !== -1, refetched.indexOf('view_4088') !== -1], [true, true]);
 
   // ── 5. The button on the card ────────────────────────────────────────────────────────────
   const card = ns.card.buildCard(co[2], 'view_4079');
@@ -235,6 +253,13 @@ function adoptClick(id) {
   check('…no Add Removal / Swap on it', !!ip.querySelector('[data-scw-ws-v2-record="dev3"] button'), false);
   check('removed by an earlier CO, nothing on this one: still reads as removed', /Slated for removal/.test(act('dev2')), true);
   check('a live item keeps Add Removal', /Add Removal/.test(act('dev9')), true);
+
+  // The line leaves the change order: the CO worksheet's render alone repaints the install panel.
+  co.splice(co.findIndex(r => r.id === 'rmShared'), 1);
+  (rendered.view_4079 || []).forEach(fn => fn());
+  await sleep(30);
+  check('taken off the change order: the install row stops reading "Being added back" on the CO worksheet’s render',
+    [/Being added back/.test(act('dev3')), /Slated for removal/.test(act('dev3'))], [false, true]);
 
   console.log(fails ? 'RESULT: ' + fails + ' FAILED' : 'RESULT: all passed');
   process.exit(fails ? 1 : 0);

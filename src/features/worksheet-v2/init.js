@@ -1403,6 +1403,13 @@
             ns.data.refetchAndNotify(viewId);
             setTimeout(function () { ns.data.refetchAndNotify(viewId); }, 1500);
           }
+          // The "Previously Quoted Items" panel lists the same record: put
+          // its row back to "+ Add Item" now and re-read it (co-adopt.js).
+          if (ns.coAdopt && typeof ns.coAdopt.afterUnlink === 'function') {
+            var offIds = [rowId];
+            for (var oi = 0; oi < accJobs.length; oi++) offIds.push(accJobs[oi].id);
+            try { ns.coAdopt.afterUnlink(viewId, offIds, coId); } catch (eU) { /* the re-read catches it */ }
+          }
         }
         // field_2965: '' — clear the CO Action stamp co-adopt.js writes on
         // adoption. The record returns to being a plain base-scope line; a

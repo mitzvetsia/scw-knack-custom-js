@@ -2071,6 +2071,14 @@
     _coWired[coKey] = true;
     function paint() {
       try { decorateCoView(coKey); } catch (e) { /* the next render repaints */ }
+      // A panel row's state (live / slated / swap drafted / being added
+      // back) is read off the CO worksheet's lines, so it is stale the moment
+      // a line is added to or taken off the change order without this
+      // panel re-rendering. Repaint every panel that feeds this worksheet.
+      for (var pi = 0; pi < views.length; pi++) {
+        if (coViewFor(views[pi].sourceViewKey) !== coKey) continue;
+        try { decorate(views[pi]); } catch (e2) { /* its own render repaints */ }
+      }
     }
     if (ns.data && typeof ns.data.subscribeRendered === 'function') {
       ns.data.subscribeRendered(coKey, paint);

@@ -959,6 +959,54 @@
     setTimeout(refetch, 1500);
   }
 
+  // ── A row taken OFF the change order (init.js unlink) ─────────────────
+  // 2026-11-30: "when I remove a previously quoted item from the CO, it's
+  // making me refresh before it updates on the list of previously quoted
+  // items available to add." The unlink re-read only the change order's own
+  // worksheet, so this panel kept the row's "✓ Added" until a reload. Now
+  // the row goes back to "+ Add Item" the moment the write lands (the loaded
+  // record loses the CO, so a re-decorate before the re-read cannot put the
+  // pill back), and the panel is re-read from the server behind it.
+  function afterUnlink(coViewKey, ids, coId) {
+    ids = ids || [];
+    var vs = adoptViews();
+    for (var i = 0; i < vs.length; i++) {
+      var vk = vs[i].sourceViewKey;
+      if (coViewFor(vk) !== coViewKey) continue;
+      var byId = recordIndex(vk);
+      var container = document.getElementById('scw-ws-v2-' + vk);
+      for (var k = 0; k < ids.length; k++) {
+        var rec = byId[ids[k]];
+        var raw = rec && rec[SOW_FIELD + '_raw'];
+        if (coId && Array.isArray(raw)) {
+          var kept = [];
+          for (var j = 0; j < raw.length; j++) {
+            if (!(raw[j] && raw[j].id === coId)) kept.push(raw[j]);
+          }
+          rec[SOW_FIELD + '_raw'] = kept;
+        }
+        var card = container && container.querySelector(
+          '.scw-ws-v2-card[data-scw-ws-v2-record="' + ids[k] + '"]');
+        var row = card && card.querySelector('.scw-ws-v2-row');
+        if (row && row.hasAttribute('data-scw-co-adopt-row')) {
+          setRowState(row, ids[k], vk, false);
+        }
+      }
+      if (container) updateBulkToolbar(vk);
+      (function (panelKey) {
+        function reread() {
+          if (!document.getElementById(panelKey)) return;   // navigated away
+          if (ns.data && typeof ns.data.refetchAndNotify === 'function') {
+            ns.data.refetchAndNotify(panelKey);
+          }
+        }
+        reread();
+        setTimeout(reread, 1500);
+      })(vk);
+    }
+  }
+  ns.coAdopt.afterUnlink = afterUnlink;
+
   // ── Wiring ────────────────────────────────────────────────────────────
   var views = adoptViews();
   if (!views.length) return;
