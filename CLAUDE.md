@@ -789,7 +789,17 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   order, so it needs Micah's go-ahead. The SIGNED change order (eSignatures PDF) is all Adds, $32,628.00 = installation
   $28,393 + equipment $4,235 (11 NanoBeam kits, 11 surge kits; the labor is 36 camera swaps onto existing cabling, 6
   switch installs, 4 uplinks, a drop pendant and the NanoBeam installs); the CO SOW record read $32,643 / $4,250 the day
-  it was signed ($15 more, not explained) — the invoice should match the signed $32,628 before tax. Rule: never hang a scenario's main line on a
+  it was signed ($15 more, not explained) — the invoice should match the signed $32,628 before tax. **Replayed by Micah 2026-11-30
+  17:35 UTC (run `7c6baa9c5de448139de0b3d668a04cc3`, 248 operations, status warning)**: everything ran ONCE — acceptance
+  signed, CO Accepted, 19 install items (one per CO line), 4 photo slots, the ClickUp / Slack notice, 11.06 (equipment
+  order, its own run succeeded), the closeout link — EXCEPT the invoice: [63] searches Xero for an invoice whose Reference
+  contains the deal id, a project greenlit on Knack 1 has none (`{ __IMTLENGTH__: 0 }`), so [50] failed "Missing value of
+  required parameter 'Contact'" and that branch ([50] → [51] → [52] → [65]) sits in Incomplete executions. Fix = Resolve
+  that incomplete execution with the customer's Xero contact set on [50] (lines already built: 11 × $370, 11 × $15,
+  installation $28,393 = $32,628, tax $2,691.81). NEVER replay the whole run again: it would double the 19 install items,
+  the equipment order and the notices. The company record (object_1) stores no Xero contact id (`field_1544` is the
+  eSignatures template id), so every change order on a Knack 1 project will stop here until [50] has a fallback (find the
+  Xero contact by company name) — proposed, NOT built. Rule: never hang a scenario's main line on a
   search for an optional record; put it on a side route with a "found one" filter.
 - **Why that project had no closeout record, and what the K1 → K2 conversion does to a project with several
   acceptances (2026-11-29, read off Make + ClickUp)**: a closeout record (object_132, project link `field_2893`) is
