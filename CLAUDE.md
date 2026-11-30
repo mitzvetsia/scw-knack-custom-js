@@ -2863,6 +2863,31 @@ off PENDING** (module 411 writes no status), so a request that produced a survey
 request and running Mark Ready again creates a SECOND survey; check the 04.04 run history first. Test:
 `tests/misc/test-ops-stepper-survey-send.js`.
 
+## A survey sent twice leaves an empty bid the reconcile page defaults to (2026-11-30, diagnosed, NOT fixed)
+
+ClickUp 86bd40um2 (Town of Summerfield, SOW 2133 — Lee: "several items that don't have a sub bid"; the sub: "pricing is all
+there"). Both were right. Read off Make: the survey send (04.04, scenario 4854654) was posted TWICE on 11/16, 17:40:17 and
+17:42:27 UTC — identical payloads (same SOW_OPS request, same SOW), the second 9 s after the first run ended — so the project
+has SR456 / bid 510 and SR457 / bid 511, both with REL_scopes of work `field_2387` = SOW 2133. The sub worked 511; 510 is a
+Draft nobody opened. The sub's first submit (11/25) auto-synced 511 to the SOW (06.02, called by 05.08 [58] with
+`{packageId, sowId}`): 33 lines updated, 5 SOW lines created for the items the sub added. With no basis saved (`field_2942`
+blank), `sub-bid-diff/render.js assignedDefaultFor` takes the FIRST bid in view_3573 order (the "BID_packages" grid on
+RECONCILE BIDS, Projects → Project Dashboard → RECONCILE BIDS: no filter, sorted by bid number) whose REL_SOW names the SOW
+= bid 510, whatever its status. The five added lines exist only on 511, so they read "Not bid · not on basis bid" beside the
+SOW labor 511 put there. Fix on the page: pick bid 511 as the basis. Inferred, not seen: that Lee's page was on the default
+(the SOW had no basis on 11/25, the last read on hand; the five rows match exactly).
+- **Why it can be sent twice**: 04.04 [411] writes no status, so the request stays PENDING, stays on view_4141 and the stepper
+  keeps offering "Send Pending Survey Request" (the section above). The payload names no user.
+- **A resubmitted bid never re-syncs the SOW**: 05.08 (scenario 4659591) router [43] — the route [58] → 06.02 runs only
+  while the SURVEY_request's `field_2955` DATE_first bid submitted is blank; afterwards the route [62] only moves the ClickUp
+  task. A resubmit (or a second bid on the same request) regenerates the PDF and nothing else; later SOW changes come from
+  the reconcile page's "Update SOW to match this bid".
+- **04.04 [62] takes the bid's tech group from the PROJECT (`9.field_673`), not from the payload's `branchIds`**: bid 510 got
+  "Undefined" (and no terms text), bid 511 the sub — the project's tech group changed between the two runs, and 04.04 does
+  not write it. [245] also REPLACES each MDF/IDF's `field_2435` survey request with the new one.
+- Proposed, NOT built: [411] sets `field_2992` = SUBMITTED; the default basis skips a Draft bid when a Submitted one names
+  the same SOW, and the page says when two bids name one SOW.
+
 ## Quote expiration extensions: the AE (or Ops) asks the basis bid's sub directly (bundle 2026-11-05) — `src/features/quote-extension.js`
 
 ClickUp 86ba5wg3f (design locked 2026-10-23; CU rules, the discontinued gate and the Ops surfaces decided 2026-11-05).
