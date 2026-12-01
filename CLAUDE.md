@@ -1713,6 +1713,27 @@ products that landed are un-ticked and the status names the failures, so "Add" a
 The dialog is inert while sending. Test seams: `ns.toolbar._accQueue` / `_accRetry` / `_accRefresh`.
 Test: `tests/worksheet-v2/test-add-accessories-multi.js`.
 
+**Make 02.03 (scenario 4740937, the hook behind this modal) stopped on a deleted accessory — patched live 2026-12-01.**
+Its last step wrote the parent's forward list `field_2207` = the list it had just read + the new accessory. On SOW 2174 a
+camera's list still named an accessory that had been deleted (Knack returned the dead id, identifier and all, on the read
+and refused it on the write: "400: <id> is invalid for field_2207"). A webhook scenario stops on its first error, and
+**the hook keeps answering "Accepted" while it is stopped**, so the modal reported success, nothing appeared, and three
+users re-clicked for an hour: 18 requests queued, 10 of them the same bracket on one camera. Patched through the Make
+connector (flow now [1] → [8] product → [6] parents → [5] parent → [12] search the parent's accessories by `field_2464` →
+[13] aggregate → [9] create → [11] iterate (the parent's list + the new id) → [14] get each, error handler [15] Ignore →
+[16] aggregate → [10] write the list):
+- **[10] writes only accessories that still exist** — every id is read first; one that does not come back is left out.
+- **[9] skips a parent that already has this accessory product** (filter over [13]: any child whose `field_1949` names
+  the product). It is what made the queue safe to drain (18 requests → 5 accessories) and makes re-sends harmless; the
+  cost is that a second identical accessory line on the same device can no longer be added through this modal (raise the
+  chip's quantity instead). Remove [9]'s filter to undo.
+- **Sequential processing ON**: [10] is a read-modify-write, and the modal sends one call per ticked product, two in
+  flight, for the same parents; the duplicate check also needs one run at a time.
+- In a skipped (duplicate) run the list is not rewritten: the camera the failure happened on keeps its bracket (back-pointer
+  set, shows on the worksheet) but its `field_2207` still lacks it until the next add under that camera.
+- NOT done: "store incomplete executions" (so one bad record no longer stops everybody), and telling the user when Make
+  accepted an add and nothing arrived (the modal cannot tell a stopped scenario from a working one).
+
 ## Bulk photo ASSIGN modal — v2 "+ Add Photos" (LIVE for @getscw.com 2026-10-16, rev 3) — `src/features/worksheet-v2/photo-assign.js`
 
 Gate: `CONFIG.ALLOWED_DOMAINS` (`['getscw.com']` since 2026-10-16) + `ALLOWED_EMAILS` for one-offs (both
