@@ -1731,8 +1731,21 @@ connector (flow now [1] → [8] product → [6] parents → [5] parent → [12] 
   flight, for the same parents; the duplicate check also needs one run at a time.
 - In a skipped (duplicate) run the list is not rewritten: the camera the failure happened on keeps its bracket (back-pointer
   set, shows on the worksheet) but its `field_2207` still lacks it until the next add under that camera.
-- NOT done: "store incomplete executions" (so one bad record no longer stops everybody), and telling the user when Make
-  accepted an add and nothing arrived (the modal cannot tell a stopped scenario from a working one).
+- **It stopped again an hour later (15:03 UTC) on "500: Internal Server Error" from Knack at [10]**, with a valid list
+  (both ids had just been read). Not the dead-id case: Knack's own error, on the list write right after the create. The
+  same error stopped this scenario at [10] on 2026-11-20, so it recurs. Five more requests queued (the user re-clicked one
+  camera four times). **[10] now retries by itself**: error handler [17] wait 5 s → [18] the same write → error handler
+  [19] wait 20 s → [20] the same write → [21] Ignore. A list write that fails three times is given up (the accessory
+  exists and points at its parent, so it shows on the worksheet; only the parent's `field_2207` lacks it) and the scenario
+  keeps running. The retries re-send the list built before the failure, so an accessory deleted during the run fails all
+  three. Drained clean after the patch (5 runs, queue 0); the retry path itself has NOT run live.
+- Read off the runs (an inference): users on SOW 2174 appear to be swapping one mount for another on each camera (E-003's
+  Electrical Box Mount pointed at it at 15:03 and no longer did at 15:14, after the Outdoor Wall Mount Bracket was added),
+  which would explain the deleted ids in the forward lists.
+- NOT done: the other Knack steps ([8] product, [5] parent, [12] search, [9] create) still stop the scenario for everybody
+  on any Knack error (a read cannot be retried in an error route: later steps map the first module's output; the proper
+  tool is a Break handler with automatic retries, which needs "store incomplete executions" switched on); and telling the
+  user when Make accepted an add and nothing arrived (the modal cannot tell a stopped scenario from a working one).
 
 ## Bulk photo ASSIGN modal — v2 "+ Add Photos" (LIVE for @getscw.com 2026-10-16, rev 3) — `src/features/worksheet-v2/photo-assign.js`
 
