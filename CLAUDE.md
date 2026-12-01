@@ -1747,6 +1747,40 @@ connector (flow now [1] → [8] product → [6] parents → [5] parent → [12] 
   tool is a Break handler with automatic retries, which needs "store incomplete executions" switched on); and telling the
   user when Make accepted an add and nothing arrived (the modal cannot tell a stopped scenario from a working one).
 
+## SVS ↔ SCW ClickUp status sync (rule decided + patched live 2026-12-01)
+
+Lee: "the Install and SVS CU boards are getting out of sync again". The SCW "Install Work" list (48524051) and the SVS
+list (901400816107) are kept in step ONLY by two one-way Make scenarios, which did not agree with each other:
+**13.01** (1757354, "Status Update in Subcontractor Folder -> Mirror on Master SCW List") copied every SVS status onto
+the SCW task named by the SVS task's `SCW Task ID` field; **00.00** (1034321, "Project Status changes in Clickup =
+update a shit ton of things") copied only SOME SCW statuses to the task named by `Subcontractor Task ID` (not sales bid
+review, site visit requested / scheduled, coc sent, closed-lost). 13.01 also swallowed ClickUp errors (an Ignore
+handler on its task read: a ClickUp 500 on 11/19 dropped Candlewood's prepare bid with a "success" run).
+- **The rule (Micah)**: SVS is a coarser view of SCW. SCW sales bid review + prepare bid = SVS prepare bid. SCW final
+  bid submitted, getting agreement/payment, all the logistics = SVS final bid submitted ("there is an argument for an
+  additional 'greenlit - preparing to schedule' SVS status", not built). Every other SVS status = the same name on SCW.
+  SCW-only statuses (sow prep, sow sign off, ready for site visit, revise bid, radio silent, equipment only) leave SVS
+  alone. An SVS move to prepare bid carries to SCW as prepare bid; only the FIRST bid submission sends SCW to sales bid
+  review, through 05.08 (it sets SVS sales bid review, 13.01 copies it, 00.00 then moves SVS on to prepare bid — no
+  05.08 change).
+- **13.01 now**: [4] read the SVS task (Break, 3 retries / 1 min) → router [13] route 2: [18] read the SCW task (Break)
+  → [20] copy the SVS status onto SCW (Break), filtered OUT when the SCW status already corresponds
+  (`switch(trim(lower(18.status.status)); "sales bid review"; "prepare bid"; "getting agreement/payment"; "final bid
+  submitted"; "all the logistics"; "final bid submitted"; …)` ≠ the SVS status). The old straight copy [5] (route 0) is
+  gone; the Knack survey-request update and the "a person moved SVS into sales bid review" comment routes are unchanged.
+  The skip is what stops a ping-pong: SCW → sales bid review makes 00.00 set SVS prepare bid, and the copy back must not
+  push SCW to prepare bid.
+- **00.00 now**: a new route 2 on router [182] — [241] sets the SVS task to the SCW status translated by the rule
+  (filter: `Subcontractor Task ID` exists and the status has an SVS equivalent), Break handler [242]. It runs beside the
+  old per-status steps ([209], [124], [239], [125], [123], [126], [162], [127]), which write the same values (some also
+  dates); route 0 still filters out closed-lost, so the new route is the only one that carries it.
+- **Not live-tested** (both patched 2026-12-01 ~20:45 UTC). First moves to watch: an SCW task into sales bid review
+  (SVS should go to prepare bid and SCW stay put) and into closed-lost (SVS should follow).
+- **Also seen, not changed**: "Work Order Status Changed" (1614205) writes "REVIEW BID" and *00 PUBLISH PROPOSAL [98]
+  writes "gfe submitted" — neither status exists on the SCW list any more; several HTTP steps carry a ClickUp personal
+  token in plain text (13.04 [36]/[37], 1968429 [5], 3333329 [92], 3283881 [32]). 00.00 had 74 stored incomplete runs
+  and 13.01 14 on 2026-12-01 — unread.
+
 ## Bulk photo ASSIGN modal — v2 "+ Add Photos" (LIVE for @getscw.com 2026-10-16, rev 3) — `src/features/worksheet-v2/photo-assign.js`
 
 Gate: `CONFIG.ALLOWED_DOMAINS` (`['getscw.com']` since 2026-10-16) + `ALLOWED_EMAILS` for one-offs (both
