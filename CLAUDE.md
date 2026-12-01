@@ -3575,6 +3575,13 @@ This is a **copy-paste-and-modify codebase, not a design space.** Every feature 
   TaxJar calls (110/149/168) hit `api.sandbox.taxjar.com`; module 234 updates
   object_125 with the ACCEPTANCE id (`{{2.id}}`); `recurring` lines are never
   invoiced anywhere.
+- **Service call invoices (scenario 1034355 "Service Call Closeout - Create Invoice",
+  2026-12-01)**: the labor tax lookup [86] "Look up tax rates on Repair" (tax code
+  19007, its $0 answer turns the labor line tax-exempt in [83]) called TaxJar's
+  SANDBOX while the equipment lookup [80] called production. The sandbox has its own
+  nexus list, so a labor-only service call in a newly added state (Maine, nexus
+  2026-10-01; INV-12081 is the suspected case, not confirmed) went out with no tax.
+  [86] now uses the production URL and key, the same as [80]. Not run live yet.
 
 ### 17. Builder snippets ship the live Knack REST API key client-side — migrate to view-based reads (HIGH PRIORITY / SECURITY)
 - **The hole**: the out-of-bundle Builder snippets that populate `window.SCW.*` globals (`productBucketMap`, and the newer `deliverablesFields` for the questionnaires) authenticate with the app's **REST API key** in client-side JS. That key is delivered to and used in the **browser** — Knack Builder "JavaScript" is NOT server-side — so anyone who can load the page can read it (DevTools → Network → any `api.knack.com` request → `X-Knack-REST-API-Key` header, in plaintext). A Knack REST key is **not role-scoped**: it grants full read/write to every object, bypassing view/role permissions. This is bad on internal pages and **much worse on customer-facing pages** (e.g. the customer questionnaire `view_4031`), where customers could extract it and read/write all app data.
