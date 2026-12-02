@@ -1747,6 +1747,24 @@ connector (flow now [1] → [8] product → [6] parents → [5] parent → [12] 
   tool is a Break handler with automatic retries, which needs "store incomplete executions" switched on); and telling the
   user when Make accepted an add and nothing arrived (the modal cannot tell a stopped scenario from a working one).
 
+## A Sales re-publish keeps the bid basis (Make 4701020 patched live 2026-12-02)
+
+Micah: "if sales re-publishes the quote after ops — like when they make a discount adjustment — the Bid basis field is
+getting overwritten." The shared publish scenario "*00 PUBLISH PROPOSAL …" (4701020, every Publish button's hook) creates
+a NEW SOW_proposal (object_125) on every publish ([23]) and marks the earlier ones Superseded ([42]); only the
+publish-final route fills the basis set ([168] bid package → [169]/[170] bid PDF → [176] → [57]: SYS_bid basis
+`field_2960`, basis json `field_2959`, bid snapshot HTML `field_2944`, bid basis PDF `field_2945`). [23] took the sub
+`field_2958` and the diff `field_2943` from the payload, which the Sales button (`sales-stepper.js`, stepId
+`publish-proposal`) never carries (its PUBLISH_KEYS has no subBid* keys). So the Sales copy — the one the client accepts —
+had no basis, and neither did its Acceptance (11.04 / the CO chain read the sub off it). Now: [41] also aggregates each
+earlier proposal's basis set (`basisId`, `subId`, `basisJson`, `bidHtml`, `diffHtml`, `pdfId`), and on
+`stepId = publish-proposal` [23] copies the set from the NEWEST earlier proposal whose `field_2960` is the SOW's current
+basis (`104.field_2942_raw`); the payload's `subBidBasisSubId` / `subBidDiffHtml` still win when present. No match (no
+final yet, a K1 basis, the basis changed since the last final) = blank, as before. Every other step is unchanged
+(publish-final still refills the set at [57]). A proposal already blanked heals on the next Sales publish (the match skips
+the blank copies and finds the final). Acceptances already made from a blank copy do not heal. Not run live yet: first
+check = the next Sales publish's [23] input shows `field_2960`.
+
 ## SVS ↔ SCW ClickUp status sync (rule decided + patched live 2026-12-01)
 
 Lee: "the Install and SVS CU boards are getting out of sync again". The SCW "Install Work" list (48524051) and the SVS
