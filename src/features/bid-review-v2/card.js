@@ -977,8 +977,9 @@
     for (var i = 0; i < list.length; i++) {
       var it = list[i] || {};
       var name = it.productName || it.label || 'Accessory';
-      if (!by[name]) { by[name] = { name: name, count: 0, devices: [] }; order.push(name); }
+      if (!by[name]) { by[name] = { name: name, count: 0, devices: [], kept: 0 }; order.push(name); }
       by[name].count += Math.max(1, Number(it.qty) || 1);
+      if (it.notes) by[name].kept++;
       var dev = it.parentLabel || '';
       if (dev && by[name].devices.indexOf(dev) === -1) by[name].devices.push(dev);
     }
@@ -992,6 +993,18 @@
       'data-bid-name="' + escapeHtml(bidName || '') + '" ' +
       'data-count="' + list.length + '">' + escapeHtml(label) + '</button>';
   }
+  function orphanKeptTag(it) {
+    return (it && it.notes) ? ' <span class="scw-bid-review-v2__orphan-acc-kept" title="' +
+      escapeHtml(it.notes) + '">has a sub note · kept</span>' : '';
+  }
+  // What "Remove" does, said the same way on the cell, the bar and the
+  // confirm window (Make 06.09): nothing on it → deleted from the survey; a
+  // note or photo → kept, off the bid, detached, with an SCW note.
+  function orphanWhatHtml(one, bid) {
+    return 'Removing ' + (one ? 'it' : 'them') + ' deletes a line with nothing on it from the survey. ' +
+      'A line with a note or a photo is kept on the survey instead: off ' + escapeHtml(bid) +
+      ', no longer under its device, with an SCW note saying why.';
+  }
   function orphanCellHtml(row, pkg, sowId) {
     var pkgId = pkg && pkg.id;
     var list = row && row.orphanAcc && pkgId && row.orphanAcc[pkgId];
@@ -1003,13 +1016,13 @@
         (one ? 'Accessory' : list.length + ' accessories') + ' on ' + escapeHtml(bid) +
         ', not on any SOW · no labor</div>' +
       '<ul class="scw-bid-review-v2__orphan-acc-list">' +
-        list.map(function (it) { return '<li>' + escapeHtml(orphanItemName(it)) + '</li>'; }).join('') +
+        list.map(function (it) { return '<li>' + escapeHtml(orphanItemName(it)) + orphanKeptTag(it) + '</li>'; }).join('') +
       '</ul>' +
       '<div class="scw-bid-review-v2__orphan-acc-note">' +
-        (one ? 'Its SOW accessory line was deleted or swapped. Taking it off ' : 'Their SOW accessory lines were deleted or swapped. Taking them off ') +
-        escapeHtml(bid) + ' leaves ' + (one ? 'it' : 'them') + ' on the survey under this device. Nothing is deleted.' +
+        (one ? 'Its SOW accessory line was deleted or swapped. ' : 'Their SOW accessory lines were deleted or swapped. ') +
+        orphanWhatHtml(one, bid) +
       '</div>' +
-      orphanBtnHtml(pkgId, sowId, list, 'Take ' + (one ? 'it' : 'these ' + list.length) + ' off ' + bid, bid) +
+      orphanBtnHtml(pkgId, sowId, list, 'Remove ' + (one ? 'it' : 'these ' + list.length) + ' from ' + bid, bid) +
     '</div>';
   }
   function orphanBarRow(grid, colspan) {
@@ -1028,6 +1041,8 @@
           (g.devices.length > 6 ? ' +' + (g.devices.length - 6) + ' more' : '');
         return '<li><b>' + escapeHtml(g.name) + '</b>' + (g.count > 1 ? ' × ' + g.count : '') +
           (devs ? ' <span class="scw-bid-review-v2__orphan-bar-devs">on ' + escapeHtml(devs) + '</span>' : '') +
+          (g.kept ? ' <span class="scw-bid-review-v2__orphan-acc-kept">' +
+            (g.kept === 1 && g.count <= 1 ? 'has a sub note · kept' : g.kept + ' with a sub note · kept') + '</span>' : '') +
           '</li>';
       }).join('');
       lines.push('<div class="scw-bid-review-v2__orphan-bar-line" data-pkg-id="' + escapeHtml(pkg.id) + '">' +
@@ -1035,12 +1050,11 @@
           '<div><b>' + escapeHtml(who) + '</b> still lists ' + list.length + ' SCW-provided accessor' +
             (one ? 'y' : 'ies') + ' that no SOW line carries any more (no labor, so the bid total is unaffected):</div>' +
           '<ul class="scw-bid-review-v2__orphan-bar-list">' + items + '</ul>' +
-          '<div class="scw-bid-review-v2__orphan-bar-note">Taking ' + (one ? 'it' : 'them') + ' off removes ' +
-            (one ? 'it' : 'them') + ' from ' + escapeHtml(who) + ' only. Each stays on the survey, attached to its ' +
-            'device, and on any other bid it is on. Nothing is deleted and the sub is not sent a change request.</div>' +
+          '<div class="scw-bid-review-v2__orphan-bar-note">' + orphanWhatHtml(one, who) +
+            ' The sub is not sent a change request.</div>' +
         '</div>' +
         orphanBtnHtml(pkg.id, grid.sowId, list,
-          'Take ' + (one ? 'it' : 'these ' + list.length) + ' off ' + who, who) +
+          'Remove ' + (one ? 'it' : 'these ' + list.length) + ' from ' + who, who) +
       '</div>');
     }
     if (!lines.length) return null;

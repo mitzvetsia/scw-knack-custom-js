@@ -483,7 +483,7 @@
         var oIds = String(orphanBtn.getAttribute('data-ids') || '').split(',').filter(Boolean);
         var oPkg = orphanBtn.getAttribute('data-pkg-id') || '';
         if (!orphans || typeof orphans.takeOffBid !== 'function' || !oIds.length || !oPkg) {
-          if (typeof v1.renderToast === 'function') v1.renderToast('Could not take those lines off the bid — refresh and retry', 'error');
+          if (typeof v1.renderToast === 'function') v1.renderToast('Could not remove those lines from the bid — refresh and retry', 'error');
           return;
         }
         var oN = oIds.length;
@@ -504,16 +504,16 @@
         var oLabel = orphanBtn.textContent;
         var ask = typeof orphans.confirmTakeOff === 'function'
           ? orphans.confirmTakeOff({ bidName: oBid, items: oItems, count: oN })
-          : Promise.resolve(window.confirm('Take ' + oN + ' line(s) off ' + oBid + '? They stay on the survey; nothing is deleted.'));
+          : Promise.resolve(window.confirm('Remove ' + oN + ' line(s) from ' + oBid + '? A line with nothing on it is deleted from the survey; one with a note or a photo is kept, off the bid, with an SCW note.'));
         ask.then(function (yes) {
           if (!yes) return;
           orphanBtn.disabled = true;
-          orphanBtn.textContent = 'Taking off…';
-          orphans.takeOffBid(oPkg, oIds, { sowId: oSow }).then(function (res) {
+          orphanBtn.textContent = 'Removing…';
+          orphans.takeOffBid(oPkg, oIds, { sowId: oSow, bidName: oBid }).then(function (res) {
             if (res && res.ok) {
               if (typeof v1.renderToast === 'function') {
-                v1.renderToast('Taking ' + oN + ' line' + (oN === 1 ? '' : 's') + ' off ' + oBid +
-                  ' (they stay on the survey) — the grid refreshes in a few seconds', 'success');
+                v1.renderToast('Removing ' + oN + ' line' + (oN === 1 ? '' : 's') + ' from ' + oBid +
+                  ' — the grid refreshes in a few seconds', 'success');
               }
               var refetch = function () {
                 if (ns.data && typeof ns.data.refetchAll === 'function') ns.data.refetchAll();

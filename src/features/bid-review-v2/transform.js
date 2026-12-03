@@ -475,7 +475,10 @@
           productName: cell.productName || r.productName || '',
           qty:         cell.qty,
           parentLabel: parent.displayLabel || '',
-          parentRowId: parent.id
+          parentRowId: parent.id,
+          // The sub's survey note: a line with one is kept (off the bid,
+          // detached, SCW note) instead of deleted — Make 06.09's rule.
+          notes:       String(cell.notes == null ? '' : cell.notes).trim()
         };
         (parent.orphanAcc[pids[k]] = parent.orphanAcc[pids[k]] || []).push(entry);
         (byPkg[pids[k]] = byPkg[pids[k]] || []).push(entry);

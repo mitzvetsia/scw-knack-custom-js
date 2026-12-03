@@ -1824,18 +1824,28 @@ accessory only by reading the SOW line, which is gone). Two ways it broke here:
      `orphanBarRow`): a `bid-only` row (its line item is on no SOW) whose bid record names a REL_parent (`field_2416`)
      that is a row of this grid, with no labor / rate on any shown bid and Require Sub Bid (`field_2478`) = No, is no
      longer a grid row. It is listed in the parent's bid cell ("Accessory on the bid, not on any SOW · no labor",
-     amber, with **Take off the bid**) and counted in a bar above the grid per bid ("Bid 521 still lists 15
-     SCW-provided accessories … **Take all 15 off the bid**"). A priced line, a Require-Sub-Bid-Yes line, a line whose
-     parent is not on the grid, an `other-sow` line and a column the basis filter hides stay as before. Folded rows
-     are left out of `grid.rows` (they are $0, so no total moves). The button (`bid-review-v2/init.js`) opens
-     `SCW.bidOrphans.confirmTakeOff` (amber window: every line named with its device, "They leave Bid 521. The bid
-     total does not change. / Each stays on the survey, attached to its device, and on any other bid it is on. /
-     Nothing is deleted, and the sub is not sent a change request.", `Keep them | Take N off Bid 521`), then posts to
-     Make 06.09 with the bid and the survey item ids and re-reads the grid twice. **What "take off" means**
-     (Micah, same day: "the records will stay connected to the survey record?" — yes): only that bid's link
-     (`field_2415`) leaves the survey item; the item stays on the survey request with its REL_parent, and on the
-     sub's survey worksheet it moves to "(no bid)". The cell, the bar (accessories grouped by name with their
-     devices) and the button labels all name the bid and say so.
+     amber, with **Remove from the bid**) and counted in a bar above the grid per bid ("Bid 521 still lists 15
+     SCW-provided accessories … **Remove these 15 from Bid 521**"). A priced line, a Require-Sub-Bid-Yes line, a line
+     whose parent is not on the grid, an `other-sow` line and a column the basis filter hides stay as before. Folded
+     rows are left out of `grid.rows` (they are $0, so no total moves). The button (`bid-review-v2/init.js`) opens
+     `SCW.bidOrphans.confirmTakeOff` (amber window: every line named with its device, a line with a sub survey note
+     tagged "has a sub note · kept", what happens to each kind, `Keep them | Remove N from Bid 521`), then posts to
+     Make 06.09 with the bid (id + name) and the survey item ids and re-reads the grid twice.
+     **What "remove" does — the rule (Micah, same day: "the problem with deleting it is 'where did it go?'; the
+     problem with detaching it is we'll never figure out where it went; the problem with keeping it is confusion …
+     if it has NO sub bid number on it OR the sub bid required is set to NO … we can safely delete it; if it has a
+     sub bid number, a note, or anything that tells us it matters? then it should be detached but kept and ideally
+     we have a note somewhere explaining what happened")**. A first cut only took the bid link off and left the item
+     under its camera on the survey; "this is going to confuse the person looking at the survey — who has a camera,
+     with a child accessory, but the accessory isn't on the bid". Now, per survey item with NO SOW line: nothing on it
+     (no sub bid $, no survey note `field_2412`, no SCW note `field_2418`, no photo with an image) → the survey item
+     is DELETED (it leaves every bid with it); a note or a photo → KEPT: off this bid, REL_parent `field_2416`
+     cleared (it no longer reads as the camera's accessory), and a dated SCW note on top of `field_2418` ("[12/03/2026]
+     Taken off Bid 521 and detached from I-001 by SCW. The SOW line this <product> matched was deleted or swapped on
+     the SOW. It was kept, not deleted, because it carries a note or a photo."); a sub bid $ → the SCW note only (bid
+     and parent untouched: taking a priced line off changes the sub's total, which is a change request). Require Sub
+     Bid is not part of the test (the two halves of the rule overlap on it; an amount or a note decides). The page
+     sees the survey note only, so its "kept" tags can under-count (Make also counts the SCW note and photos).
   2. **Dead SOW links on change requests**: `change-requests.js liveSowItemId` — the submit payload sends `sowItemId`
      only when the fully loaded SOW items grid (view_3921, loaded = Knack's server total) has that line; a dead one is
      sent blank and named on the entry (`sowItemGone`) with a console warning; a partial / missing grid sends it
@@ -1843,18 +1853,23 @@ accessory only by reading the SOW line, which is gone). Two ways it broke here:
      error handler — retry the same create ([125] / [126] / [127]) → retry WITHOUT `field_2708` ([128] / [129] / [130])
      → Ignore ([131] / [132] / [133]). A line is now lost only when Knack refuses it three times, and still silently
      (the webhook answered at [69] long before; nothing reports it back).
-  3. **Deleting a SOW line takes its unpriced bid lines off the bids**: `src/features/bid-orphan-cleanup.js`
+  3. **Deleting a SOW line cleans up its bid lines**: `src/features/bid-orphan-cleanup.js`
      (`SCW.bidOrphans`). The worksheet's card trash (init.js kebab, with the accessory cascade), the accessory chip ×
      and the bulk delete call `afterSowLinesDeleted(viewKey, ids)` BEFORE deleting: it reads each record's Bid Source
      (`field_2630`, served on view_3962 / view_3921 / view_4079 — not on the sales view_3586, so sales deletes send
      nothing) and, 4 s later, posts one batch to `MAKE_BID_ORPHAN_CLEANUP_WEBHOOK`. **Make 06.09** "BID RECONCILIATION
-     | Take orphaned unpriced lines off the bid" (scenario 5083566, built + activated 2026-12-03, folder of 07.04):
-     webhook → iterate `surveyItemIds` → get the survey item (error → Ignore) → filter: `field_2404` empty AND
-     `field_2400` empty / 0 AND on a bid → `field_2415` = minus `packageId` (reconcile button) or empty (worksheet
-     delete, every bid). So a delete that failed, or a priced line, is left alone; nothing is deleted. One test
-     call with a fake id ran clean (3 operations, no write). Not covered: 02.02's product change (it never deletes the
-     old accessory — the cleanup runs when someone deletes it) and the three in-place product edits (still matched).
-  The Darke lines already orphaned are NOT cleaned up: the page now shows them under their cameras with the button.
+     | Clean up bid lines whose SOW line is gone" (scenario 5083566, built 2026-12-03, folder of 07.04): webhook →
+     [2] iterate `surveyItemIds` → [3] get the survey item (error → Ignore) → [7] search DOC_photos (`field_2419` is
+     the item, `field_771` not blank, limit 1) → router [8]: route 0 [9] DELETE (no SOW line, no $, no notes, no
+     photo), route 1 [10] keep (no SOW line, no $, a note or a photo: `field_2415` minus `packageId` or empty on a
+     worksheet delete, `field_2416` empty, SCW note), route 2 [11] note only (no SOW line, a $); each with an Ignore
+     handler. Every route requires an empty `field_2404`, so a delete that failed is left alone. The same rule as
+     the reconcile button, applied on the worksheet path to EVERY bid line of a deleted SOW line (a device too: an
+     unpriced, note-less camera bid line goes with its SOW line). **NOT run live yet** (the first live delete is the
+     test). Not covered: 02.02's product change (it never deletes the old accessory — the cleanup runs when someone
+     deletes it) and the three in-place product edits (still matched).
+  The Darke lines already orphaned are NOT cleaned up: the page shows them under their cameras with the button; the 11
+  SVS took off the bid through the change request are off every bid, still under their cameras, and nothing reaches them.
   Tests: `tests/bid-review-v2/test-orphan-accessory-fold.js`, `tests/bid-review-v2/test-cr-dead-sow-link.js`.
 
 ## SOW Type "proposal" stopped greenlights (11.01 patched live 2026-12-03)

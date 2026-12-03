@@ -951,15 +951,19 @@ window.SCW.CONFIG = window.SCW.CONFIG || {
   MAKE_BULK_ADD_MOUNTING_BOX_WEBHOOK: "https://hook.us1.make.com/g43gvnp10lyo4xrcjkrdsv7fvmwmdb2b",
 
   // ─────────────────────────────────────────────────────────────
-  // Take orphaned, unpriced lines off the bid (bid-orphan-cleanup.js)
+  // Bid lines whose SOW line is gone (bid-orphan-cleanup.js)
   // ─────────────────────────────────────────────────────────────
-  // Make 06.09 "BID RECONCILIATION | Take orphaned unpriced lines off the
-  // bid" (scenario 5083566). Payload: { reason: 'sow-line-deleted' |
-  // 'reconcile-take-off-bid', packageId ('' = every bid), surveyItemIds,
-  // sowLineIds?, sowId?, viewKey?, triggeredBy }. Per survey item Make reads
-  // object_114 and writes field_2415 (minus packageId, or empty) ONLY when
-  // field_2404 (SOW line) is empty, the sub bid field_2400 is empty / 0 and
-  // the item is on a bid. Response ignored ("Accepted").
+  // Make 06.09 "BID RECONCILIATION | Clean up bid lines whose SOW line is
+  // gone" (scenario 5083566). Payload: { reason: 'sow-line-deleted' |
+  // 'reconcile-take-off-bid', packageId ('' = every bid), bidName?,
+  // surveyItemIds, sowLineIds?, sowId?, viewKey?, triggeredBy }. Per survey
+  // item (object_114) with NO SOW line (field_2404 empty), Make:
+  //   nothing on it (no sub bid $ field_2400, no survey note field_2412, no
+  //   SCW note field_2418, no photo with an image) → DELETES the item;
+  //   a note or a photo → field_2415 minus packageId (or empty), field_2416
+  //   REL_parent cleared, a dated SCW note prepended to field_2418;
+  //   a sub bid $ → the SCW note only.
+  // An item that still has a SOW line is left alone. Response ignored.
   MAKE_BID_ORPHAN_CLEANUP_WEBHOOK: "https://hook.us1.make.com/wosom1u6tv3vstj8rljlza8en49s1tiq"
 };
 

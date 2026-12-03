@@ -1,4 +1,4 @@
-/*** BID ORPHAN CLEANUP — take orphaned, unpriced lines off the bid ***/
+/*** BID ORPHAN CLEANUP — bid lines whose SOW line is gone ***/
 // 2026-12-03 (Darke Metals, ClickUp 1k5my1qmby9). A bid's accessory line
 // follows its SOW accessory line only through the survey item's field_2404
 // (REL_sow line item). Delete that SOW line — a mount swapped for another, a
@@ -13,12 +13,23 @@
 //     trash, accessory chip ×, bulk delete). Read BEFORE the delete: each
 //     deleted SOW line's Bid Source (field_2630 → the survey item(s) it was
 //     made from or matched to). Batched, sent a few seconds later so the
-//     deletes have landed; Make takes the item off EVERY bid.
-//   • takeOffBid(packageId, surveyItemIds) — the reconcile page's "Take off
-//     the bid" on the folded orphan lines; Make takes only that bid off.
-// Make re-reads each survey item and acts only when it has NO SOW line and NO
-// sub bid amount, so a delete that failed, or a priced line, is left alone.
-// Nothing is deleted: the survey items stay on the survey.
+//     deletes have landed.
+//   • takeOffBid(packageId, surveyItemIds) — the reconcile page's "Remove
+//     from the bid" on the folded orphan lines.
+// Make re-reads each survey item and acts only when it has NO SOW line (a
+// delete that failed is left alone). The rule (Micah, 2026-12-03: deleting
+// loses "where did it go?", detaching loses the trail, keeping confuses the
+// survey reader):
+//   • nothing on it — no sub bid $, no survey note (field_2412), no SCW note
+//     (field_2418), no photo with an image → the survey item is DELETED
+//     (off every bid with it);
+//   • a note or a photo → KEPT: off this bid (every bid on a worksheet
+//     delete), detached from its parent (field_2416 cleared, so it no longer
+//     reads as the camera's accessory), and a dated SCW note on top of
+//     field_2418 says what was taken off and why;
+//   • a sub bid $ → left on the bid with a dated SCW note (taking a priced
+//     line off is the sub's total: a change request).
+// Require Sub Bid is not part of the rule: an amount or a note decides.
 (function () {
   'use strict';
 
@@ -89,13 +100,14 @@
     });
   }
 
-  /** The reconcile page's "Take off the bid": these survey items off this bid. */
+  /** The reconcile page's "Remove from the bid": these survey items, this bid. */
   function takeOffBid(packageId, surveyItemIds, opts) {
     var ids = (surveyItemIds || []).filter(Boolean);
     if (!packageId || !ids.length) return Promise.resolve({ ok: false, status: 'nothing to send' });
     return post({
       reason: 'reconcile-take-off-bid',
       packageId: packageId,
+      bidName: (opts && opts.bidName) || '',
       surveyItemIds: ids,
       sowId: (opts && opts.sowId) || '',
       triggeredBy: who()
@@ -157,11 +169,13 @@
     return added;
   }
 
-  // ── The confirm window for "Take off the bid" ──────────────────────────
-  // Names every line (accessory · its device) and says exactly what changes:
-  // the bid loses the line, the survey item stays on the survey under its
-  // device and on any other bid, nothing is deleted, no change request goes
-  // to the sub. Resolves true / false. Keep them | Take N off <bid>.
+  // ── The confirm window for "Remove from the bid" ───────────────────────
+  // Names every line (accessory · its device) and says what happens to it:
+  // deleted from the survey when nothing is on it, kept (off the bid,
+  // detached, SCW note) when it carries a note. The page sees the survey
+  // note only; Make also counts the SCW note and photos, so a line marked
+  // "deleted" here can still be kept. Resolves true / false.
+  // Keep them | Remove N from <bid>.
   var STYLE_ID = 'scw-bid-orphans-css';
   function injectCss() {
     if (document.getElementById(STYLE_ID)) return;
@@ -174,6 +188,7 @@
       '.scw-bo-list{margin:6px 18px;padding:6px 10px 6px 26px;overflow:auto;flex:1 1 auto;background:#fffbeb;border:1px solid #fde68a;border-radius:6px}',
       '.scw-bo-list li{margin:2px 0;overflow-wrap:anywhere}',
       '.scw-bo-list li span{color:#92400e}',
+      '.scw-bo-list li em{font-style:normal;font-size:11px;font-weight:600;color:#1d4ed8;background:#eff6ff;border:1px solid #bfdbfe;border-radius:9px;padding:0 6px;margin-left:4px;white-space:nowrap}',
       '.scw-bo-what{margin:8px 18px 0;padding:0 0 0 18px;color:#374151;line-height:1.45}',
       '.scw-bo-what li{margin:2px 0}',
       '.scw-bo-actions{display:flex;justify-content:flex-end;gap:8px;padding:14px 18px}',
@@ -186,18 +201,20 @@
     st.textContent = css;
     document.head.appendChild(st);
   }
+  function hasNote(it) { return !!(it && String(it.notes == null ? '' : it.notes).trim()); }
   function esc(v) {
     return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
       return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
     });
   }
-  /** opts: { bidName, items: [{ productName, label, qty, parentLabel }], count } */
+  /** opts: { bidName, items: [{ productName, label, qty, parentLabel, notes }], count } */
   function confirmTakeOff(opts) {
     opts = opts || {};
     var items = opts.items || [];
     var n = items.length || opts.count || 0;
     var bid = opts.bidName || 'this bid';
     var one = n === 1;
+    var keptN = items.filter(hasNote).length;
     injectCss();
     return new Promise(function (resolve) {
       var ov = document.createElement('div');
@@ -206,27 +223,30 @@
         var name = it.productName || it.label || 'Accessory';
         var q = Number(it.qty);
         return '<li>' + esc(name) + (q > 1 ? ' (×' + q + ')' : '') +
-          (it.parentLabel ? ' <span>on ' + esc(it.parentLabel) + '</span>' : '') + '</li>';
+          (it.parentLabel ? ' <span>on ' + esc(it.parentLabel) + '</span>' : '') +
+          (hasNote(it) ? ' <em title="' + esc(String(it.notes).trim()) + '">has a sub note · kept</em>' : '') +
+          '</li>';
       }).join('');
       ov.innerHTML =
         '<div class="scw-bo-modal" role="dialog" aria-modal="true" aria-labelledby="scw-bo-title">' +
           '<div class="scw-bo-head">' +
-            '<div class="scw-bo-title" id="scw-bo-title">Take ' + (one ? 'this line' : 'these ' + n + ' lines') +
-              ' off ' + esc(bid) + '?</div>' +
+            '<div class="scw-bo-title" id="scw-bo-title">Remove ' + (one ? 'this line' : 'these ' + n + ' lines') +
+              ' from ' + esc(bid) + '?</div>' +
             '<div class="scw-bo-sub">' + (one ? 'This SCW-provided accessory is' : 'These SCW-provided accessories are') +
               ' on ' + esc(bid) + ' with no labor, and no SOW line carries ' + (one ? 'it' : 'them') +
               ' any more (the SOW accessory was deleted or swapped):</div>' +
           '</div>' +
           (list ? '<ul class="scw-bo-list">' + list + '</ul>' : '') +
           '<ul class="scw-bo-what">' +
-            '<li>' + (one ? 'It leaves ' : 'They leave ') + esc(bid) + '. The bid total does not change.</li>' +
-            '<li>' + (one ? 'It stays' : 'Each stays') + ' on the survey, attached to its device, and on any ' +
-              'other bid it is on.</li>' +
-            '<li>Nothing is deleted, and the sub is not sent a change request.</li>' +
+            '<li>A line with nothing on it is <b>deleted from the survey</b>, so it also leaves any other bid it is on.</li>' +
+            '<li>A line with a note or a photo is <b>kept on the survey</b>: it leaves ' + esc(bid) +
+              ', is no longer attached to its device, and gets an SCW note saying it was taken off and why.' +
+              (keptN ? ' ' + (keptN === 1 ? 'One line above has' : keptN + ' lines above have') + ' a sub note.' : '') + '</li>' +
+            '<li>The bid total does not change, and the sub is not sent a change request.</li>' +
           '</ul>' +
           '<div class="scw-bo-actions">' +
             '<button type="button" class="scw-bo-keep">Keep ' + (one ? 'it' : 'them') + '</button>' +
-            '<button type="button" class="scw-bo-go">Take ' + (one ? 'it' : n) + ' off ' + esc(bid) + '</button>' +
+            '<button type="button" class="scw-bo-go">Remove ' + (one ? 'it' : n) + ' from ' + esc(bid) + '</button>' +
           '</div>' +
         '</div>';
       document.body.appendChild(ov);

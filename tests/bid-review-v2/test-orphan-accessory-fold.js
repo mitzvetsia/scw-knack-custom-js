@@ -2,7 +2,7 @@
 // grid (2026-12-03, Darke Metals). A bid line whose SOW accessory line was deleted (field_2404 empty →
 // a bid-only row) used to render as its own "Not on any SOW" row. When it names its device
 // (REL_parent field_2416), carries no labor on any bid and says Require Sub Bid = No, it now folds:
-// listed in the device's bid cell with "Take off the bid", counted in a bar above the grid, left out
+// listed in the device's bid cell with "Remove from the bid", counted in a bar above the grid, left out
 // of the grid rows. A priced line, a Require-Sub-Bid-Yes line, a line whose parent is not on the grid,
 // and a line on another SOW (other-sow) stay rows. The button posts to Make 06.09 through
 // bid-orphan-cleanup.js (payload checked). Harness copied from test-not-on-sow-rows.js.
@@ -59,6 +59,7 @@ function bid(id, o) {
   if (o.parent) r.field_2416_raw = conn(o.parent, 'parent');
   if (o.rsb != null) r[FK.requireSubBid] = o.rsb;
   if (o.product) r[FK.productName] = o.product;
+  if (o.notes) r[FK.notes] = o.notes;
   return r;
 }
 const sowItems = [
@@ -94,7 +95,7 @@ const bids2 = [
   // Orphans: SOW line deleted → no field_2404; name the camera's BID record as parent.
   bid('o1', { item: null, label: 'I-001', labor: 0, parent: 'bA', rsb: 'No', product: 'Electrical Box Mount' }),
   bid('o2', { item: null, label: 'I-001', labor: 0, parent: 'bA', rsb: false, product: 'Wall Mount Bracket' }),
-  bid('o3', { item: null, label: 'I-002', labor: 0, parent: 'bF', rsb: 'No', product: 'Pendant Mount' }),
+  bid('o3', { item: null, label: 'I-002', labor: 0, parent: 'bF', rsb: 'No', product: 'Pendant Mount', notes: 'Pendant goes on the beam' }),
   // Stay rows:
   bid('k1', { item: null, label: 'I-001', labor: 25, parent: 'bA', rsb: 'No', product: 'Priced bracket' }),
   bid('k2', { item: null, label: 'I-001', labor: 0, parent: 'bA', rsb: 'Yes', product: 'RSB yes mount' }),
@@ -121,8 +122,10 @@ check('device cell shows the orphan box', !!box, true);
 check('box lists both accessories', box && [...box.querySelectorAll('li')].map(li => li.textContent), ['Electrical Box Mount', 'Wall Mount Bracket']);
 const cbtn = box && box.querySelector('[data-action="orphan_acc_off_bid"]');
 check('cell button carries the bid + the two survey ids', cbtn && [cbtn.getAttribute('data-pkg-id'), cbtn.getAttribute('data-ids'), cbtn.getAttribute('data-sow-id'), cbtn.getAttribute('data-bid-name')], [PKG8, 'o1,o2', SOW_A, 'Bid 521']);
-check('cell button names the bid', cbtn && cbtn.textContent, 'Take these 2 off Bid 521');
-check('cell box says the lines stay on the survey', box && /leaves them on the survey under this device\. Nothing is deleted/.test(box.textContent), true);
+check('cell button names the bid', cbtn && cbtn.textContent, 'Remove these 2 from Bid 521');
+check('cell box says what Remove does', box && /deletes a line with nothing on it from the survey\. A line with a note or a photo is kept on the survey instead: off Bid 521, no longer under its device, with an SCW note saying why\./.test(box.textContent), true);
+const tdF = card.buildBidCell(pF.cellsByPackage[PKG8], pF, g.packages[0], SOW_A, false);
+check('a line with a sub note is tagged kept', [...tdF.querySelectorAll('.scw-bid-review-v2__orphan-acc-list li')].map(li => li.textContent), ['Pendant Mount has a sub note · kept']);
 check('cell head names the bid', box && box.querySelector('.scw-bid-review-v2__orphan-acc-head').textContent, '2 accessories on Bid 521, not on any SOW · no labor');
 const tdK = card.buildBidCell(rowById(g, 'k1').cellsByPackage[PKG8], rowById(g, 'k1'), g.packages[0], SOW_A, false);
 check('a row without orphans has no box', !!tdK.querySelector('.scw-bid-review-v2__orphan-acc'), false);
@@ -130,11 +133,11 @@ const section = card.buildSowSection(g);
 const bar = section.querySelector('.scw-bid-review-v2__orphan-bar');
 check('bar above the grid', !!bar, true);
 const bbtn = bar && bar.querySelector('[data-action="orphan_acc_off_bid"]');
-check('bar button takes all three', bbtn && [bbtn.getAttribute('data-ids'), bbtn.textContent], ['o1,o2,o3', 'Take these 3 off Bid 521']);
+check('bar button takes all three', bbtn && [bbtn.getAttribute('data-ids'), bbtn.textContent], ['o1,o2,o3', 'Remove these 3 from Bid 521']);
 check('bar names the bid and the count', bar && /Bid 521 still lists 3 SCW-provided accessories that no SOW line carries/.test(bar.textContent), true);
 check('bar names each accessory with its device', bar && [...bar.querySelectorAll('.scw-bid-review-v2__orphan-bar-list li')].map(li => li.textContent),
-  ['Electrical Box Mount on I-001', 'Wall Mount Bracket on I-001', 'Pendant Mount on I-002']);
-check('bar says what taking them off does', bar && /removes them from Bid 521 only\. Each stays on the survey, attached to its device, and on any other bid it is on\. Nothing is deleted and the sub is not sent a change request/.test(bar.textContent), true);
+  ['Electrical Box Mount on I-001', 'Wall Mount Bracket on I-001', 'Pendant Mount on I-002 has a sub note · kept']);
+check('bar says what Remove does', bar && /Removing them deletes a line with nothing on it from the survey\. A line with a note or a photo is kept on the survey instead: off Bid 521, no longer under its device, with an SCW note saying why\. The sub is not sent a change request\./.test(bar.textContent), true);
 const noOrph = T.buildState(bids, sowItems, [{ id: PKG8, field_2636: 'Bid 8' }]).sowGrids.find(x => x.sowId === SOW_A);
 check('no bar when nothing folds', !!card.buildSowSection(noOrph).querySelector('.scw-bid-review-v2__orphan-bar'), false);
 
@@ -150,9 +153,9 @@ jq.ajax = function (o) { posts.push(JSON.parse(o.data)); setTimeout(() => o.succ
 window.SCW.CONFIG.MAKE_BID_ORPHAN_CLEANUP_WEBHOOK = 'https://hook.us1.make.com/test';
 window.Knack.getUserAttributes = () => ({ email: 'ops@getscw.com' });
 (async () => {
-  const res = await window.SCW.bidOrphans.takeOffBid(PKG8, ['o1', 'o2'], { sowId: SOW_A });
+  const res = await window.SCW.bidOrphans.takeOffBid(PKG8, ['o1', 'o2'], { sowId: SOW_A, bidName: 'Bid 521' });
   check('takeOffBid ok', res.ok, true);
-  check('takeOffBid payload', posts[0], { reason: 'reconcile-take-off-bid', packageId: PKG8, surveyItemIds: ['o1', 'o2'], sowId: SOW_A, triggeredBy: 'ops@getscw.com' });
+  check('takeOffBid payload', posts[0], { reason: 'reconcile-take-off-bid', packageId: PKG8, bidName: 'Bid 521', surveyItemIds: ['o1', 'o2'], sowId: SOW_A, triggeredBy: 'ops@getscw.com' });
   window.Knack.views.view_3962 = { model: { data: { models: [
     { attributes: { id: 'L1', field_2630_raw: [{ id: 'sv1', identifier: 'x' }] } },
     { attributes: { id: 'L2', field_2630_raw: [] } },
@@ -169,19 +172,19 @@ window.Knack.getUserAttributes = () => ({ email: 'ops@getscw.com' });
   const items = g.orphanAccessories[PKG8];
   let p = O.confirmTakeOff({ bidName: 'Bid 521', items });
   let modal = document.querySelector('.scw-bo-modal');
-  check('confirm title', modal && modal.querySelector('.scw-bo-title').textContent, 'Take these 3 lines off Bid 521?');
+  check('confirm title', modal && modal.querySelector('.scw-bo-title').textContent, 'Remove these 3 lines from Bid 521?');
   check('confirm lists each line with its device', modal && [...modal.querySelectorAll('.scw-bo-list li')].map(li => li.textContent),
-    ['Electrical Box Mount on I-001', 'Wall Mount Bracket on I-001', 'Pendant Mount on I-002']);
+    ['Electrical Box Mount on I-001', 'Wall Mount Bracket on I-001', 'Pendant Mount on I-002 has a sub note · kept']);
   check('confirm says what happens', modal && [...modal.querySelectorAll('.scw-bo-what li')].map(li => li.textContent), [
-    'They leave Bid 521. The bid total does not change.',
-    'Each stays on the survey, attached to its device, and on any other bid it is on.',
-    'Nothing is deleted, and the sub is not sent a change request.']);
-  check('confirm buttons: destructive-last order', modal && [...modal.querySelectorAll('.scw-bo-actions button')].map(b => b.textContent), ['Keep them', 'Take 3 off Bid 521']);
+    'A line with nothing on it is deleted from the survey, so it also leaves any other bid it is on.',
+    'A line with a note or a photo is kept on the survey: it leaves Bid 521, is no longer attached to its device, and gets an SCW note saying it was taken off and why. One line above has a sub note.',
+    'The bid total does not change, and the sub is not sent a change request.']);
+  check('confirm buttons: destructive-last order', modal && [...modal.querySelectorAll('.scw-bo-actions button')].map(b => b.textContent), ['Keep them', 'Remove 3 from Bid 521']);
   modal.querySelector('.scw-bo-go').click();
-  check('Take resolves true', await p, true);
+  check('Remove resolves true', await p, true);
   check('window closed', !!document.querySelector('.scw-bo-modal'), false);
   p = O.confirmTakeOff({ bidName: 'Bid 521', items: items.slice(0, 1) });
-  check('one line reads singular', document.querySelector('.scw-bo-title').textContent, 'Take this line off Bid 521?');
+  check('one line reads singular', document.querySelector('.scw-bo-title').textContent, 'Remove this line from Bid 521?');
   document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
   check('Esc resolves false', await p, false);
 
