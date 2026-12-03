@@ -1764,6 +1764,22 @@ final yet, a K1 basis, the basis changed since the last final) = blank, as befor
 (publish-final still refills the set at [57]). A proposal already blanked heals on the next Sales publish (the match skips
 the blank copies and finds the final). Acceptances already made from a blank copy do not heal. Not run live yet: first
 check = the next Sales publish's [23] input shows `field_2960`.
+- **Audit of past publishes (2026-12-03, Aug 1 → Dec 3, read through a temporary on-demand Make scenario, since
+  deleted)**: 43 SOWs whose LIVE (Published) proposal has a blank `field_2960` while an earlier version of the same SOW
+  had a basis; 12 of those live proposals are accepted. The audit cannot tell a Sales re-publish from an Ops publish
+  that carried no sub, so the count is "lost the basis after it was set", not "Sales did it". The list was handed to
+  Micah (not in the repo). A blanked live proposal heals on its next Sales publish; nothing heals the accepted ones or
+  their acceptances.
+
+## Service call branched to SVS: ClickUp address written as JSON (Make 2176784 patched live 2026-12-03)
+
+Lee: "when we take a service call and branch it in Clickup the address clears out, and then is replaced with something
+that looks like this … {"street":"6115 Old Seward Highway",…,"full":"…"}". "Branch Changes in CU -> Update Knack (if
+Service Call, created Subcontractor Task)" (2176784): on an SVS service call, [24] writes the SCW task's Project Address
+location field (`75d60171-…`) from the CORE_site address (`31.field_1257_raw`); the pin used `.latitude` / `.longitude`
+but the text was `{{31.field_1257_raw}}`, the whole object, which Make sends as JSON. Now `{{31.field_1257_raw.full}}`.
+Tasks branched before the patch keep the JSON text (the pin is right) until their address is re-saved. The scenario had
+43 stored incomplete executions on 2026-12-03, unread.
 
 ## SOW Type "proposal" stopped greenlights (11.01 patched live 2026-12-03)
 
