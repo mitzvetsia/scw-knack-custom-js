@@ -1781,6 +1781,19 @@ but the text was `{{31.field_1257_raw}}`, the whole object, which Make sends as 
 Tasks branched before the patch keep the JSON text (the pin is right) until their address is re-saved. The scenario had
 43 stored incomplete executions on 2026-12-03, unread.
 
+## Every new project gets TWO "small project fee" service lines, one blank (01.01, diagnosed 2026-12-03, NOT fixed)
+
+Michael McGandy's screenshot: under "Project Wide Services", one Other Services line "Project management, quality
+assurance, & small project mobilization costs" and one with no description, both qty 1, +Mat $356, Fee $405, no SOW.
+Both come from "01.01 SOW CREATE | Floorplan Submission -> Knack" (4670142), on the route that CREATES the project (the
+project search found none): [194] Create Project → [341] "create Orphan small project fee" → [210] → [340]. [340] is a
+near-copy of [341] that maps the description to `field_2019` (DISPLAY_labor description, a formula of `field_2020`,
+so Knack ignores the write) and skips Require Sub Bid / the date, so it lands blank. Seen in run
+`7889326a…` (2026-12-02, project 68943249774 / SW2199). The scenario was last edited 2026-10-08, so every project made
+by a floorplan submission since then (at least) has the pair. Both lines carry no SOW (`field_2154`) by design of the
+"orphan" fee; on the project page they show under Project Wide Services, and a SOW that takes both bills the fee twice.
+Fix proposed: delete [340]. Existing blank copies need a cleanup (not counted).
+
 ## SOW Type "proposal" stopped greenlights (11.01 patched live 2026-12-03)
 
 Micah: "65838996140 didn't greenlight even though the agreement was signed and the payment was received." 11.01 (4709457,
