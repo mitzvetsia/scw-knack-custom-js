@@ -1794,6 +1794,38 @@ by a floorplan submission since then (at least) has the pair. Both lines carry n
 "orphan" fee; on the project page they show under Project Wide Services, and a SOW that takes both bills the fee twice.
 Fix proposed: delete [340]. Existing blank copies need a cleanup (not counted).
 
+## Standalone "Not on any SOW" accessory lines on a bid (Darke Metals, diagnosed 2026-12-03, NOT fixed)
+
+ClickUp 1k5my1qmby9 (Jon Carter, urgent; Steffon: 15 "duplicate" electrical box mounts removed by change request,
+still on the bid after SVS resubmitted). Darke Metals 66730870365, SOW 2174, survey SR465, bid 521. Read off Make runs
+and a temporary read scenario (5083406, inactive). **The link that breaks is the bid line's `field_2404`** (survey item →
+SOW line): a bid's accessory line follows its SOW accessory line only through it, and Knack empties it when that SOW line
+is deleted. Nothing then moves the bid line: it stays on the bid, $0, Require Sub Bid No, with its own REL_parent
+`field_2416`, and the reconcile page shows it as a top-level "Not on any SOW" row (transform.js hides a child-only
+accessory only by reading the SOW line, which is gone). Two ways it broke here:
+- **Mount swap on the SOW (12/01)**: ops replaced the Detective box mounts (EBM26DFT) with Outdoor Wall Mount Brackets on
+  10 cameras and the Observer's box mount with a pendant mount: new accessory lines were added, the old SOW lines deleted →
+  11 survey items made with the survey (04.04, 11/23) lost their link. On 3 more cameras (E-012, I-002, I-003) the SOW
+  line's PRODUCT was changed in place, so those stay matched with the bid still saying "box mount".
+- **Camera model change on the SOW (12/02 20:14 UTC)**: the 4 cameras SVS added on 11/30 (RA-I-007…010, Detective, with
+  default box mounts from 05.01; SOW lines made by 06.02 [89] / [93] at first submit) were switched to Informant / Scout.
+  02.02 "Product Changes -> Align Accessory Products" (4535181, a mail hook) only flags the old accessory as mismatched
+  ([43]) and adds the new default ([57]); it never removes the old one or touches the bid. The old box-mount SOW lines
+  were then deleted → 4 more orphans.
+- **Why 4 survived the change request**: 07.04 (4674782) [112] creates one BID_revision line per item and has no error
+  handler. The 4 RA lines carried `field_2708` = their (by then deleted) SOW line ids and Knack answered "500: Internal
+  Server Error"; the run ended "warning", the request reached SVS with 11 of 15 lines, SVS accepted those 11 (07.06 [61]
+  took them off the bid), and the 4 stayed. That a dead id causes the 500 is inferred (the 11 lines without
+  `field_2708` all landed; the 4 with it all failed).
+- **The designed clean-up never ran**: 06.04 "Update matching bid" unlinks every bid line with no `field_2404` (its unlink
+  pass) and pushes the new mounts / models to the bid; it did not run for this SOW after 11/23.
+- Proposed, NOT built: (1) reconcile page — a bid-only line with a REL_parent, no labor and Require Sub Bid No folds under
+  its parent as an SCW-provided accessory not on this SOW, with one "take these off the bid" action (view_3680 serves
+  `field_2416` / `field_2478` / `field_2400`); (2) the change-request payload sends `sowItemId` only for a SOW line the
+  page has loaded, and 07.04 [112] gets an error handler (retry without `field_2708`) and reports dropped lines;
+  (3) deleting an accessory on the SOW worksheet, or 02.02's product change, takes its bid lines (the SOW line's
+  `field_2630` Bid Source) off the bid — or prompts "Update matching bid".
+
 ## SOW Type "proposal" stopped greenlights (11.01 patched live 2026-12-03)
 
 Micah: "65838996140 didn't greenlight even though the agreement was signed and the payment was received." 11.01 (4709457,
