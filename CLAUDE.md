@@ -1019,7 +1019,8 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
 - **Adding back an item an earlier change order removed (2026-11-30)** — "a line item that was removed via CO and now
   we're adding it back… the quantity got flipped to -1. I need the quantity flipped back to a positive number." A removal
   is a LINE of its own: Make 13.02 [6] creates it with `field_1964` = the install quantity × −1, CO Action Remove and
-  `field_2966` = the install item, and [8] points the install record's `field_2967` at that line (at DRAFT time). It has
+  `field_2966` = the install item, and [8] pointed the install record's `field_2967` at that line at DRAFT time (removed
+  2026-12-03, see the next note; records drafted before then still carry it). It has
   no install item of its own, so view_4088 ("Previously Quoted Items", filter `field_2964` < 1 = no install item made
   from it) lists it, and "+ Add Item" wrote only the SOW link and CO Action = Add: the add-back read as a credit, and at
   signature 13.06b [219] (Add with a target = update the install record in place, `field_2789` = the line's quantity,
@@ -1042,6 +1043,25 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   (called from init.js when the unlink settles) drops the CO from the panel's loaded record, puts the row back to
   "+ Add Item" at once and re-reads view_4088 (now and 1.5 s later); `co-remove.js` repaints the install panel's row
   states on every render of the CO worksheet (they are read off its lines, so they were stale after an adopt / unlink).
+- **A drafted removal no longer flags the install item (Make 13.02 patched live 2026-12-03)** — Lee (Hof Haus 60644254049):
+  "one camera that was on a CO to the client, but he rejected it, and I withdrew the CO. Knack … still thinks it has been
+  removed"; Micah: "the CO is only issued so I don't understand why the deployment page / record is reading that item as
+  removed". 13.02 "CHANGE ORDER | remove install line item" (4816503, behind `MAKE_CO_REMOVE_ITEMS_WEBHOOK`) [8] wrote
+  `field_2967` = the new Remove line onto the install record the moment the line was DRAFTED (and overwrote the record's
+  `field_2787` SYS_create date with now). 13.06b [161] writes the same value at signature, so nothing on the install record
+  told a drafted removal from a signed one, and the deploy page (view_4093, the "WHAT WE'RE INSTALLING" grid on DEPLOY,
+  Projects → Project Dashboard → DEPLOY) put the item under "Removed by CO" from the draft on, against the locked rule
+  "nothing mutates install scope until signature". Declined / Void / withdrawn COs never undid it. [8] is gone (the
+  disabled child route's [21] lost its `field_2967` / `field_2787` writes too); the CO pages still show a drafted removal
+  from the CO's own lines (`co-remove.js coTargetCounts`: `field_2966` is a column on view_4079 / view_4112, read off the
+  schema). Cost: an item drafted for removal on one open CO is no longer shown as removed on ANOTHER open CO's panel.
+  Hof Haus SW2202CO "CO #2 Removal of E-11" (Issued) had flagged E-011 and its round box mount; both cleared by hand
+  (`field_2967` empty, verified), their create dates stay overwritten. The box mount's Remove line targets E-011's install
+  record (`field_2966`), not its own: the accessory-target anomaly of Known Issue #23, still upstream in 13.02.
+  Sweep the same day (every install item with `field_2967`, read through a temporary Make scenario): 110 flagged, 101 on
+  Accepted change orders, 9 on change orders still in Ops Review (SW2009CO on 61278594645: 8 NanoBeams / surge
+  protectors; SW1957CO on 57994561106: RA-I-019) — early stamps from the old [8], NOT cleared (not asked). On Transdev
+  SW2162CO (Accepted) the camera RA-E-011 is flagged by the box mount's Remove line: the same accessory-target anomaly.
 - **Not built yet**: CO add/adopt/remove flows (add CTA is suppressed via
   `noAddItem`), the remaining Builder fields (CO Status, CO Action, Target
   install item, Removed-by-CO, Proposal/Acceptance Type), all Make scenarios,
