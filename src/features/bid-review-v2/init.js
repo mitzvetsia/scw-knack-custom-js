@@ -487,28 +487,47 @@
           return;
         }
         var oN = oIds.length;
-        if (!window.confirm('Take ' + (oN === 1 ? 'this accessory line' : 'these ' + oN + ' accessory lines') +
-            ' off the bid?\n\nThey carry no labor and no SOW line carries them any more. ' +
-            'Nothing is deleted: the survey items stay on the survey.')) return;
-        orphanBtn.disabled = true;
-        orphanBtn.textContent = 'Taking off…';
-        orphans.takeOffBid(oPkg, oIds, { sowId: orphanBtn.getAttribute('data-sow-id') || '' }).then(function (res) {
-          if (res && res.ok) {
-            if (typeof v1.renderToast === 'function') {
-              v1.renderToast('Taking ' + oN + ' line' + (oN === 1 ? '' : 's') + ' off the bid — the grid refreshes in a few seconds', 'success');
-            }
-            var refetch = function () {
-              if (ns.data && typeof ns.data.refetchAll === 'function') ns.data.refetchAll();
-            };
-            setTimeout(refetch, 4000 + oN * 400);
-            setTimeout(refetch, 12000 + oN * 800);
-          } else {
-            orphanBtn.disabled = false;
-            orphanBtn.textContent = 'Take off the bid';
-            if (typeof v1.renderToast === 'function') {
-              v1.renderToast('Could not reach Make (' + ((res && res.status) || 'no response') + ') — nothing changed', 'error');
+        var oBid = orphanBtn.getAttribute('data-bid-name') || 'the bid';
+        var oSow = orphanBtn.getAttribute('data-sow-id') || '';
+        // The named lines, off the state the grid was rendered from.
+        var oItems = [];
+        try {
+          var oGrids = (ns.lastState && ns.lastState.sowGrids) || [];
+          for (var og = 0; og < oGrids.length; og++) {
+            if (oGrids[og].sowId !== oSow) continue;
+            var oList = (oGrids[og].orphanAccessories || {})[oPkg] || [];
+            for (var ol = 0; ol < oList.length; ol++) {
+              if (oIds.indexOf(oList[ol].id) !== -1) oItems.push(oList[ol]);
             }
           }
+        } catch (eo) { /* the window still names the count */ }
+        var oLabel = orphanBtn.textContent;
+        var ask = typeof orphans.confirmTakeOff === 'function'
+          ? orphans.confirmTakeOff({ bidName: oBid, items: oItems, count: oN })
+          : Promise.resolve(window.confirm('Take ' + oN + ' line(s) off ' + oBid + '? They stay on the survey; nothing is deleted.'));
+        ask.then(function (yes) {
+          if (!yes) return;
+          orphanBtn.disabled = true;
+          orphanBtn.textContent = 'Taking off…';
+          orphans.takeOffBid(oPkg, oIds, { sowId: oSow }).then(function (res) {
+            if (res && res.ok) {
+              if (typeof v1.renderToast === 'function') {
+                v1.renderToast('Taking ' + oN + ' line' + (oN === 1 ? '' : 's') + ' off ' + oBid +
+                  ' (they stay on the survey) — the grid refreshes in a few seconds', 'success');
+              }
+              var refetch = function () {
+                if (ns.data && typeof ns.data.refetchAll === 'function') ns.data.refetchAll();
+              };
+              setTimeout(refetch, 4000 + oN * 400);
+              setTimeout(refetch, 12000 + oN * 800);
+            } else {
+              orphanBtn.disabled = false;
+              orphanBtn.textContent = oLabel;
+              if (typeof v1.renderToast === 'function') {
+                v1.renderToast('Could not reach Make (' + ((res && res.status) || 'no response') + ') — nothing changed', 'error');
+              }
+            }
+          });
         });
         return;
       }

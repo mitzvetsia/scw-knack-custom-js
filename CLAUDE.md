@@ -1827,8 +1827,15 @@ accessory only by reading the SOW line, which is gone). Two ways it broke here:
      amber, with **Take off the bid**) and counted in a bar above the grid per bid ("Bid 521 still lists 15
      SCW-provided accessories … **Take all 15 off the bid**"). A priced line, a Require-Sub-Bid-Yes line, a line whose
      parent is not on the grid, an `other-sow` line and a column the basis filter hides stay as before. Folded rows
-     are left out of `grid.rows` (they are $0, so no total moves). The button (`bid-review-v2/init.js`, confirm first)
-     posts to Make 06.09 with the bid and the survey item ids, then re-reads the grid twice.
+     are left out of `grid.rows` (they are $0, so no total moves). The button (`bid-review-v2/init.js`) opens
+     `SCW.bidOrphans.confirmTakeOff` (amber window: every line named with its device, "They leave Bid 521. The bid
+     total does not change. / Each stays on the survey, attached to its device, and on any other bid it is on. /
+     Nothing is deleted, and the sub is not sent a change request.", `Keep them | Take N off Bid 521`), then posts to
+     Make 06.09 with the bid and the survey item ids and re-reads the grid twice. **What "take off" means**
+     (Micah, same day: "the records will stay connected to the survey record?" — yes): only that bid's link
+     (`field_2415`) leaves the survey item; the item stays on the survey request with its REL_parent, and on the
+     sub's survey worksheet it moves to "(no bid)". The cell, the bar (accessories grouped by name with their
+     devices) and the button labels all name the bid and say so.
   2. **Dead SOW links on change requests**: `change-requests.js liveSowItemId` — the submit payload sends `sowItemId`
      only when the fully loaded SOW items grid (view_3921, loaded = Knack's server total) has that line; a dead one is
      sent blank and named on the entry (`sowItemGone`) with a console warning; a partial / missing grid sends it

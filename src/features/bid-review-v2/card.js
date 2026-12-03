@@ -954,39 +954,62 @@
    */
   // Orphaned SCW-provided accessory lines folded under their device
   // (transform.js foldOrphanAccessories): the bid still carries them, no SOW
-  // line does, no labor rides them. Listed in the device's bid cell with one
-  // "Take off the bid" for that cell's lines; the bar above the grid
-  // (orphanBarRow) takes every such line on a bid off it at once.
-  function orphanItemsText(list) {
-    var parts = [];
+  // line does, no labor rides them. Listed BY NAME in the device's bid cell
+  // with one "Take off <bid>" for that cell's lines; the bar above the grid
+  // (orphanBarRow) names every such line on a bid and takes them all off at
+  // once. Taking a line off the bid only drops that bid from the survey item
+  // (Make 06.09): the item stays on the survey under its device and on any
+  // other bid, nothing is deleted, the sub gets no change request — every
+  // surface says so (2026-12-03: "make it clearer … name the specific
+  // accessories").
+  function orphanBidName(pkg, idx) {
+    var who = String((pkg && (pkg.subName || pkg.bidName || pkg.name)) || '').trim();
+    return who || (idx != null ? 'Bid ' + (idx + 1) : 'this bid');
+  }
+  function orphanItemName(it) {
+    var name = (it && (it.productName || it.label)) || 'Accessory';
+    var q = Number(it && it.qty);
+    return name + (q > 1 ? ' (×' + q + ')' : '');
+  }
+  // [{ name, count, devices: ['E-001', …] }] in first-seen order.
+  function orphanGroups(list) {
+    var by = Object.create(null), order = [];
     for (var i = 0; i < list.length; i++) {
       var it = list[i] || {};
-      var name = it.productName || it.label || 'item';
-      var q = Number(it.qty);
-      parts.push(name + (q > 1 ? ' (×' + q + ')' : ''));
+      var name = it.productName || it.label || 'Accessory';
+      if (!by[name]) { by[name] = { name: name, count: 0, devices: [] }; order.push(name); }
+      by[name].count += Math.max(1, Number(it.qty) || 1);
+      var dev = it.parentLabel || '';
+      if (dev && by[name].devices.indexOf(dev) === -1) by[name].devices.push(dev);
     }
-    return parts;
+    return order.map(function (n) { return by[n]; });
   }
-  function orphanBtnHtml(pkgId, sowId, list, label) {
+  function orphanBtnHtml(pkgId, sowId, list, label, bidName) {
     var ids = list.map(function (it) { return it.id; }).filter(Boolean).join(',');
     return '<button type="button" class="scw-bid-review-v2__orphan-acc-btn" ' +
       'data-action="orphan_acc_off_bid" data-pkg-id="' + escapeHtml(pkgId || '') + '" ' +
       'data-sow-id="' + escapeHtml(sowId || '') + '" data-ids="' + escapeHtml(ids) + '" ' +
+      'data-bid-name="' + escapeHtml(bidName || '') + '" ' +
       'data-count="' + list.length + '">' + escapeHtml(label) + '</button>';
   }
-  function orphanCellHtml(row, pkgId, sowId) {
-    var list = row && row.orphanAcc && row.orphanAcc[pkgId];
+  function orphanCellHtml(row, pkg, sowId) {
+    var pkgId = pkg && pkg.id;
+    var list = row && row.orphanAcc && pkgId && row.orphanAcc[pkgId];
     if (!list || !list.length) return '';
-    var names = orphanItemsText(list);
-    return '<div class="scw-bid-review-v2__orphan-acc" title="These lines are on the bid with no labor, ' +
-        'but no SOW line carries them any more (the SOW accessory was deleted or swapped).">' +
+    var bid = orphanBidName(pkg);
+    var one = list.length === 1;
+    return '<div class="scw-bid-review-v2__orphan-acc">' +
       '<div class="scw-bid-review-v2__orphan-acc-head">' +
-        (list.length === 1 ? 'Accessory' : list.length + ' accessories') +
-        ' on the bid, not on any SOW · no labor</div>' +
+        (one ? 'Accessory' : list.length + ' accessories') + ' on ' + escapeHtml(bid) +
+        ', not on any SOW · no labor</div>' +
       '<ul class="scw-bid-review-v2__orphan-acc-list">' +
-        names.map(function (n) { return '<li>' + escapeHtml(n) + '</li>'; }).join('') +
+        list.map(function (it) { return '<li>' + escapeHtml(orphanItemName(it)) + '</li>'; }).join('') +
       '</ul>' +
-      orphanBtnHtml(pkgId, sowId, list, 'Take off the bid') +
+      '<div class="scw-bid-review-v2__orphan-acc-note">' +
+        (one ? 'Its SOW accessory line was deleted or swapped. Taking it off ' : 'Their SOW accessory lines were deleted or swapped. Taking them off ') +
+        escapeHtml(bid) + ' leaves ' + (one ? 'it' : 'them') + ' on the survey under this device. Nothing is deleted.' +
+      '</div>' +
+      orphanBtnHtml(pkgId, sowId, list, 'Take ' + (one ? 'it' : 'these ' + list.length) + ' off ' + bid, bid) +
     '</div>';
   }
   function orphanBarRow(grid, colspan) {
@@ -997,17 +1020,27 @@
       var pkg = grid.packages[i];
       var list = by[pkg.id];
       if (!list || !list.length) continue;
-      var who = String(pkg.subName || pkg.bidName || pkg.name || ('Bid ' + (i + 1))).trim();
-      var devices = {};
-      for (var d = 0; d < list.length; d++) devices[list[d].parentRowId || d] = true;
-      var nDev = Object.keys(devices).length;
+      var who = orphanBidName(pkg, i);
+      var one = list.length === 1;
+      var groups = orphanGroups(list);
+      var items = groups.map(function (g) {
+        var devs = g.devices.slice(0, 6).join(', ') +
+          (g.devices.length > 6 ? ' +' + (g.devices.length - 6) + ' more' : '');
+        return '<li><b>' + escapeHtml(g.name) + '</b>' + (g.count > 1 ? ' × ' + g.count : '') +
+          (devs ? ' <span class="scw-bid-review-v2__orphan-bar-devs">on ' + escapeHtml(devs) + '</span>' : '') +
+          '</li>';
+      }).join('');
       lines.push('<div class="scw-bid-review-v2__orphan-bar-line" data-pkg-id="' + escapeHtml(pkg.id) + '">' +
-        '<span class="scw-bid-review-v2__orphan-bar-text"><b>' + escapeHtml(who) + '</b> still lists ' +
-          list.length + ' SCW-provided accessor' + (list.length === 1 ? 'y' : 'ies') +
-          ' with no labor that no SOW carries any more (under ' + nDev + ' device' +
-          (nDev === 1 ? '' : 's') + ' below). Nothing is deleted: the survey items stay.</span>' +
+        '<div class="scw-bid-review-v2__orphan-bar-text">' +
+          '<div><b>' + escapeHtml(who) + '</b> still lists ' + list.length + ' SCW-provided accessor' +
+            (one ? 'y' : 'ies') + ' that no SOW line carries any more (no labor, so the bid total is unaffected):</div>' +
+          '<ul class="scw-bid-review-v2__orphan-bar-list">' + items + '</ul>' +
+          '<div class="scw-bid-review-v2__orphan-bar-note">Taking ' + (one ? 'it' : 'them') + ' off removes ' +
+            (one ? 'it' : 'them') + ' from ' + escapeHtml(who) + ' only. Each stays on the survey, attached to its ' +
+            'device, and on any other bid it is on. Nothing is deleted and the sub is not sent a change request.</div>' +
+        '</div>' +
         orphanBtnHtml(pkg.id, grid.sowId, list,
-          'Take ' + (list.length === 1 ? 'it' : 'all ' + list.length) + ' off the bid') +
+          'Take ' + (one ? 'it' : 'these ' + list.length) + ' off ' + who, who) +
       '</div>');
     }
     if (!lines.length) return null;
@@ -1339,7 +1372,7 @@
       // cells render the sub's note too, not just the no-bid cutouts.
       surveyNoteHtml(cell.notes) +
       cellActionStack(row, pkgId, sowId, diffs, cell.id) +
-      orphanCellHtml(row, pkgId, sowId);
+      orphanCellHtml(row, pkg, sowId);
 
     // When 2+ bid line items on THIS bid map to the same SOW item, show
     // each stacked (they may differ in product / price / desc). The SOW

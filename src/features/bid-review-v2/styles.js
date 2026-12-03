@@ -1300,6 +1300,12 @@
     '}',
     '.scw-bid-review-v2__orphan-bar-line + .scw-bid-review-v2__orphan-bar-line { margin-top: 6px; }',
     '.scw-bid-review-v2__orphan-bar-text { flex: 1 1 320px; line-height: 1.4; }',
+    '.scw-bid-review-v2__orphan-bar-list { margin: 4px 0 4px 18px; padding: 0; }',
+    '.scw-bid-review-v2__orphan-bar-list li { margin: 1px 0; overflow-wrap: anywhere; }',
+    '.scw-bid-review-v2__orphan-bar-devs { color: #92400e; font-size: 11px; }',
+    '.scw-bid-review-v2__orphan-bar-note, .scw-bid-review-v2__orphan-acc-note {',
+    '  font-size: 11px; color: #92400e; margin: 2px 0 6px;',
+    '}',
     /* The SOW cell of such a row: empty shape + one context line
        ("Not on this SOW. On 1684." / "Not on any SOW.") over the actions. */
     '.scw-bid-review-v2__sow-not-on-sow {',

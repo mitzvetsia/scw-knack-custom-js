@@ -157,8 +157,96 @@
     return added;
   }
 
+  // ── The confirm window for "Take off the bid" ──────────────────────────
+  // Names every line (accessory · its device) and says exactly what changes:
+  // the bid loses the line, the survey item stays on the survey under its
+  // device and on any other bid, nothing is deleted, no change request goes
+  // to the sub. Resolves true / false. Keep them | Take N off <bid>.
+  var STYLE_ID = 'scw-bid-orphans-css';
+  function injectCss() {
+    if (document.getElementById(STYLE_ID)) return;
+    var css = [
+      '.scw-bo-ov{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:100010;display:flex;align-items:center;justify-content:center;padding:16px}',
+      '.scw-bo-modal{background:#fff;border-radius:10px;max-width:560px;width:100%;max-height:86vh;display:flex;flex-direction:column;box-shadow:0 20px 50px rgba(0,0,0,.25);border-top:4px solid #b45309;font-size:13px;color:#1f2937}',
+      '.scw-bo-head{padding:14px 18px 6px}',
+      '.scw-bo-title{font-size:16px;font-weight:700;margin:0 0 4px}',
+      '.scw-bo-sub{color:#4b5563;line-height:1.4}',
+      '.scw-bo-list{margin:6px 18px;padding:6px 10px 6px 26px;overflow:auto;flex:1 1 auto;background:#fffbeb;border:1px solid #fde68a;border-radius:6px}',
+      '.scw-bo-list li{margin:2px 0;overflow-wrap:anywhere}',
+      '.scw-bo-list li span{color:#92400e}',
+      '.scw-bo-what{margin:8px 18px 0;padding:0 0 0 18px;color:#374151;line-height:1.45}',
+      '.scw-bo-what li{margin:2px 0}',
+      '.scw-bo-actions{display:flex;justify-content:flex-end;gap:8px;padding:14px 18px}',
+      '.scw-bo-actions button{font:inherit;font-weight:600;padding:7px 14px;border-radius:6px;cursor:pointer}',
+      '.scw-bo-keep{background:#fff;border:1px solid #cbd5e1;color:#334155}',
+      '.scw-bo-go{background:#b45309;border:1px solid #b45309;color:#fff}'
+    ].join('\n');
+    var st = document.createElement('style');
+    st.id = STYLE_ID;
+    st.textContent = css;
+    document.head.appendChild(st);
+  }
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+    });
+  }
+  /** opts: { bidName, items: [{ productName, label, qty, parentLabel }], count } */
+  function confirmTakeOff(opts) {
+    opts = opts || {};
+    var items = opts.items || [];
+    var n = items.length || opts.count || 0;
+    var bid = opts.bidName || 'this bid';
+    var one = n === 1;
+    injectCss();
+    return new Promise(function (resolve) {
+      var ov = document.createElement('div');
+      ov.className = 'scw-bo-ov';
+      var list = items.map(function (it) {
+        var name = it.productName || it.label || 'Accessory';
+        var q = Number(it.qty);
+        return '<li>' + esc(name) + (q > 1 ? ' (×' + q + ')' : '') +
+          (it.parentLabel ? ' <span>on ' + esc(it.parentLabel) + '</span>' : '') + '</li>';
+      }).join('');
+      ov.innerHTML =
+        '<div class="scw-bo-modal" role="dialog" aria-modal="true" aria-labelledby="scw-bo-title">' +
+          '<div class="scw-bo-head">' +
+            '<div class="scw-bo-title" id="scw-bo-title">Take ' + (one ? 'this line' : 'these ' + n + ' lines') +
+              ' off ' + esc(bid) + '?</div>' +
+            '<div class="scw-bo-sub">' + (one ? 'This SCW-provided accessory is' : 'These SCW-provided accessories are') +
+              ' on ' + esc(bid) + ' with no labor, and no SOW line carries ' + (one ? 'it' : 'them') +
+              ' any more (the SOW accessory was deleted or swapped):</div>' +
+          '</div>' +
+          (list ? '<ul class="scw-bo-list">' + list + '</ul>' : '') +
+          '<ul class="scw-bo-what">' +
+            '<li>' + (one ? 'It leaves ' : 'They leave ') + esc(bid) + '. The bid total does not change.</li>' +
+            '<li>' + (one ? 'It stays' : 'Each stays') + ' on the survey, attached to its device, and on any ' +
+              'other bid it is on.</li>' +
+            '<li>Nothing is deleted, and the sub is not sent a change request.</li>' +
+          '</ul>' +
+          '<div class="scw-bo-actions">' +
+            '<button type="button" class="scw-bo-keep">Keep ' + (one ? 'it' : 'them') + '</button>' +
+            '<button type="button" class="scw-bo-go">Take ' + (one ? 'it' : n) + ' off ' + esc(bid) + '</button>' +
+          '</div>' +
+        '</div>';
+      document.body.appendChild(ov);
+      function done(v) {
+        document.removeEventListener('keydown', onKey, true);
+        if (ov.parentNode) ov.parentNode.removeChild(ov);
+        resolve(v);
+      }
+      function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); done(false); } }
+      document.addEventListener('keydown', onKey, true);
+      ov.querySelector('.scw-bo-keep').addEventListener('click', function () { done(false); });
+      ov.querySelector('.scw-bo-go').addEventListener('click', function () { done(true); });
+      ov.addEventListener('click', function (e) { if (e.target === ov) done(false); });
+      try { ov.querySelector('.scw-bo-keep').focus(); } catch (e) { /* ignore */ }
+    });
+  }
+
   window.SCW = window.SCW || {};
   SCW.bidOrphans = {
+    confirmTakeOff: confirmTakeOff,
     CONFIG: CONFIG,
     takeOffBid: takeOffBid,
     afterSowLinesDeleted: afterSowLinesDeleted,
