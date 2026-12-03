@@ -1765,6 +1765,29 @@ final yet, a K1 basis, the basis changed since the last final) = blank, as befor
 the blank copies and finds the final). Acceptances already made from a blank copy do not heal. Not run live yet: first
 check = the next Sales publish's [23] input shows `field_2960`.
 
+## SOW Type "proposal" stopped greenlights (11.01 patched live 2026-12-03)
+
+Micah: "65838996140 didn't greenlight even though the agreement was signed and the payment was received." 11.01 (4709457,
+the hourly Xero payment watcher) marks the acceptance paid at [109], reads the proposal [110] and SOW [111], and only
+then gates on the SOW's Type: [104] "Base Scope only" (`{{111.field_2952}}`; the not-signed path [118] reads `117.`). SOW
+2145's Type read **`proposal`**, which is not one of the field's options (base scope / change order), so the run stopped
+there with status success. [109] had already set paid, so every later run skipped the acceptance: the project sat signed,
+paid and not greenlit with no error anywhere. SOW 1567 (62939526149) hit the same wall on 2026-11-13 and was pushed
+through by three manual replays. The CO runs that stop at [104] (SW1965CO, SW1876CO) are stopped on purpose.
+- **Where "proposal" comes from: Knack itself.** The field's stored default in the live schema is `"default": "proposal"`
+  (`format.default` of `field_2952`), a value that is not an option any more (the option was most likely renamed to
+  "base scope" and the default kept the old text; Builder's default picker lists only the current options, so it does
+  not show it). Knack applies it to every SOW created without the field: Make's create request for SW2187 (Create
+  Alternative SOW, run 2706…29f3, 2026-11-25) carries no `field_2952`, and Knack's reply for that same request already
+  reads `proposal`. No scenario writes it: 01.01 [250], 01.03, Create Alternative SOW [4], the K1 signed scenario
+  1034324, 11.03 and 11.04 were read; none maps `field_2952`, and only 11.01 filters on it. The bundle never writes it
+  and treats anything but "change order" as base scope.
+- **Patch**: [104] and [118] pass `base scope`, `proposal` (both case-insensitive) or a blank Type; "change order" still
+  stops. Romo was replayed right after (13:37 UTC, run 346c…e751, not started from the Claude session) and greenlit; 11.04 and 11.06 ran clean.
+- **Builder fix (NOT done)**: open SOW_sow header → FLAG_SOW type, choose "base scope" as the default and save, so
+  the stored default is a real option again. Existing SOWs reading "proposal" are harmless to 11.01 now; any other
+  reader that compares against "base scope" would need the same allowance.
+
 ## SVS ↔ SCW ClickUp status sync (rule decided + patched live 2026-12-01)
 
 Lee: "the Install and SVS CU boards are getting out of sync again". The SCW "Install Work" list (48524051) and the SVS
