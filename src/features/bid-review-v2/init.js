@@ -470,6 +470,49 @@
       // Its success path refetches (data.refetchAll), and the row comes back
       // as a matched row. Must run before the generic cell-action dispatch
       // below, which would hand a row_* action to v1's CR handler.
+      // "Take off the bid" on orphaned SCW-provided accessory lines folded
+      // under their device (transform.js foldOrphanAccessories) — one Make
+      // call (bid-orphan-cleanup.js → 06.09), which re-reads each survey item
+      // and takes this bid off it only when it still has no SOW line and no
+      // sub bid amount. Then the grid re-reads twice (the run takes a few
+      // seconds per line).
+      var orphanBtn = e.target.closest('[data-action="orphan_acc_off_bid"]');
+      if (orphanBtn) {
+        e.preventDefault(); e.stopPropagation();
+        var orphans = window.SCW.bidOrphans;
+        var oIds = String(orphanBtn.getAttribute('data-ids') || '').split(',').filter(Boolean);
+        var oPkg = orphanBtn.getAttribute('data-pkg-id') || '';
+        if (!orphans || typeof orphans.takeOffBid !== 'function' || !oIds.length || !oPkg) {
+          if (typeof v1.renderToast === 'function') v1.renderToast('Could not take those lines off the bid — refresh and retry', 'error');
+          return;
+        }
+        var oN = oIds.length;
+        if (!window.confirm('Take ' + (oN === 1 ? 'this accessory line' : 'these ' + oN + ' accessory lines') +
+            ' off the bid?\n\nThey carry no labor and no SOW line carries them any more. ' +
+            'Nothing is deleted: the survey items stay on the survey.')) return;
+        orphanBtn.disabled = true;
+        orphanBtn.textContent = 'Taking off…';
+        orphans.takeOffBid(oPkg, oIds, { sowId: orphanBtn.getAttribute('data-sow-id') || '' }).then(function (res) {
+          if (res && res.ok) {
+            if (typeof v1.renderToast === 'function') {
+              v1.renderToast('Taking ' + oN + ' line' + (oN === 1 ? '' : 's') + ' off the bid — the grid refreshes in a few seconds', 'success');
+            }
+            var refetch = function () {
+              if (ns.data && typeof ns.data.refetchAll === 'function') ns.data.refetchAll();
+            };
+            setTimeout(refetch, 4000 + oN * 400);
+            setTimeout(refetch, 12000 + oN * 800);
+          } else {
+            orphanBtn.disabled = false;
+            orphanBtn.textContent = 'Take off the bid';
+            if (typeof v1.renderToast === 'function') {
+              v1.renderToast('Could not reach Make (' + ((res && res.status) || 'no response') + ') — nothing changed', 'error');
+            }
+          }
+        });
+        return;
+      }
+
       var unionBtn = e.target.closest('[data-action="row_add_item_to_sow"]');
       if (unionBtn) {
         e.preventDefault(); e.stopPropagation();

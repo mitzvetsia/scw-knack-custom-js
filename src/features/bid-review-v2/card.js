@@ -952,6 +952,75 @@
    * for content; CR buttons + pending card are appended after. Events
    * bind via delegation (edit.js for inputs, init.js for CR actions).
    */
+  // Orphaned SCW-provided accessory lines folded under their device
+  // (transform.js foldOrphanAccessories): the bid still carries them, no SOW
+  // line does, no labor rides them. Listed in the device's bid cell with one
+  // "Take off the bid" for that cell's lines; the bar above the grid
+  // (orphanBarRow) takes every such line on a bid off it at once.
+  function orphanItemsText(list) {
+    var parts = [];
+    for (var i = 0; i < list.length; i++) {
+      var it = list[i] || {};
+      var name = it.productName || it.label || 'item';
+      var q = Number(it.qty);
+      parts.push(name + (q > 1 ? ' (×' + q + ')' : ''));
+    }
+    return parts;
+  }
+  function orphanBtnHtml(pkgId, sowId, list, label) {
+    var ids = list.map(function (it) { return it.id; }).filter(Boolean).join(',');
+    return '<button type="button" class="scw-bid-review-v2__orphan-acc-btn" ' +
+      'data-action="orphan_acc_off_bid" data-pkg-id="' + escapeHtml(pkgId || '') + '" ' +
+      'data-sow-id="' + escapeHtml(sowId || '') + '" data-ids="' + escapeHtml(ids) + '" ' +
+      'data-count="' + list.length + '">' + escapeHtml(label) + '</button>';
+  }
+  function orphanCellHtml(row, pkgId, sowId) {
+    var list = row && row.orphanAcc && row.orphanAcc[pkgId];
+    if (!list || !list.length) return '';
+    var names = orphanItemsText(list);
+    return '<div class="scw-bid-review-v2__orphan-acc" title="These lines are on the bid with no labor, ' +
+        'but no SOW line carries them any more (the SOW accessory was deleted or swapped).">' +
+      '<div class="scw-bid-review-v2__orphan-acc-head">' +
+        (list.length === 1 ? 'Accessory' : list.length + ' accessories') +
+        ' on the bid, not on any SOW · no labor</div>' +
+      '<ul class="scw-bid-review-v2__orphan-acc-list">' +
+        names.map(function (n) { return '<li>' + escapeHtml(n) + '</li>'; }).join('') +
+      '</ul>' +
+      orphanBtnHtml(pkgId, sowId, list, 'Take off the bid') +
+    '</div>';
+  }
+  function orphanBarRow(grid, colspan) {
+    var by = grid && grid.orphanAccessories;
+    if (!by) return null;
+    var lines = [];
+    for (var i = 0; i < (grid.packages || []).length; i++) {
+      var pkg = grid.packages[i];
+      var list = by[pkg.id];
+      if (!list || !list.length) continue;
+      var who = String(pkg.subName || pkg.bidName || pkg.name || ('Bid ' + (i + 1))).trim();
+      var devices = {};
+      for (var d = 0; d < list.length; d++) devices[list[d].parentRowId || d] = true;
+      var nDev = Object.keys(devices).length;
+      lines.push('<div class="scw-bid-review-v2__orphan-bar-line" data-pkg-id="' + escapeHtml(pkg.id) + '">' +
+        '<span class="scw-bid-review-v2__orphan-bar-text"><b>' + escapeHtml(who) + '</b> still lists ' +
+          list.length + ' SCW-provided accessor' + (list.length === 1 ? 'y' : 'ies') +
+          ' with no labor that no SOW carries any more (under ' + nDev + ' device' +
+          (nDev === 1 ? '' : 's') + ' below). Nothing is deleted: the survey items stay.</span>' +
+        orphanBtnHtml(pkg.id, grid.sowId, list,
+          'Take ' + (list.length === 1 ? 'it' : 'all ' + list.length) + ' off the bid') +
+      '</div>');
+    }
+    if (!lines.length) return null;
+    var tr = document.createElement('tr');
+    tr.className = 'scw-bid-review-v2__orphan-bar-row';
+    var td = document.createElement('td');
+    td.className = 'scw-bid-review-v2__orphan-bar';
+    td.colSpan = colspan;
+    td.innerHTML = lines.join('');
+    tr.appendChild(td);
+    return tr;
+  }
+
   function buildBidCell(cell, row, pkg, sowId, isAssumption) {
     var td = document.createElement('td');
     td.className = 'scw-bid-review-v2__cell scw-bid-review-v2__pkg-col';
@@ -1269,7 +1338,8 @@
       // Survey note (field_2412) on the bid record — v1 parity: populated
       // cells render the sub's note too, not just the no-bid cutouts.
       surveyNoteHtml(cell.notes) +
-      cellActionStack(row, pkgId, sowId, diffs, cell.id);
+      cellActionStack(row, pkgId, sowId, diffs, cell.id) +
+      orphanCellHtml(row, pkgId, sowId);
 
     // When 2+ bid line items on THIS bid map to the same SOW item, show
     // each stacked (they may differ in product / price / desc). The SOW
@@ -2380,6 +2450,8 @@
     }
     // Header rework: column labels directly above the line items.
     if (ns.CONFIG && ns.CONFIG.headerRework) tbody.appendChild(buildColLabelsRow(grid));
+    var orphanBar = orphanBarRow(grid, colspan);
+    if (orphanBar) tbody.appendChild(orphanBar);
     var groups = grid.groups || [{ key: '__all__', level: 0, rows: grid.rows, subgroups: [] }];
     for (var g = 0; g < groups.length; g++) {
       // Per-group guard: a throw in one group must not blank the whole section

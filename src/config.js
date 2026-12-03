@@ -948,7 +948,19 @@ window.SCW.CONFIG = window.SCW.CONFIG || {
   // camera/reader (field_1958 = product, field_2464 = parent record
   // id, field_1946 = parent's MDF/IDF, field_2154 = sowId).
   // Payload shape: { sowId, productId, productName, parentRecordIds, parentLabels, sourceViewId, triggeredBy }
-  MAKE_BULK_ADD_MOUNTING_BOX_WEBHOOK: "https://hook.us1.make.com/g43gvnp10lyo4xrcjkrdsv7fvmwmdb2b"
+  MAKE_BULK_ADD_MOUNTING_BOX_WEBHOOK: "https://hook.us1.make.com/g43gvnp10lyo4xrcjkrdsv7fvmwmdb2b",
+
+  // ─────────────────────────────────────────────────────────────
+  // Take orphaned, unpriced lines off the bid (bid-orphan-cleanup.js)
+  // ─────────────────────────────────────────────────────────────
+  // Make 06.09 "BID RECONCILIATION | Take orphaned unpriced lines off the
+  // bid" (scenario 5083566). Payload: { reason: 'sow-line-deleted' |
+  // 'reconcile-take-off-bid', packageId ('' = every bid), surveyItemIds,
+  // sowLineIds?, sowId?, viewKey?, triggeredBy }. Per survey item Make reads
+  // object_114 and writes field_2415 (minus packageId, or empty) ONLY when
+  // field_2404 (SOW line) is empty, the sub bid field_2400 is empty / 0 and
+  // the item is on a bid. Response ignored ("Accepted").
+  MAKE_BID_ORPHAN_CLEANUP_WEBHOOK: "https://hook.us1.make.com/wosom1u6tv3vstj8rljlza8en49s1tiq"
 };
 
 // ─────────────────────────────────────────────────────────────

@@ -1794,7 +1794,7 @@ by a floorplan submission since then (at least) has the pair. Both lines carry n
 "orphan" fee; on the project page they show under Project Wide Services, and a SOW that takes both bills the fee twice.
 Fix proposed: delete [340]. Existing blank copies need a cleanup (not counted).
 
-## Standalone "Not on any SOW" accessory lines on a bid (Darke Metals, diagnosed 2026-12-03, NOT fixed)
+## Standalone "Not on any SOW" accessory lines on a bid (Darke Metals, diagnosed + fixed 2026-12-03)
 
 ClickUp 1k5my1qmby9 (Jon Carter, urgent; Steffon: 15 "duplicate" electrical box mounts removed by change request,
 still on the bid after SVS resubmitted). Darke Metals 66730870365, SOW 2174, survey SR465, bid 521. Read off Make runs
@@ -1819,12 +1819,36 @@ accessory only by reading the SOW line, which is gone). Two ways it broke here:
   `field_2708` all landed; the 4 with it all failed).
 - **The designed clean-up never ran**: 06.04 "Update matching bid" unlinks every bid line with no `field_2404` (its unlink
   pass) and pushes the new mounts / models to the bid; it did not run for this SOW after 11/23.
-- Proposed, NOT built: (1) reconcile page — a bid-only line with a REL_parent, no labor and Require Sub Bid No folds under
-  its parent as an SCW-provided accessory not on this SOW, with one "take these off the bid" action (view_3680 serves
-  `field_2416` / `field_2478` / `field_2400`); (2) the change-request payload sends `sowItemId` only for a SOW line the
-  page has loaded, and 07.04 [112] gets an error handler (retry without `field_2708`) and reports dropped lines;
-  (3) deleting an accessory on the SOW worksheet, or 02.02's product change, takes its bid lines (the SOW line's
-  `field_2630` Bid Source) off the bid — or prompts "Update matching bid".
+- **Fixed the same day ("proceed with all these fixes")** — three parts, NOT run live yet:
+  1. **Reconcile page fold** (`bid-review-v2/transform.js foldOrphanAccessories`, `card.js orphanCellHtml` /
+     `orphanBarRow`): a `bid-only` row (its line item is on no SOW) whose bid record names a REL_parent (`field_2416`)
+     that is a row of this grid, with no labor / rate on any shown bid and Require Sub Bid (`field_2478`) = No, is no
+     longer a grid row. It is listed in the parent's bid cell ("Accessory on the bid, not on any SOW · no labor",
+     amber, with **Take off the bid**) and counted in a bar above the grid per bid ("Bid 521 still lists 15
+     SCW-provided accessories … **Take all 15 off the bid**"). A priced line, a Require-Sub-Bid-Yes line, a line whose
+     parent is not on the grid, an `other-sow` line and a column the basis filter hides stay as before. Folded rows
+     are left out of `grid.rows` (they are $0, so no total moves). The button (`bid-review-v2/init.js`, confirm first)
+     posts to Make 06.09 with the bid and the survey item ids, then re-reads the grid twice.
+  2. **Dead SOW links on change requests**: `change-requests.js liveSowItemId` — the submit payload sends `sowItemId`
+     only when the fully loaded SOW items grid (view_3921, loaded = Knack's server total) has that line; a dead one is
+     sent blank and named on the entry (`sowItemGone`) with a console warning; a partial / missing grid sends it
+     unchanged. **Make 07.04 patched live**: each revision-line create ([47] ADD, [111] REVISE, [112] REMOVE) has an
+     error handler — retry the same create ([125] / [126] / [127]) → retry WITHOUT `field_2708` ([128] / [129] / [130])
+     → Ignore ([131] / [132] / [133]). A line is now lost only when Knack refuses it three times, and still silently
+     (the webhook answered at [69] long before; nothing reports it back).
+  3. **Deleting a SOW line takes its unpriced bid lines off the bids**: `src/features/bid-orphan-cleanup.js`
+     (`SCW.bidOrphans`). The worksheet's card trash (init.js kebab, with the accessory cascade), the accessory chip ×
+     and the bulk delete call `afterSowLinesDeleted(viewKey, ids)` BEFORE deleting: it reads each record's Bid Source
+     (`field_2630`, served on view_3962 / view_3921 / view_4079 — not on the sales view_3586, so sales deletes send
+     nothing) and, 4 s later, posts one batch to `MAKE_BID_ORPHAN_CLEANUP_WEBHOOK`. **Make 06.09** "BID RECONCILIATION
+     | Take orphaned unpriced lines off the bid" (scenario 5083566, built + activated 2026-12-03, folder of 07.04):
+     webhook → iterate `surveyItemIds` → get the survey item (error → Ignore) → filter: `field_2404` empty AND
+     `field_2400` empty / 0 AND on a bid → `field_2415` = minus `packageId` (reconcile button) or empty (worksheet
+     delete, every bid). So a delete that failed, or a priced line, is left alone; nothing is deleted. One test
+     call with a fake id ran clean (3 operations, no write). Not covered: 02.02's product change (it never deletes the
+     old accessory — the cleanup runs when someone deletes it) and the three in-place product edits (still matched).
+  The Darke lines already orphaned are NOT cleaned up: the page now shows them under their cameras with the button.
+  Tests: `tests/bid-review-v2/test-orphan-accessory-fold.js`, `tests/bid-review-v2/test-cr-dead-sow-link.js`.
 
 ## SOW Type "proposal" stopped greenlights (11.01 patched live 2026-12-03)
 

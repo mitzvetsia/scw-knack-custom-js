@@ -77,6 +77,7 @@ cat \
   src/features/bid-review/actions.js \
   src/features/bid-review/change-requests.js \
   src/features/bid-review/init.js \
+  src/features/bid-orphan-cleanup.js \
   src/features/bid-review-v2/config.js \
   src/features/bid-review-v2/styles.js \
   src/features/bid-review-v2/state.js \

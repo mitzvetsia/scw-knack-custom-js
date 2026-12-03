@@ -1651,7 +1651,7 @@
         action:       itemActionType(it),
         rowId:        it.rowId,
         bidRecordId:  it.bidRecordId || null,
-        sowItemId:    it.sowItemId || '',
+        sowItemId:    liveSowItemId(it.sowItemId || ''),
         // Carry the bid package per-item so it survives into the stored change
         // JSON. The acceptance flow (worksheet-v2/change-requests.js) reads it
         // back so Make knows which package to re-link a reinstated bid record
@@ -1663,6 +1663,11 @@
         changeNotes:  it.changeNotes || '',
       };
 
+      if (it.sowItemId && !entry.sowItemId) {
+        entry.sowItemGone = it.sowItemId;
+        try { console.warn('[BidReview CR] ' + (it.displayLabel || it.rowId) +
+          ': SOW line ' + it.sowItemId + ' is no longer on the project; the revision line is sent without it'); } catch (e) {}
+      }
       if (it.salesRevisionId) entry.salesRevisionId = it.salesRevisionId;
       if (it.salesRevisionRequestId) entry.salesRevisionRequestId = it.salesRevisionRequestId;
 
@@ -2292,6 +2297,33 @@
     if (Array.isArray(raw)) return raw.filter(function (r) { return r && r.id; });
     if (raw && raw.id) return [raw];
     return [];
+  }
+  /** The SOW line link a revision line may carry (field_2708 on the
+   *  BID_revision line item). A SOW line deleted since the row was built —
+   *  an accessory swapped for another mount, a camera's default bracket
+   *  dropped after a model change — leaves a dead id behind, and Make 07.04
+   *  could not create the revision line with it: Knack answered 500, the
+   *  line never reached the sub, and the bid kept the item (Darke Metals,
+   *  2026-12-02: 4 of 15 removals lost). Returns the id when the loaded SOW
+   *  items grid (view_3921) has it, '' when that grid is fully loaded and
+   *  does not, and the id unchanged when the grid cannot say (not on the
+   *  page, empty, or truncated: never drop a link on a partial read). */
+  function liveSowItemId(itemId) {
+    if (!itemId) return '';
+    try {
+      var v = window.Knack && Knack.views && Knack.views[sowItemsViewKey()];
+      var data = v && v.model && v.model.data;
+      var models = (data && data.models) || [];
+      if (!models.length) return itemId;
+      var total = data.total_records != null ? data.total_records
+        : (data.pagination_meta && data.pagination_meta.total_records);
+      if (total == null || models.length < Number(total)) return itemId;
+      for (var i = 0; i < models.length; i++) {
+        var a = models[i] && models[i].attributes;
+        if (a && a.id === itemId) return itemId;
+      }
+      return '';
+    } catch (e) { return itemId; }
   }
   /** The loaded SOW line item (the view_3921 model) — for the modal's hint. */
   function loadedSowItem(itemId) {
@@ -3388,6 +3420,8 @@
     removeItemsFromSow: removeItemsFromSow,
     planSowUnlinks:     planSowUnlinks,
     unlinkTarget:       unlinkTarget,
+    liveSowItemId:      liveSowItemId,
+    _buildSubmitPayload: buildSubmitPayload,
     _unlink:            UNLINK,
     /** The last "remove from SOW" run (groups, results, when) — for the console. */
     lastUnlinkReport:   function () { return _lastUnlinkReport; },

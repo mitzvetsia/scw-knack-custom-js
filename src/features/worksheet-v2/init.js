@@ -1133,6 +1133,11 @@
       ns.pendingDeletes = ns.pendingDeletes || {};
       ns.pendingDeletes[chipId] = true;
       markChipDeleting(wrap);
+      // The accessory's bid line comes off its bid too once the delete lands
+      // (bid-orphan-cleanup.js — read before the record leaves the model).
+      if (window.SCW && SCW.bidOrphans && typeof SCW.bidOrphans.afterSowLinesDeleted === 'function') {
+        try { SCW.bidOrphans.afterSowLinesDeleted(v3962ViewKey, [chipId]); } catch (e) { /* best-effort */ }
+      }
 
       if (link) {
         autoConfirmKnackDelete();
@@ -1602,6 +1607,14 @@
                 ns.data.refetchAndNotify(viewId);
               }
             }, 1500);
+          }
+
+          // Bid lines made from these SOW lines (Bid Source field_2630) are
+          // taken off their bids once the deletes land — when they carry no
+          // labor (bid-orphan-cleanup.js → Make 06.09). Read now, before the
+          // records leave the model.
+          if (window.SCW && SCW.bidOrphans && typeof SCW.bidOrphans.afterSowLinesDeleted === 'function') {
+            try { SCW.bidOrphans.afterSowLinesDeleted(viewId, [rowId].concat(accIds)); } catch (e) { /* best-effort */ }
           }
 
           // 2. Cascade-delete the accessories FIRST, through the bulk

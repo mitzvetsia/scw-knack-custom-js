@@ -413,6 +413,78 @@
     return t;
   }
 
+  // ── Orphaned SCW-provided accessory lines (2026-12-03, Darke Metals) ──
+  // A bid's accessory line follows its SOW accessory line only through the
+  // survey item's field_2404. Delete that SOW line (a mount swapped for
+  // another, a camera's default bracket dropped after a model change) and
+  // Knack empties field_2404: the bid line stays on the bid, $0, Require Sub
+  // Bid No, and used to render as its own "Not on any SOW" row — 15 of them
+  // on one bid. Such a line still names its device (REL_parent field_2416),
+  // so it folds under that device's row instead: listed in the device's bid
+  // cell, counted in a bar above the grid, with one "Take off the bid"
+  // action (bid-orphan-cleanup.js → Make 06.09). Only lines that are on no
+  // SOW (otherKind 'bid-only'), carry no labor on any bid, say Require Sub
+  // Bid = No, and whose parent is a row of this grid fold; everything else
+  // stays the row it was. Columns the basis filter hides are skipped.
+  function isNoFlag(v) {
+    if (v === false) return true;
+    if (v == null) return false;
+    return /^(no|false)$/i.test(String(v).replace(/<[^>]*>/g, '').trim());
+  }
+  function foldOrphanAccessories(candidates, allRows, hiddenPkg) {
+    var byCell = Object.create(null);
+    function index(row) {
+      if (!row) return;
+      if (row.id && !byCell[row.id]) byCell[row.id] = row;
+      var cells = row.cellsByPackage || {};
+      for (var p in cells) {
+        var c = cells[p];
+        if (!c) continue;
+        if (c.id && !byCell[c.id]) byCell[c.id] = row;
+        if (c.dupes) for (var d = 0; d < c.dupes.length; d++) {
+          if (c.dupes[d] && c.dupes[d].id && !byCell[c.dupes[d].id]) byCell[c.dupes[d].id] = row;
+        }
+      }
+    }
+    for (var i = 0; i < allRows.length; i++) index(allRows[i]);
+    var kept = [], byPkg = Object.create(null), count = 0;
+    for (var j = 0; j < candidates.length; j++) {
+      var r = candidates[j];
+      var parent = (r && r.otherKind === 'bid-only' && r.bidParentId) ? byCell[r.bidParentId] : null;
+      var pids = Object.keys((r && r.cellsByPackage) || {}).filter(function (pk) {
+        return !(hiddenPkg && hiddenPkg[pk]);
+      });
+      var priced = false;
+      for (var q = 0; q < pids.length; q++) {
+        var pc = r.cellsByPackage[pids[q]];
+        if (cellLaborTotal(pc) > 0 || (Number(pc && pc.rate) || 0) > 0) { priced = true; break; }
+      }
+      if (!parent || parent === r || parent.orphanFolded || !pids.length || priced ||
+          !isNoFlag(r.requireSubBid)) {
+        kept.push(r);
+        continue;
+      }
+      r.orphanFolded = true;
+      parent.orphanAcc = parent.orphanAcc || Object.create(null);
+      for (var k = 0; k < pids.length; k++) {
+        var cell = r.cellsByPackage[pids[k]];
+        var entry = {
+          id:          cell.id,
+          rowId:       r.id,
+          label:       r.displayLabel || '',
+          productName: cell.productName || r.productName || '',
+          qty:         cell.qty,
+          parentLabel: parent.displayLabel || '',
+          parentRowId: parent.id
+        };
+        (parent.orphanAcc[pids[k]] = parent.orphanAcc[pids[k]] || []).push(entry);
+        (byPkg[pids[k]] = byPkg[pids[k]] || []).push(entry);
+      }
+      count++;
+    }
+    return { kept: kept, byPkg: byPkg, count: count };
+  }
+
   function buildRow(meta, cellRecords, sowItemId) {
     var cellsByPackage = Object.create(null);
     for (var i = 0; i < cellRecords.length; i++) {
@@ -490,6 +562,10 @@
       // the first related line item for off-SOW / no-context callers.
       sowItem:      (sowItemId != null) ? sowItemId : connectionId(meta, FK.relatedSowItem),
       parentId:     connectionId(meta, 'field_2464'),
+      // The BID line's own parent (survey item REL_parent field_2416, view_3680).
+      // Read for the orphaned-accessory fold below: a bid line whose SOW line
+      // was deleted still names its device here.
+      bidParentId:  connectionId(meta, 'field_2416'),
       requireSubBidSow: raw(meta, 'field_2479'),
       displayLabel: raw(meta, FK.displayLabel),
       productName:  raw(meta, FK.productName),
@@ -1669,6 +1745,9 @@
         notOnSowRows = keptNotOnSow;
       }
 
+      var foldOut = foldOrphanAccessories(notOnSowRows, rows.concat(notOnSowRows), hiddenPkg);
+      notOnSowRows = foldOut.kept;
+
       var otherRows = notOnSowRows;
 
       // Rows used for totals/grid include the "other" items; rendering
@@ -1778,7 +1857,9 @@
         packages: packages,
         sowTotals: { subBid: sowSub, install: sowInstall },
         rows:     allRows,
-        groups:   groups
+        groups:   groups,
+        // { pkgId: [entry] } — the folded orphaned accessory lines (above).
+        orphanAccessories: foldOut.byPkg
       });
       } catch (eGrid) {
         try {
@@ -1958,6 +2039,7 @@
     LICENSE_L1:       LICENSE_L1,
     isLicenseRow:     isLicenseRow,
     cellLaborTotal:   cellLaborTotal,
+    _foldOrphanAccessories: foldOrphanAccessories,
     buildState:       buildState,
     groupRows:        groupRows,
     getMismatches:    getMismatches,

@@ -1855,6 +1855,11 @@
     // Accessories first so the parent\'s connections don\'t go stale
     // mid-cascade.
     var jobs = accIds.concat(parentIds);
+    // Their bid lines come off the bids once the deletes land, when they
+    // carry no labor (bid-orphan-cleanup.js). Read before the records go.
+    if (window.SCW && SCW.bidOrphans && typeof SCW.bidOrphans.afterSowLinesDeleted === 'function') {
+      try { SCW.bidOrphans.afterSowLinesDeleted(sourceViewKey, jobs); } catch (e) { /* best-effort */ }
+    }
     runJobQueue(jobs, function (id) {
       return deleteRecordFE(sourceViewKey, id);
     }, function (done, total) {
