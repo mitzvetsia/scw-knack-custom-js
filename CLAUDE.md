@@ -700,19 +700,28 @@ Phase I top section shipped 2026-09-18 on branch `claude/sow-sync-bid-compare-au
   under the list; only-divided reads "Order divided in ShipEdge · no shipments yet". A 24-hex "ship to name" (the
   order-creation scenario puts a Knack record id in ShipEdge's company field) is not shown. The STORED carrier / link
   are unchanged (Make still writes ShipEdge's). Test: the carrier + divided blocks in `tests/deploy-page/test-shipments.js`.
-- **Shipment records are NOT created when a project order ships (diagnosed 2026-12-04, NOT fixed)**: ShipEdge's own
-  `orders/shipped` webhook still posts to the hook of the legacy scenario "Shipedge Shipment Webhook: Notification
-  Email + Invoice if PO" (1034291), switched OFF since 2026-08-14 — 351 notices queued there, project orders
-  (`autobot_…`, reference `<deal>-SW#### | <quote>`) included (autobot_10195 / SW2200CO, Dec 3). 02.01 "ORDER SHIPPED
-  … sync Shipment" (4758666) only hears from the web store (`source: nextjs`, `event_type: order.shipped`), which
-  relays its own orders, not project ones. And 02.01's hand-off to 00.00 could not run anyway: router [96]'s three
-  routes read `92.order.order_reference`, but [92] parses ShipEdge's reply `{ data: { order_reference } }`, so every
-  run stops after 5–6 operations (checked Nov 17 → Dec 4: none reached [262] / [300]). Shipment records exist only
-  where someone pressed "Re-check shipments" on the deploy page (00.00, source `deploy-page`). Fix proposed, not built:
-  a small scenario on the ShipEdge hook (move hook `fm4k38…` off 1034291, or point ShipEdge at a new hook): reference
-  carries `-SW` → project by deal id (`field_1622`) → POST the 00.00 hook as [300] does. Moving the hook releases the
-  351 queued notices into it (a backfill); pointing ShipEdge at a new hook leaves them. Fixing [96]'s path also
-  revives its K1 / service-call routes ([99] / [160]), which post ClickUp comments.
+- **Shipment records are created when a project order ships (Make 1034291 repurposed live 2026-12-04)**: until then
+  they were not. ShipEdge's own `orders/shipped` webhook (hook `fm4k38…`, id 609976) posts to the legacy scenario
+  "Shipedge Shipment Webhook: Notification Email + Invoice if PO" (1034291), switched OFF since 2026-08-14 — 351 notices
+  were queued there, project orders (`autobot_…`, reference `<deal>-SW####[CO] | <quote>`) included. 02.01 "ORDER
+  SHIPPED … sync Shipment" (4758666) only hears from the web store (`source: nextjs`), which relays its own orders, not
+  project ones, and its hand-off could not run anyway (router [96] reads `92.order.order_reference`; [92] parses
+  `{ data: { order_reference } }`; left as is — fixing the path revives its K1 / service-call ClickUp routes). So records
+  existed only where someone pressed "Re-check shipments". **1034291 is now "02.03 | SHIPMENTS | ShipEdge order shipped →
+  project Shipment record (base + change orders)"** (Micah: "we don't need the old … scenario anymore so let's just
+  re-purpose that … need to make sure we get CO shipments too"): [1] the ShipEdge hook (maxResults 1) → [249] Parse JSON
+  of `{{1.value}}` (the hook hands the body over as ONE text field `value`; mapping `1.order…` reads nothing) → [247]
+  project by deal id (`field_1622` or `field_680` = the reference's first segment), filter: reference matches
+  `\d{6,}-SW\d+` (a CO's `…-SW2200CO` matches) and has no `XCHG` → [248] POST the 00.00 hook `{ project_recordID (blank
+  when no project matched: 00.00 creates the record Unlinked and its SOW step links it), source: 'shipedge-shipped',
+  orderNumber, references: [{ reference }] }`. 00.00 needs nothing new for change orders: [20] finds the SOW by the left
+  side (`field_2122`), [21] / [22] / [26] the acceptance through the quote. **00.00 is SEQUENTIAL now** (no Webhook
+  Response, so callers still get "Accepted" at once): every part of a split order sends its own notice with the same
+  reference, and parallel runs could each create the same Shipment record; a deploy-page Re-check can queue behind
+  them. The legacy flow (Magento ship / close, Xero PO invoice, HubSpot deal, Slack, ClickUp, the customer shipping
+  email) is gone from the scenario; Make's version history has the old blueprint. First live run 16:48 UTC
+  (autobot_10055_cp, SW1375): two Shipment records created and linked to the acceptance. Activating released the queued
+  notices (oldest first, from 11/02) as a backfill.
 - **Project notes → ClickUp + Slack is a MANUAL push, and it needs the note's author (2026-11-30 — Michael B: "I don't
   think my project notes are getting pushed to slack/Clickup")**: nothing pushes a note when it is saved. Each notes grid
   carries an action link "Push Note to Clickup and Slack" (the paper plane; the card's "Push Note to Clickup and Slack ›"
