@@ -178,7 +178,7 @@ scene([
                     { sku: '2115T0GE', name: 'Electrical Box Mount for Deputy v2; Deputy v3; Sheriff; Informant; Scout - EMB26DFD', qty: 30, serials: [] },
                     { sku: '10ftpmc', name: '10&#039; PMC HDMI - PMC-HDMI-010', qty: 4, serials: [] },
                     { sku: '00406142', name: '', qty: 3, serials: [] }] }),
-  shipRec({ id: 's2', orderNo: 'SO-1002', omsId: 'OMS-2', status: 'Rolling down a hill', synced: now - 3600000, shipDate: now - DAY, carrier: 'FedEx', tracking: '77', sync: 'Missing in OMS' }),
+  shipRec({ id: 's2', orderNo: 'SO-1002', omsId: 'OMS-2', status: 'Rolling down a hill', synced: now - 3600000, shipDate: now - DAY, carrier: 'Estes Freight', tracking: '77', sync: 'Missing in OMS' }),
   shipRec({ id: 's3', orderNo: 'SO-1003', omsId: 'OMS-3', status: '', orderStatus: 'Processing', synced: now - 3600000,
             items: [{ sku: 'BRK-6', name: 'The 6" \'Big\' Bracket, v2', qty: 1, serials: [] }] })
 ]);
@@ -262,7 +262,96 @@ check('no contents blob → no disclosure, but NEVER a silent blank: the card sa
 // A carrier with no tracking URL: the number is still shown, selectable, but not a dead link.
 check('an unlinkable carrier still shows the number, as text rather than a broken link',
   (() => { const b = cards[0].querySelector('.scw-ships__actions .scw-ships__btn'); return [b.tagName, b.className.indexOf('--num') > 0, b.textContent, b.getAttribute('href')]; })(),
-  ['SPAN', true, 'FedEx 77', null]);
+  ['SPAN', true, 'Estes Freight 77', null]);
+
+// ── Carrier read off the tracking number (2026-12-04) ───────────────
+// ShipEdge's carrier is the one the ORDER asked for. Live: two FedEx labels (12 digits) on
+// UPS-method orders arrived as carrier "UPS" with UPS links built for them.
+check('the number\'s shape names the carrier where it is unambiguous; anything else is left to the stored carrier',
+  ['1ZY8557F0395885473', '384450642054', '880040583378', '123456789012345', '9622001900005105600000000054',
+   '9400100000000000000000', 'EA123456789US', '0012345678901234567', '1234567890', 'JD014600006281234567', '1Z001', '', 'PICK UP']
+    .map(api.carrierByNumber),
+  ['ups', 'fedex', 'fedex', 'fedex', '', 'usps', 'usps', '', '', 'dhl', '', '', '']);
+check('stored carrier text is normalised: method codes and long names read',
+  ['UPS', 'EUPSGRND', 'UPS Ground', 'FEDEX GROUND', 'Fedex', 'USPS Priority', 'Stamps.com', 'DHL Express', 'Ground', 'PICK', '']
+    .map(api.carrierByName),
+  ['ups', 'ups', 'ups', 'fedex', 'fedex', 'usps', 'usps', 'dhl', '', '', '']);
+scene([
+  // The live failure: a FedEx number stored under UPS with a UPS link.
+  shipRec({ id: 'c1', orderNo: 'autobot_10166_1_2_2', status: 'shipped', synced: now - 3600000, shipDate: now - DAY,
+            carrier: 'UPS', tracking: '384450642054', trackUrl: 'https://www.ups.com/track?tracknum=384450642054' }),
+  // Agreement: the stored link is kept as it is.
+  shipRec({ id: 'c2', orderNo: 'autobot_10184_1', status: 'shipped', synced: now - 3600000, shipDate: now - 2 * DAY,
+            carrier: 'UPS', tracking: '1ZY8557F4297950271', trackUrl: 'https://stored/1ZY8557F4297950271' }),
+  // A method code with no link: the carrier is named and the link built.
+  shipRec({ id: 'c3', orderNo: 'SO-3', status: 'shipped', synced: now - 3600000, shipDate: now - 3 * DAY,
+            carrier: 'EUPSGRND', tracking: '1ZY8557F0399126348' }),
+  // A multi-box order lists two numbers: one button each.
+  shipRec({ id: 'c4', orderNo: 'SO-4', status: 'shipped', synced: now - 3600000, shipDate: now - 4 * DAY,
+            carrier: 'FedEx', tracking: '880040583378, 880040583389' }),
+  // A customer pickup: no tracking button, "Picked up".
+  shipRec({ id: 'c5', orderNo: 'autobot_10195', status: 'shipped', synced: now - 3600000, shipDate: now - 5 * DAY,
+            carrier: 'PICK', tracking: 'PICK UP', trackUrl: 'https://www.ups.com/track?tracknum=PICK%20UP',
+            shipTo: '64da887553259f002926ba2a' })
+]);
+api.open();
+(() => {
+  const byOrder = {};
+  [...opened.el.querySelectorAll('.scw-ships__card')].forEach(c => { byOrder[c.querySelector('.scw-ships__order').textContent] = c; });
+  const btns = no => [...byOrder[no].querySelectorAll('.scw-ships__btn--track, .scw-ships__btn--num')].map(b => [b.textContent, b.getAttribute('href')]);
+  check('a FedEx number stored as UPS: the button says FedEx and links to FedEx, and its tooltip says what ShipEdge had',
+    [btns('autobot_10166_1_2_2'), byOrder['autobot_10166_1_2_2'].querySelector('.scw-ships__btn--track').getAttribute('title')],
+    [[['Track · FedEx 384450642054↗', 'https://www.fedex.com/fedextrack/?trknbr=384450642054']],
+     'ShipEdge lists UPS, but this is a FedEx tracking number']);
+  check('carrier and number agree: the stored link is kept untouched', btns('autobot_10184_1'),
+    [['Track · UPS 1ZY8557F4297950271↗', 'https://stored/1ZY8557F4297950271']]);
+  check('a ship-method code with no stored link: named UPS, link built', btns('SO-3'),
+    [['Track · UPS 1ZY8557F0399126348↗', 'https://www.ups.com/track?tracknum=1ZY8557F0399126348']]);
+  check('two tracking numbers on one order: one button each', btns('SO-4'),
+    [['Track · FedEx 880040583378↗', 'https://www.fedex.com/fedextrack/?trknbr=880040583378'],
+     ['Track · FedEx 880040583389↗', 'https://www.fedex.com/fedextrack/?trknbr=880040583389']]);
+  check('a customer pickup: no tracking button, "Picked up <date>", and a record id in the ship-to name is not shown',
+    [btns('autobot_10195'), byOrder['autobot_10195'].querySelector('.scw-ships__when').textContent,
+     /64da887553259f002926ba2a/.test(byOrder['autobot_10195'].textContent)],
+    [[], 'Picked up ' + new Date(now - 5 * DAY).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }), false]);
+})();
+
+// ── Divided orders (2026-12-04) ─────────────────────────────────────
+// ShipEdge splits an order into child orders (_1, _2 …); the parent reads "divided", never ships
+// and carries no tracking. It is folded away (still openable) and counted nowhere.
+scene([
+  shipRec({ id: 'd0', orderNo: 'autobot_10166', status: 'divided', orderStatus: 'divided', carrier: 'UPS', synced: now - 3600000,
+            trackUrl: 'https://www.ups.com/track?tracknum=' }),
+  shipRec({ id: 'd1', orderNo: 'autobot_10166_1', status: 'divided', orderStatus: 'divided', carrier: 'UPS', synced: now - 3600000 }),
+  shipRec({ id: 'd2', orderNo: 'autobot_10166_2', status: 'shipped', carrier: 'UPS', tracking: '1Z21YW050394088014', synced: now - 3600000, shipDate: now - DAY }),
+  shipRec({ id: 'd3', orderNo: 'autobot_10166_1_1', status: 'shipped', carrier: 'UPS', tracking: '1ZY8557F0395478430', synced: now - 3600000, shipDate: now - 2 * DAY }),
+  shipRec({ id: 'd4', orderNo: 'autobot_10166_3', status: 'pending', carrier: 'UPS', synced: now - 3600000 })
+]);
+check('divided parents count nowhere on the tile', lineText(),
+  '3 shipments · 1 not shipped yet · last shipped ' + new Date(now - DAY).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }));
+api.open();
+(() => {
+  const el = opened.el;
+  const det = el.querySelector('[data-scw-ships-divided]');
+  const top = [...el.querySelectorAll('.scw-ships__list')][0];
+  check('drawer counts leave them out too', [...el.querySelectorAll('.scw-ships__counts span')].map(s => s.textContent),
+    ['3shipments', '2shipped', '1not shipped']);
+  check('the main list holds only the real shipments; the divided parents sit in a CLOSED disclosure after it',
+    [[...top.children].map(c => c.querySelector('.scw-ships__order').textContent).filter(n => /^autobot_10166$|^autobot_10166_1$/.test(n)),
+     !!det, det && det.open, det && det.querySelector('summary').textContent,
+     det && [...det.querySelectorAll('.scw-ships__card .scw-ships__order')].map(o => o.textContent)],
+    [[], true, false, '2 divided orders — not counted above', ['autobot_10166', 'autobot_10166_1']]);
+  check('a divided card says what happened instead of "Not shipped yet", and has no tracking button',
+    [det.querySelector('.scw-ships__when').textContent, det.querySelectorAll('.scw-ships__btn--track').length],
+    ['Divided in ShipEdge — its parts go out as orders of their own', 0]);
+})();
+scene([shipRec({ id: 'x0', orderNo: 'autobot_20000', status: 'divided', orderStatus: 'divided', synced: now - 3600000 })]);
+check('only a divided parent on the page: the tile says so rather than "1 shipment · none shipped yet"',
+  [lineText(), lineTone()], ['Order divided in ShipEdge · no shipments yet', 'wait']);
+api.open();
+check('…and the drawer explains it, with the parent still one click away',
+  [/divided in ShipEdge/.test(opened.el.querySelector('.scw-ships__empty').textContent), !!opened.el.querySelector('[data-scw-ships-divided]')],
+  [true, true]);
 check('the four address parts compose into one line',
   [...cards[2].querySelectorAll('.scw-ships__dl dd')][2].textContent, '12 Main St · Durham, NC 27701');
 check('NOTHING ABOUT A SHIPMENT IS EDITABLE — the OMS owns these facts; with re-check off the only controls are the disclosures',

@@ -686,6 +686,33 @@ Phase I top section shipped 2026-09-18 on branch `claude/sow-sync-bid-compare-au
   deployment dashboard scene_1353 (`SCENES` entry `sub: true` — same records, but no "Open in
   ShipEdge" link and no unlinked-queue attribution hint, neither of which a sub can use; both grids
   are hidden by `hide-data-source-views.js`).
+- **Carrier from the tracking number, divided orders folded (2026-12-04)** — `shipments-tray.js`. ShipEdge's
+  `shipping.carrier` is the carrier the ORDER asked for (its ship method), not the label it shipped on: two FedEx
+  numbers (880040583378, 384450642054, 12 digits) on UPS-method orders were stored as "UPS" with UPS links by 00.00
+  SHIPMENTS [6] / [8] (`switch(upper(carrier))`). `trackingOf(sh)`: one button per tracking number (comma / space
+  separated); `carrierByNumber` reads only unambiguous shapes (UPS `1Z`+16, USPS `9[1-5]`+18–20 digits or
+  `XX#########US`, FedEx 12 / 15 digits, `96`+20, `00`+18, DHL `JD`+16–18 — a bare 10-digit number is NOT read) and
+  wins over the stored carrier, with a tooltip naming what ShipEdge had (`data-scw-ships-carrier-fixed`);
+  `carrierByName` normalises the stored text ("EUPSGRND", "FEDEX GROUND"); the stored link is kept only when it is for
+  that number and the carriers agree. A pickup (tracking "PICK UP" / carrier "PICK") has no button and reads "Picked
+  up <date>". **Divided** (`isDivided`: ShipEdge split the order into `_1`, `_2` … children; the parent never ships)
+  counts nowhere (tile line, drawer counts) and folds into a closed "N divided orders — not counted above" disclosure
+  under the list; only-divided reads "Order divided in ShipEdge · no shipments yet". A 24-hex "ship to name" (the
+  order-creation scenario puts a Knack record id in ShipEdge's company field) is not shown. The STORED carrier / link
+  are unchanged (Make still writes ShipEdge's). Test: the carrier + divided blocks in `tests/deploy-page/test-shipments.js`.
+- **Shipment records are NOT created when a project order ships (diagnosed 2026-12-04, NOT fixed)**: ShipEdge's own
+  `orders/shipped` webhook still posts to the hook of the legacy scenario "Shipedge Shipment Webhook: Notification
+  Email + Invoice if PO" (1034291), switched OFF since 2026-08-14 — 351 notices queued there, project orders
+  (`autobot_…`, reference `<deal>-SW#### | <quote>`) included (autobot_10195 / SW2200CO, Dec 3). 02.01 "ORDER SHIPPED
+  … sync Shipment" (4758666) only hears from the web store (`source: nextjs`, `event_type: order.shipped`), which
+  relays its own orders, not project ones. And 02.01's hand-off to 00.00 could not run anyway: router [96]'s three
+  routes read `92.order.order_reference`, but [92] parses ShipEdge's reply `{ data: { order_reference } }`, so every
+  run stops after 5–6 operations (checked Nov 17 → Dec 4: none reached [262] / [300]). Shipment records exist only
+  where someone pressed "Re-check shipments" on the deploy page (00.00, source `deploy-page`). Fix proposed, not built:
+  a small scenario on the ShipEdge hook (move hook `fm4k38…` off 1034291, or point ShipEdge at a new hook): reference
+  carries `-SW` → project by deal id (`field_1622`) → POST the 00.00 hook as [300] does. Moving the hook releases the
+  351 queued notices into it (a backfill); pointing ShipEdge at a new hook leaves them. Fixing [96]'s path also
+  revives its K1 / service-call routes ([99] / [160]), which post ClickUp comments.
 - **Project notes → ClickUp + Slack is a MANUAL push, and it needs the note's author (2026-11-30 — Michael B: "I don't
   think my project notes are getting pushed to slack/Clickup")**: nothing pushes a note when it is saved. Each notes grid
   carries an action link "Push Note to Clickup and Slack" (the paper plane; the card's "Push Note to Clickup and Slack ›"

@@ -342,6 +342,75 @@
   function isMissing(sh)   { return /missing/i.test(sh.syncState || ''); }
   function isNoProject(sh) { return /no project/i.test(sh.syncState || ''); }
   function isUnlinked(sh)  { return /unlink/i.test(sh.syncState || ''); }
+  /** ShipEdge "divided" (2026-12-04): the order was SPLIT — its lines went
+   *  out as child orders (autobot_10166 → autobot_10166_1, _2 …), each a
+   *  record of its own, and the parent will never ship or carry a tracking
+   *  number. Counting it as "not shipped" is wrong, so it stays out of every
+   *  count and folds into its own disclosure at the bottom of the drawer. */
+  function isDivided(sh)   { return /\bdivided\b/i.test((sh.shipStatus || '') + ' ' + (sh.orderStatus || '')); }
+
+  // ── Carrier: read off the TRACKING NUMBER, not only the carrier field ──
+  // 2026-12-04 ("get smarter about recognizing when something is a different
+  // carrier, i.e. FedEx vs UPS"): ShipEdge's carrier is the one the ORDER
+  // asked for (its ship method), not the label the box actually went out on.
+  // On a live project a FedEx label (880040583378) on a UPS-method order
+  // arrived as carrier "UPS", and the sync built a UPS link for it. A
+  // tracking number's own shape names its carrier for the common formats,
+  // so the shape wins where it is unambiguous; anything else keeps what the
+  // OMS said. Tracking pages per carrier:
+  var CARRIERS = {
+    ups:   { name: 'UPS',   url: 'https://www.ups.com/track?tracknum=' },
+    fedex: { name: 'FedEx', url: 'https://www.fedex.com/fedextrack/?trknbr=' },
+    usps:  { name: 'USPS',  url: 'https://tools.usps.com/go/TrackConfirmAction?tLabels=' },
+    dhl:   { name: 'DHL',   url: 'https://www.dhl.com/us-en/home/tracking/tracking-express.html?submit=1&tracking-id=' }
+  };
+  /** Only shapes no other carrier uses. A bare 10-digit number (DHL Express,
+   *  but also plenty else) is NOT read — it falls back to the stored carrier. */
+  function carrierByNumber(num) {
+    var t = String(num || '').replace(/[\s-]/g, '').toUpperCase();
+    if (!t) return '';
+    if (/^1Z[0-9A-Z]{16}$/.test(t)) return 'ups';
+    if (/^[A-Z]{2}\d{9}US$/.test(t) || /^9[1-5]\d{18,20}$/.test(t)) return 'usps';
+    if (/^\d{12}$/.test(t) || /^\d{15}$/.test(t) || /^96\d{20}$/.test(t) || /^00\d{18}$/.test(t)) return 'fedex';
+    if (/^J?JD\d{16,18}$/.test(t)) return 'dhl';
+    return '';
+  }
+  /** The stored carrier text, normalised: "FEDEX GROUND", "Fedex", "EUPSGRND"
+   *  and "UPS Ground" all read. USPS is tested before UPS (neither contains
+   *  the other, but "postal" / "stamps" are USPS words). */
+  function carrierByName(name) {
+    var s = String(name || '').toLowerCase();
+    if (!s) return '';
+    if (/usps|postal|stamps|priority mail|first class/.test(s)) return 'usps';
+    if (/fed\s*ex|fdx/.test(s)) return 'fedex';
+    if (/ups/.test(s)) return 'ups';
+    if (/dhl/.test(s)) return 'dhl';
+    return '';
+  }
+  /** A customer pickup: ShipEdge writes tracking "PICK UP", carrier "PICK". */
+  function isPickup(sh) { return /^pick/i.test(sh.trackingNo || '') || /^pick/i.test(sh.carrier || ''); }
+  /** One entry per tracking number on the record (a multi-box order can list
+   *  several): { num, name, url, note }. The stored link is kept when it is
+   *  for this number AND the number does not name a different carrier;
+   *  otherwise the link is built for the carrier the number names. */
+  function trackingOf(sh) {
+    if (isPickup(sh)) return [];
+    var nums = String(sh.trackingNo || '').split(/[\s,;]+/).filter(Boolean);
+    var byName = carrierByName(sh.carrier);
+    return nums.map(function (num) {
+      var byNum = carrierByNumber(num);
+      var key = byNum || byName;
+      var c = key ? CARRIERS[key] : null;
+      var stored = sh.trackingUrl && sh.trackingUrl.indexOf(num) >= 0 ? sh.trackingUrl : '';
+      var differs = !!(byNum && byName && byNum !== byName);
+      return {
+        num: num,
+        name: c ? c.name : sh.carrier,
+        url: (differs || !stored) ? (c ? c.url + encodeURIComponent(num) : '') : stored,
+        note: differs ? 'ShipEdge lists ' + sh.carrier + ', but this is a ' + c.name + ' tracking number' : ''
+      };
+    });
+  }
 
   // ── What's in the shipment (field_3307) ───────────────────────────
   // A scrubbed snapshot the Make scenario writes: sku / name / qty /
@@ -428,7 +497,10 @@
         orderDate:   dateOf(r, F.orderDate),
         orderStatus: txtOf(r, F.orderStatus),
         orderTotal:  money(r, F.orderTotal),
-        shipToName:  txtOf(r, F.shipToName),
+        // The order-creation scenario puts a Knack record id in ShipEdge's
+        // company field, and the sync copies it here: a 24-hex id is not a
+        // name, so it is not shown.
+        shipToName:  /^[0-9a-f]{24}$/i.test(txtOf(r, F.shipToName)) ? '' : txtOf(r, F.shipToName),
         address:     addressOf(r, F),
         shipStatus:  txtOf(r, F.shipStatus),
         carrier:     txtOf(r, F.carrier),
@@ -491,11 +563,16 @@
     var cfg = activeScene();
     if (!cfg) return '';
     injectStyles();
-    var list = shipments(cfg);
+    var all = shipments(cfg);
+    // Divided parents never ship: they count nowhere (see isDivided).
+    var list = all.filter(function (sh) { return !isDivided(sh); });
     var now = Date.now();
     var s = summarize(list, now);
     var cls = 'neutral', text;
-    if (!list.length) {
+    if (!list.length && all.length) {
+      text = 'Order divided in ShipEdge · no shipments yet';
+      cls = 'wait';
+    } else if (!list.length) {
       // No records: could be "none ordered yet", which is not a problem.
       text = 'No shipments on this project yet';
       cls = 'none';
@@ -616,6 +693,11 @@
       '.scw-ships__dl dt { color: #64748b; }',
       '.scw-ships__dl dd { margin: 0; color: #0f172a; }',
       '.scw-ships__empty { padding: 20px 0; color: #64748b; }',
+      /* Divided parents: folded under the list, opened on demand. */
+      '.scw-ships__divided { margin-top: 14px; padding-top: 10px; border-top: 1px dashed #e2e8f0; }',
+      '.scw-ships__divided-note { margin: 0 0 8px; font-size: 12px; line-height: 1.45; color: #64748b; }',
+      '.scw-ships__divided .scw-ships__list { margin-top: 0; }',
+      '.scw-ships__divided .scw-ships__card { background: #f8fafc; }',
       '.scw-ships__note { margin-top: 14px; font-size: 12px; color: #94a3b8; }'
     ].join('\n');
     var st = document.createElement('style');
@@ -938,7 +1020,11 @@
     // Lead with the last thing we actually know. There is no arrival
     // date to lead with — see the header.
     var when;
-    if (sh.shipDate) {
+    if (isDivided(sh)) {
+      when = 'Divided in ShipEdge &mdash; its parts go out as orders of their own';
+    } else if (isPickup(sh)) {
+      when = sh.shipDate ? 'Picked up <b>' + esc(fmtDay(sh.shipDate)) + '</b>' : 'Customer pickup';
+    } else if (sh.shipDate) {
       when = 'Shipped <b>' + esc(fmtDay(sh.shipDate)) + '</b>' +
         (stale ? ' <span class="is-stale">(as of the last sync)</span>' : '');
     } else if (sh.shipped) {
@@ -952,13 +1038,18 @@
     // are full-size buttons on the card, never buried in the disclosure,
     // and both open in a new tab so the deploy page is not lost.
     var actions = '';
-    if (sh.trackingNo) {
-      var trackLabel = (sh.carrier ? esc(sh.carrier) + ' ' : '') +
-        '<span class="scw-ships__num">' + esc(sh.trackingNo) + '</span>';
-      actions += sh.trackingUrl
+    // One button per tracking number, carrier read off the number itself
+    // where its shape is unambiguous (trackingOf).
+    var tracks = trackingOf(sh);
+    for (var tk = 0; tk < tracks.length; tk++) {
+      var tr = tracks[tk];
+      var trackLabel = (tr.name ? esc(tr.name) + ' ' : '') +
+        '<span class="scw-ships__num">' + esc(tr.num) + '</span>';
+      actions += tr.url
         // A carrier we know how to link to.
-        ? '<a class="scw-ships__btn scw-ships__btn--track" href="' + esc(sh.trackingUrl) + '" ' +
-            'target="_blank" rel="noopener" title="Track this shipment with the carrier">' +
+        ? '<a class="scw-ships__btn scw-ships__btn--track" href="' + esc(tr.url) + '" ' +
+            'target="_blank" rel="noopener" title="' + esc(tr.note || 'Track this shipment with the carrier') + '"' +
+            (tr.note ? ' data-scw-ships-carrier-fixed="1"' : '') + '>' +
             'Track · ' + trackLabel + '<span class="scw-ships__ext">↗</span></a>'
         // No URL (an unrecognised carrier): still show the number, big
         // enough to read and select, rather than hiding it.
@@ -1044,7 +1135,10 @@
     // the user's typed reference across so it isn't wiped mid-thought.
     var prevRef = extraRefInput(el);
     var keepRef = prevRef ? prevRef.value : '';
-    var list = shipments(cfg), now = Date.now();
+    var all = shipments(cfg), now = Date.now();
+    // Divided parents fold away (still openable) and count nowhere.
+    var list = all.filter(function (sh) { return !isDivided(sh); });
+    var divided = all.filter(isDivided);
     var s = summarize(list, now);
     // A sync warning first, then what hasn't gone out, then the most
     // recently shipped.
@@ -1094,10 +1188,25 @@
         'Treat the statuses below as last known' +
         (canResync ? ', and re-check before you rely on them.' : '.') + '</div>';
     }
+    // The divided parents, folded. Opening it shows each as an ordinary card.
+    var dividedHtml = '';
+    if (divided.length) {
+      var dcards = '';
+      for (var d = 0; d < divided.length; d++) dcards += cardHtml(divided[d], s.stale, now, cfg);
+      dividedHtml = '<details class="scw-ships__more scw-ships__divided" data-scw-ships-divided="1"><summary>' +
+        divided.length + (divided.length === 1 ? ' divided order' : ' divided orders') +
+        ' &mdash; not counted above</summary>' +
+        '<div class="scw-ships__divided-note">ShipEdge split ' + (divided.length === 1 ? 'this order' : 'these orders') +
+        ' into smaller ones (order numbers ending _1, _2 &hellip;). The parts are the shipments; ' +
+        (divided.length === 1 ? 'this parent order' : 'a parent order') + ' never ships on its own.</div>' +
+        '<div class="scw-ships__list">' + dcards + '</div></details>';
+    }
     if (!s.total) {
-      html += '<div class="scw-ships__empty">Nothing has been ordered for this project yet, or an order exists in the OMS ' +
-        'that nobody has attributed to this project.' +
-        (canResync ? ' Re-check shipments pulls the latest from the OMS.' : '') + '</div>';
+      html += '<div class="scw-ships__empty">' + (divided.length
+        ? 'No shipments yet: the order was divided in ShipEdge and none of its parts is on this project yet.'
+        : 'Nothing has been ordered for this project yet, or an order exists in the OMS ' +
+          'that nobody has attributed to this project.') +
+        (canResync ? ' Re-check shipments pulls the latest from the OMS.' : '') + '</div>' + dividedHtml;
     } else {
       html += '<div class="scw-ships__counts">' +
         '<span><b>' + s.total + '</b>' + (s.total === 1 ? 'shipment' : 'shipments') + '</span>' +
@@ -1107,7 +1216,7 @@
       '</div>';
       var cards = '';
       for (var i = 0; i < list.length; i++) cards += cardHtml(list[i], s.stale, now, cfg);
-      html += '<div class="scw-ships__list">' + cards + '</div>';
+      html += '<div class="scw-ships__list">' + cards + '</div>' + dividedHtml;
       html += '<div class="scw-ships__note">Delivery is not tracked yet: the OMS stops at "shipped", so ' +
         'there is no arrival date here. Use the tracking link for where a parcel actually is.</div>';
       html += '<div class="scw-ships__note">Order facts come from the OMS and are read-only here — ' +
@@ -1195,7 +1304,11 @@
     splitExtraRefs: splitExtraRefs,
     parseReference: parseReference,
     fields: function () { var c = activeScene(); return c ? fields(c) : {}; },
-    tone: tone
+    tone: tone,
+    carrierByNumber: carrierByNumber,
+    carrierByName: carrierByName,
+    trackingOf: trackingOf,
+    isDivided: isDivided
   };
 })();
 /*** END SHIPMENTS ***********************************************************/
