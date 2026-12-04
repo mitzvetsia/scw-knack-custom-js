@@ -3166,6 +3166,19 @@ SOW labor 511 put there. Fix on the page: pick bid 511 as the basis. Inferred, n
 - Proposed, NOT built: [411] sets `field_2992` = SUBMITTED; the default basis skips a Draft bid when a Submitted one names
   the same SOW, and the page says when two bids name one SOW.
 
+## Bid Notes overwritten with a test line on every submit (Make 05.08 fixed live 2026-12-04)
+
+Every BID_package's Notes (`field_2417`, INPUT_notes) read "testing update are you updating at all?": 05.08
+"SURVEY | Submit Bid to SCW - Generate PDF & Update CU Status" (4659591) step [27] "update Bid Record with PDF" had
+the text TYPED into its `field_2417` mapping, so every bid submission wrote it over whatever the bid's Notes held,
+from the first bid on (428 bids, B1 → B538). Since the bid document prints the Notes row of view_3552 (Preview Bid),
+every RESUBMIT's PDF carries the line. Notes is editable inline on view_3507 (the "BIDs" grid on SURVEYS DASHBOARD,
+Subcontractor Portal) and view_3573 (RECONCILE BIDS), never on the submit form view_3679, so any real note typed
+there was overwritten at the next submit and cannot be recovered from Knack. Fixed: the mapping is removed (05.08
+leaves Notes alone); the 428 bids were cleared through a temporary read scenario (a Knack "Make an API Call" PUT
+`{"field_2417": ""}`; an Update a Record module drops a blank value instead of sending it). PDFs already made keep
+the line until the bid is resubmitted.
+
 ## Quote expiration extensions: the AE (or Ops) asks the basis bid's sub directly (bundle 2026-11-05) — `src/features/quote-extension.js`
 
 ClickUp 86ba5wg3f (design locked 2026-10-23; CU rules, the discontinued gate and the Ops surfaces decided 2026-11-05).
