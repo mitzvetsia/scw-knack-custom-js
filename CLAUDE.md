@@ -1060,7 +1060,10 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   record (`field_2966`), not its own: the accessory-target anomaly of Known Issue #23, still upstream in 13.02.
   Sweep the same day (every install item with `field_2967`, read through a temporary Make scenario): 110 flagged, 101 on
   Accepted change orders, 9 on change orders still in Ops Review (SW2009CO on 61278594645: 8 NanoBeams / surge
-  protectors; SW1957CO on 57994561106: RA-I-019) — early stamps from the old [8], NOT cleared (not asked). On Transdev
+  protectors; SW1957CO on 57994561106: RA-I-019) — early stamps from the old [8]; cleared 2026-12-04 ("patch those 9",
+  guarded per record id + CO still Ops Review + Remove line), re-count = 101 flagged, every one on an Accepted change
+  order. Those two COs still show the removals on their CO pages (read off their lines); 13.06b sets the flag at
+  signature. On Transdev
   SW2162CO (Accepted) the camera RA-E-011 is flagged by the box mount's Remove line: the same accessory-target anomaly.
 - **Not built yet**: CO add/adopt/remove flows (add CTA is suppressed via
   `noAddItem`), the remaining Builder fields (CO Status, CO Action, Target
