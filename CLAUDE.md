@@ -721,7 +721,10 @@ Phase I top section shipped 2026-09-18 on branch `claude/sow-sync-bid-compare-au
   them. The legacy flow (Magento ship / close, Xero PO invoice, HubSpot deal, Slack, ClickUp, the customer shipping
   email) is gone from the scenario; Make's version history has the old blueprint. First live run 16:48 UTC
   (autobot_10055_cp, SW1375): two Shipment records created and linked to the acceptance. Activating released the queued
-  notices (oldest first, from 11/02) as a backfill.
+  notices (oldest first, from 11/02) as a backfill: all 349 ran by 16:51 UTC, 00.00 worked through its queue by 16:56,
+  no errors. Change order confirmed: autobot_10195 (`65027260691-SW2200CO | 20261203-12664`, a pickup) → a Shipment
+  record linked to the project and to the CO acceptance #1602, contents captured. The first two notices processed
+  (16:43, before the Parse JSON step) were retail orders, so nothing project-related was lost.
 - **Project notes → ClickUp + Slack is a MANUAL push, and it needs the note's author (2026-11-30 — Michael B: "I don't
   think my project notes are getting pushed to slack/Clickup")**: nothing pushes a note when it is saved. Each notes grid
   carries an action link "Push Note to Clickup and Slack" (the paper plane; the card's "Push Note to Clickup and Slack ›"
