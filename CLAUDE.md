@@ -1082,6 +1082,15 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   (called from init.js when the unlink settles) drops the CO from the panel's loaded record, puts the row back to
   "+ Add Item" at once and re-reads view_4088 (now and 1.5 s later); `co-remove.js` repaints the install panel's row
   states on every render of the CO worksheet (they are read off its lines, so they were stale after an adopt / unlink).
+- **"Previously Quoted Items" filters by change order (2026-12-07)** — "I need to be able to quickly filter down to the
+  items previously quoted that are NOT currently on a CO". On view_4088, the "Previously Quoted Items" panel on
+  Edit-Change-Order (Projects → Project Dashboard → DEPLOY → Create Change Order → Edit-Change-Order), and on any other
+  `adopt` panel, `co-adopt.js` puts a strip under the banner: **All · Not on a change order · On this change order · On
+  another change order** (the last only when some item is on one), each with its count. A card's state is read off its
+  SOW set (`field_2154`): this CO = the page's CO id; another CO = any other SOW the `sowContext.isChangeOrderRef` test
+  calls a change order (CO suffix, else the SOW grid's Type), CO suffix alone when sowContext is not loaded; else not on
+  a CO. Non-matching cards hide, then L2 headings and MDF/IDF groups left empty. Per view in localStorage
+  (`scwCoAdoptFilter:<view>`), re-applied on every decorate pass. Test: `tests/worksheet-v2/test-co-adopt-filter.js`.
 - **A drafted removal no longer flags the install item (Make 13.02 patched live 2026-12-03)** — Lee (Hof Haus 60644254049):
   "one camera that was on a CO to the client, but he rejected it, and I withdrew the CO. Knack … still thinks it has been
   removed"; Micah: "the CO is only issued so I don't understand why the deployment page / record is reading that item as

@@ -299,6 +299,26 @@
       // every panel child except the banner — not just the card body.
       '.scw-ws-v2--co-collapsed > *:not(.scw-ws-v2-banner) { display: none !important; }',
 
+      // "Not on a CO" filter strip (2026-12-07) — sits under the banner.
+      '.scw-co-adopt-filter {',
+      '  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;',
+      '  padding: 8px 12px; border-bottom: 1px solid #e5e7eb; background: #fafafa;',
+      '  font: 500 12px/1.3 system-ui, -apple-system, sans-serif; color: #475569;',
+      '}',
+      '.scw-co-adopt-filter__lbl { margin-right: 4px; font-weight: 600; }',
+      '.scw-co-adopt-filter__pill {',
+      '  border: 1px solid #cbd5e1; background: #fff; color: #334155;',
+      '  border-radius: 999px; padding: 3px 10px; cursor: pointer;',
+      '  font: 600 12px/1.3 system-ui, -apple-system, sans-serif;',
+      '}',
+      '.scw-co-adopt-filter__pill:hover { border-color: #6b21a8; }',
+      '.scw-co-adopt-filter__pill.is-active {',
+      '  background: #6b21a8; border-color: #6b21a8; color: #fff;',
+      '}',
+      '.scw-co-adopt-filter__pill[disabled] { opacity: .45; cursor: default; }',
+      '.scw-co-adopt-filter__n { font-weight: 500; opacity: .8; margin-left: 3px; }',
+      '.scw-co-adopt-filtered { display: none !important; }',
+
       // Bulk toolbar — reuses bulk.js's floating bottom-center classes
       // (.scw-ws-v2-bulk-toolbar / --active) for UI continuity with the
       // worksheet's bulk-edit options. Only the Clear button needs its
@@ -463,7 +483,8 @@
     qtyOf:         qtyOf,
     isRemovalLine: isRemovalLine,
     healReAdded:   healReAdded,
-    _reset:        function () { _healed = {}; }
+    _reset:        function () { _healed = {}; },
+    _coStatusOf:   function (rec, coId, vk) { return coStatusOf(rec, coId, vk); }
   };
 
   // ── Row restructure + control state ──────────────────────────────────
@@ -647,6 +668,123 @@
     }
   });
 
+  // ── "Not on a CO" filter (2026-12-07) ────────────────────────────────
+  // "I need to be able to quickly filter down to the items previously quoted
+  // that are NOT currently on a CO." A row is on THIS change order (its SOW
+  // set holds the page's CO), on ANOTHER change order (any other SOW in its
+  // set is a CO: the identifier's CO suffix, or the SOW grid's Type through
+  // sowContext), or on none. The pills hide the other cards, then any L2
+  // heading and MDF/IDF group left with nothing showing. Per view, kept in
+  // localStorage; re-applied on every decorate pass (the body is rebuilt
+  // underneath us, the strip is not).
+  var FILTER_KEY = 'scwCoAdoptFilter:';
+  var FILTERS = [
+    { key: 'all',   label: 'All' },
+    { key: 'free',  label: 'Not on a change order' },
+    { key: 'this',  label: 'On this change order' },
+    { key: 'other', label: 'On another change order' }
+  ];
+  function getFilter(viewKey) {
+    try {
+      var v = localStorage.getItem(FILTER_KEY + viewKey);
+      for (var i = 0; i < FILTERS.length; i++) if (FILTERS[i].key === v) return v;
+    } catch (e) { /* private mode */ }
+    return 'all';
+  }
+  function setFilter(viewKey, v) {
+    try { localStorage.setItem(FILTER_KEY + viewKey, v); } catch (e) { /* fine */ }
+  }
+  function isCoRef(ref, viewKey) {
+    if (!ref) return false;
+    try {
+      var sc = ns.sowContext;
+      if (sc && typeof sc.isChangeOrderRef === 'function' && sc.isChangeOrderRef(ref, viewKey)) return true;
+    } catch (e) { /* fall through */ }
+    return /CO\s*$/i.test(plain(ref.identifier));
+  }
+  function coStatusOf(rec, coId, viewKey) {
+    if (isOnCo(rec, coId)) return 'this';
+    var raw = rec && rec[SOW_FIELD + '_raw'];
+    if (Array.isArray(raw)) {
+      for (var i = 0; i < raw.length; i++) {
+        if (raw[i] && raw[i].id !== coId && isCoRef(raw[i], viewKey)) return 'other';
+      }
+    }
+    return 'free';
+  }
+  function ensureFilterBar(container, viewKey, counts) {
+    var bar = container.querySelector(':scope > .scw-co-adopt-filter');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.className = 'scw-co-adopt-filter';
+      bar.setAttribute('role', 'group');
+      bar.setAttribute('aria-label', 'Filter by change order');
+      var banner = container.querySelector(':scope > .scw-ws-v2-banner');
+      if (banner && banner.nextSibling) container.insertBefore(bar, banner.nextSibling);
+      else container.insertBefore(bar, container.firstChild);
+    }
+    var active = getFilter(viewKey);
+    var html = '<span class="scw-co-adopt-filter__lbl">Show:</span>';
+    for (var i = 0; i < FILTERS.length; i++) {
+      var f = FILTERS[i];
+      var n = f.key === 'all' ? counts.all : (counts[f.key] || 0);
+      // "On another change order" only when there is one to show.
+      if (f.key === 'other' && !n && active !== 'other') continue;
+      html += '<button type="button" class="scw-co-adopt-filter__pill' +
+        (f.key === active ? ' is-active' : '') + '" ' +
+        'data-scw-co-adopt-filter="' + f.key + '" ' +
+        'data-scw-co-adopt-filter-view="' + viewKey + '" ' +
+        'aria-pressed="' + (f.key === active ? 'true' : 'false') + '">' +
+        f.label + '<span class="scw-co-adopt-filter__n">' + n + '</span></button>';
+    }
+    if (bar.innerHTML !== html) bar.innerHTML = html;
+  }
+  function applyFilter(container, viewKey) {
+    var active = getFilter(viewKey);
+    var cards = container.querySelectorAll('.scw-ws-v2-card[data-scw-co-adopt-on]');
+    var i;
+    for (i = 0; i < cards.length; i++) {
+      var on = cards[i].getAttribute('data-scw-co-adopt-on');
+      cards[i].classList.toggle('scw-co-adopt-filtered', active !== 'all' && on !== active);
+    }
+    function shows(el) {
+      return el.classList.contains('scw-ws-v2-card') && !el.classList.contains('scw-co-adopt-filtered');
+    }
+    // L2 headings: hidden when no card up to the next heading shows.
+    var heads = container.querySelectorAll('.scw-ws-v2-l2-head');
+    for (i = 0; i < heads.length; i++) {
+      var any = false, el = heads[i].nextElementSibling;
+      while (el && !el.classList.contains('scw-ws-v2-l2-head')) {
+        if (shows(el)) { any = true; break; }
+        el = el.nextElementSibling;
+      }
+      heads[i].classList.toggle('scw-co-adopt-filtered', active !== 'all' && !any);
+    }
+    // MDF/IDF groups: hidden when none of their cards shows.
+    var groups = container.querySelectorAll('.scw-ws-v2-l1');
+    for (i = 0; i < groups.length; i++) {
+      var g = groups[i];
+      var has = g.querySelector('.scw-ws-v2-card[data-scw-co-adopt-on]:not(.scw-co-adopt-filtered)');
+      g.classList.toggle('scw-co-adopt-filtered', active !== 'all' && !has);
+    }
+  }
+  document.addEventListener('click', function (e) {
+    var pill = e.target && e.target.closest && e.target.closest('[data-scw-co-adopt-filter]');
+    if (!pill) return;
+    e.preventDefault();
+    var vk = pill.getAttribute('data-scw-co-adopt-filter-view');
+    var container = document.getElementById('scw-ws-v2-' + vk);
+    if (!container) return;
+    setFilter(vk, pill.getAttribute('data-scw-co-adopt-filter'));
+    var pills = container.querySelectorAll('[data-scw-co-adopt-filter]');
+    for (var i = 0; i < pills.length; i++) {
+      var on = pills[i] === pill;
+      pills[i].classList.toggle('is-active', on);
+      pills[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    applyFilter(container, vk);
+  });
+
   function decorate(vcfg) {
     var viewKey = vcfg.sourceViewKey;
     var container = document.getElementById('scw-ws-v2-' + viewKey);
@@ -675,6 +813,7 @@
 
     var byId = recordIndex(viewKey);
     var cards = container.querySelectorAll('.scw-ws-v2-card[data-scw-ws-v2-record]');
+    var counts = { all: 0, free: 0, 'this': 0, other: 0 };
     for (var i = 0; i < cards.length; i++) {
       var card = cards[i];
       var rid  = card.getAttribute('data-scw-ws-v2-record');
@@ -684,7 +823,12 @@
       restructureRow(row, rid, viewKey);
       setRowState(row, rid, viewKey, isOnCo(rec, coId));
       markEmptyCells(row);
+      var st = coStatusOf(rec, coId, viewKey);
+      card.setAttribute('data-scw-co-adopt-on', st);
+      counts.all++; counts[st]++;
     }
+    ensureFilterBar(container, viewKey, counts);
+    applyFilter(container, viewKey);
 
     // Keyboard belt for the readOnly lockdown: pointer-events CSS blocks
     // the mouse, this blocks tab-focus + type + blur-commit. Our own
