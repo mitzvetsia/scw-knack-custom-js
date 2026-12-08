@@ -1037,6 +1037,21 @@
     '  display: none !important;',
     '}',
 
+    /* Qty-lock mismatch (card.js qtyLockMismatchCell): one-per-record line
+       carrying qty != 1 — amber warning, real qty, "Set to 1" fix. */
+    '.scw-ws-v2-qty-mismatch {',
+    '  display: inline-flex; align-items: center; gap: 4px;',
+    '  color: #b45309; font-size: 12px; font-weight: 600; white-space: nowrap;',
+    '}',
+    '.scw-ws-v2-qty-mismatch .scw-cr-hdr-warning { color: #b45309; display: inline-flex; }',
+    '.scw-ws-v2-qty-mismatch-fix {',
+    '  border: 1px solid #f59e0b; background: #fffbeb; color: #92400e;',
+    '  border-radius: 4px; padding: 1px 6px; font-size: 11px; font-weight: 600;',
+    '  cursor: pointer; line-height: 1.4;',
+    '}',
+    '.scw-ws-v2-qty-mismatch-fix:hover { background: #fef3c7; }',
+    '.scw-ws-v2-qty-mismatch-fix:disabled { cursor: default; opacity: .7; }',
+
     /* ── Save state flashes ─────────────────────────────────── */
     '.scw-ws-v2-input--saving {',
     '  background-color: #dcfce7 !important;',

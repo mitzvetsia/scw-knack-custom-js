@@ -267,8 +267,36 @@
    *  null so the row builder can render a blank slot (and also hide the
    *  extended totals via a row-level class). */
   function qtyCell(rec, viewKey, value) {
-    if (isQtyLocked(rec)) return null;
+    if (isQtyLocked(rec)) return qtyLockMismatchCell(rec, viewKey, value);
     return numInput(rec, viewKey, 'field_1964', value, 'Qty');
+  }
+
+  /** Guard (2026-12-08, FMM Statesider): a record flagged "only quantity
+   *  one per record" (field_2230 = Yes) normally hides its qty. When it
+   *  nonetheless carries qty ≠ 1 (the add-item flow wrote qty 4 onto a
+   *  locked gateway), hiding it makes the SOW page under-count against
+   *  the proposal. Surface the real qty with the amber warning and a
+   *  "Set to 1" fix instead. null = qty really is 1 (or blank) → keep the
+   *  blank slot. */
+  function qtyLockMismatchCell(rec, viewKey, value) {
+    var n = parseFloat(value);
+    if (value === '' || value == null || isNaN(n) || n === 1) return null;
+    var title = 'This product is one-per-record, but this line has quantity ' + n +
+      '. The proposal counts all ' + n + '.';
+    return '<span class="scw-ws-v2-qty-mismatch" title="' + escapeHtml(title) + '">' +
+        '<span class="scw-cr-hdr-warning">' +
+          '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" ' +
+          'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+          '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>' +
+          '<line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>' +
+        '</span>' +
+        '<span class="scw-ws-v2-qty-mismatch-val">Qty ' + escapeHtml(String(n)) + '</span>' +
+        '<button type="button" class="scw-ws-v2-qty-mismatch-fix" data-scw-ws-v2-qty-fix="1"' +
+          ' data-scw-ws-v2-qty="' + escapeHtml(String(n)) + '"' +
+          ' data-scw-ws-v2-label="' + escapeHtml(readField(rec, 'field_1949') || 'this item') + '"' +
+          ' data-scw-ws-v2-qf-record="' + escapeHtml(rec.id) + '"' +
+          ' data-scw-ws-v2-qf-view="' + escapeHtml(viewKey) + '">Set to 1</button>' +
+      '</span>';
   }
 
   function textInput(rec, viewKey, fieldKey, value, label) {

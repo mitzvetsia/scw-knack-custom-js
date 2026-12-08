@@ -592,6 +592,53 @@
       if (t._scwWsV2JustSaved) { t._scwWsV2JustSaved = false; return; }
       commit(t);
     }, true);
+
+    // Qty-lock mismatch fix (card.js qtyLockMismatchCell): a one-per-record
+    // line carrying qty ≠ 1. Confirm, then save qty 1 through the normal
+    // performSave path (optimistic UI + dropped-write audit + refresh).
+    document.addEventListener('click', function (e) {
+      var btn = e.target && e.target.closest && e.target.closest('[data-scw-ws-v2-qty-fix]');
+      if (!btn || btn.disabled) return;
+      e.preventDefault();
+      e.stopPropagation();
+      var recordId = btn.getAttribute('data-scw-ws-v2-qf-record');
+      var viewKey  = btn.getAttribute('data-scw-ws-v2-qf-view');
+      var qty      = btn.getAttribute('data-scw-ws-v2-qty') || '';
+      var label    = btn.getAttribute('data-scw-ws-v2-label') || 'this item';
+      if (!recordId || !viewKey) return;
+      var esc = function (s) {
+        return String(s).replace(/[&<>"']/g, function (c) {
+          return ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c];
+        });
+      };
+      confirmModal({
+        title: 'Set quantity to 1?',
+        body: esc(label) + ' is a one-per-record product, but this line has quantity ' +
+              esc(qty) + '. Setting it to 1 removes ' + esc(Math.max(0, (parseFloat(qty) || 0) - 1)) +
+              ' from the scope and the proposal. Add any you still need as separate items.',
+        okLabel: 'Set to 1', cancelLabel: 'Cancel'
+      }).then(function (ok) {
+        if (!ok) return;
+        // Stand-in input so performSave's optimistic-UI bookkeeping has an
+        // element to flash; the row re-renders from the model afterwards.
+        var input = document.createElement('input');
+        input.setAttribute('data-scw-ws-v2-field', 'field_1964');
+        input.setAttribute('data-scw-ws-v2-record', recordId);
+        input.setAttribute('data-scw-ws-v2-view', viewKey);
+        input.value = '1';
+        btn.disabled = true;
+        btn.textContent = 'Saving…';
+        btn.parentNode.appendChild(input);
+        input.style.display = 'none';
+        performSave(input, 'field_1964', recordId, viewKey, '1', qty);
+        // Success refetches the row (qty is a RECALC dep) and the button
+        // disappears with the re-render; if it is still here the save
+        // failed (performSave already toasted) — let the user retry.
+        setTimeout(function () {
+          if (btn.isConnected) { btn.disabled = false; btn.textContent = 'Set to 1'; }
+        }, 8000);
+      });
+    }, true);
   }
 
   ns.edit = {
