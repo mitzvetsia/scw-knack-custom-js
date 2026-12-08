@@ -494,7 +494,7 @@
     };
   }
 
-  function scrapeGridView(viewId, keys) {
+  function scrapeGridView(viewId, keys, gridOpts) {
     // proposal-grid-v2 (model-driven rebuild): when v2 owns this view it
     // builds the same intermediate structure straight from the Backbone
     // model — no DOM scrape, no dependency on v1's transformed rows.
@@ -504,7 +504,7 @@
     try {
       var pgV2 = window.SCW && window.SCW.proposalGridV2;
       if (pgV2 && typeof pgV2.buildPublishData === 'function') {
-        var v2data = pgV2.buildPublishData(viewId);
+        var v2data = pgV2.buildPublishData(viewId, { masked: !!(gridOpts && gridOpts.masked) });
         if (v2data) {
           console.log('[scw-pdf] grid payload for ' + viewId + ' built from proposal-grid-v2 model (no DOM scrape)');
           return {
@@ -1006,9 +1006,33 @@
       }
     }
 
+    // A grid scraped off the page (the v1 fallback) carries subtotals as the
+    // page printed them — for an Ops publisher, equipment + labor, which
+    // gives the masked labor away. Labor cannot be taken back out of a
+    // printed string, so those subtotals read TBD too. The v2 grid builds
+    // its subtotals equipment-only when masked (buildPublishData), so its
+    // figures stand.
+    function tbdifySubtotals(view) {
+      if (view.gridSource === 'v2' || !Array.isArray(view.sections)) return;
+      for (var s2 = 0; s2 < view.sections.length; s2++) {
+        var sec2 = view.sections[s2];
+        if (!sec2) continue;
+        var bks = Array.isArray(sec2.buckets) ? sec2.buckets : [];
+        for (var b2 = 0; b2 < bks.length; b2++) {
+          var ft = bks[b2] && bks[b2].footer;
+          if (ft && !ft.coBand) ft.cost = TBD;
+        }
+        var fl = sec2.footer && Array.isArray(sec2.footer.lines) ? sec2.footer.lines : [];
+        for (var l2 = 0; l2 < fl.length; l2++) {
+          if (fl[l2] && fl[l2].type !== 'disc') fl[l2].value = TBD;
+        }
+      }
+    }
+
     for (var v = 0; v < payload.views.length; v++) {
       var view = payload.views[v];
       if (!view) continue;
+      if (view.type === 'grid') tbdifySubtotals(view);
       if (Array.isArray(view.sections)) {
         for (var s = 0; s < view.sections.length; s++) {
           var section = view.sections[s];
@@ -1442,6 +1466,17 @@
     opts = opts || {};
     var result = { views: [], sceneId: cfg.sceneId, type: cfg.payloadType || '' };
 
+    // Decided BEFORE the scrape (it used to be read after): the v2 grid
+    // builds its subtotals without labor when the publish is TBD, so the
+    // subtotals can't give the masked labor away. See the TBD stamp below.
+    //   opts.tbdMode true  → force TBD (e.g. publish-sow-tbd from ops-stepper)
+    //   opts.tbdMode false → force NO TBD (e.g. publish-gfe / publish-final)
+    //   undefined          → fall back to shouldPublishAsTbd() (field_2725 read)
+    var tbdActive = (opts.tbdMode === true)  ? true
+                  : (opts.tbdMode === false) ? false
+                  : shouldPublishAsTbd();
+    var gridOpts = { masked: cfg.payloadType === 'proposal' && tbdActive };
+
     var sceneEl = document.getElementById('kn-' + cfg.sceneId);
     var allViewEls = sceneEl ? sceneEl.querySelectorAll('[id^="view_"]') : [];
 
@@ -1457,6 +1492,20 @@
       var data = null;
 
       if (viewType === 'grid') {
+        // Sub bid document (scene_1149, view_3550): the bid items come from
+        // the grid's model through sub-bid-document.js — the same build the
+        // preview page shows — never from the table (the DOM scrape missed
+        // the no-sub-bid rows the old transform parked in "Other Associated
+        // Equipment"). Falls through to the scrape only when the model is
+        // not loaded.
+        var bdoc = window.SCW && window.SCW.bidDocument;
+        if (bdoc && typeof bdoc.owns === 'function' && bdoc.owns(viewId)) {
+          var bdData = null;
+          try { bdData = bdoc.publishView(viewId); }
+          catch (eBd) { console.warn('[SCW PDF Export] bid document failed — falling back to the table scrape', eBd); }
+          if (bdData) { result.views.push(bdData); continue; }
+          SCW.debug('[SCW PDF Export]', viewId, '→ bid document model not ready, scraping the table');
+        }
         // proposal-grid-v2 data view (e.g. view_4140): while the owning
         // v1 Builder view still exists it handles publish at its own DOM
         // position — never raw-scrape the hidden flat grid. Once the v1
@@ -1478,7 +1527,7 @@
             SCW.debug('[SCW PDF Export]', viewId, '→ v2 data view, owner ' + pg2Owner + ' present, skipping');
             continue;
           }
-          data = scrapeGridView(pg2Owner, cfg.gridKeys);
+          data = scrapeGridView(pg2Owner, cfg.gridKeys, gridOpts);
           if (!data) {
             SCW.debug('[SCW PDF Export]', viewId, '→ v2 payload unavailable for ' + pg2Owner + ', skipping');
             continue;
@@ -1503,7 +1552,7 @@
           }
         } catch (eReveal) { /* scrape proceeds with live visibility */ }
         try {
-          data = scrapeGridView(viewId, cfg.gridKeys);
+          data = scrapeGridView(viewId, cfg.gridKeys, gridOpts);
         } finally {
           if (restoreCollapsed) restoreCollapsed();
         }
@@ -1596,15 +1645,8 @@
 
     // Stamp TBD into every install-labor surface if the bid hasn't
     // been validated (field_2725 != Yes). Only applies to proposal
-    // payloads — subcontractor bids have different semantics.
-    //
-    // opts.tbdMode lets the caller override the field_2725 default:
-    //   true  → force TBD (e.g. publish-sow-tbd from ops-stepper)
-    //   false → force NO TBD (e.g. publish-gfe / publish-final)
-    //   undefined → fall back to shouldPublishAsTbd() (field_2725 read)
-    var tbdActive = (opts.tbdMode === true)  ? true
-                  : (opts.tbdMode === false) ? false
-                  : shouldPublishAsTbd();
+    // payloads — subcontractor bids have different semantics. tbdActive
+    // is decided at the top (opts.tbdMode, else field_2725).
     if (cfg.payloadType === 'proposal' && tbdActive) {
       applyTbdToPublishPayload(result);
     }
@@ -1924,9 +1966,25 @@
 
               // Catalog description (grid-v2 payload `productDesc`): a quiet
               // sub-row under the product name, before any labor description.
-              if (prod.productDesc) {
+              // `productDescHtml` (limited HTML — the author's paragraphs as
+              // <p>, line breaks, bold, lists) when the payload carries it, the
+              // flat text otherwise. Bold inline-styled as on the labor lines;
+              // <p> → <div> as there (Knack's rich-text field and the PDF
+              // renderer leave <div> alone); every block after the first
+              // opens half a line down — INLINE, so the published page (Knack
+              // keeps inline styles, strips <style>) and the PDF agree; the
+              // stylesheet rule below is the twin.
+              if (prod.productDesc || prod.productDescHtml) {
+                var pdContent = prod.productDescHtml
+                  ? String(prod.productDescHtml)
+                      .replace(/<b>/gi, '<span style="font-weight:700">')
+                      .replace(/<\/b>/gi, '</span>')
+                      .replace(/(<\/(?:p|ul|ol)>)\s*<(p|ul|ol)>/gi, '$1<$2 style="margin-top:0.5em">')
+                      .replace(/<p(\s[^>]*)?>/gi, function (m, a) { return '<div' + (a || '') + '>'; })
+                      .replace(/<\/p>/gi, '</div>')
+                  : esc(prod.productDesc);
                 html.push('<tr class="l4-row l4-proddesc">');
-                html.push('<td class="l4-desc"' + (prod.hideCost ? ' colspan="3"' : '') + '>' + esc(prod.productDesc) + '</td>');
+                html.push('<td class="l4-desc"' + (prod.hideCost ? ' colspan="3"' : '') + '>' + pdContent + '</td>');
                 if (!prod.hideCost) {
                   html.push('<td class="col-qty"></td><td class="col-cost"></td>');
                 }
@@ -2388,7 +2446,10 @@
       '.l4-row td.col-qty, .l4-row td.col-cost { font-weight: 600; color: #07467c; }',
       '/* Accessory rollups muted slate — secondary to the product (v2). */',
       '.l4-row.l4-acc td { color: #5f6b7a; font-weight: 400; }',
-      '.l4-row.l4-proddesc td { color: #6b7280; }',
+      '.l4-row.l4-proddesc td { color: #6b7280; line-height: 1.4; }',
+      '.l4-row.l4-proddesc td ul, .l4-row.l4-proddesc td ol { margin: 0 0 0 14px; padding: 0; }',
+      '/* half a line between the description\'s paragraphs / lists (twin of the inline margin) */',
+      '.l4-row.l4-proddesc td > :not(:first-child) { margin-top: 0.5em; }',
       '.l4-row.l4-acc td.col-qty, .l4-row.l4-acc td.col-cost { color: #5f6b7a; }',
       '',
       '/* ── L2 Footer ── */',
@@ -2926,6 +2987,11 @@
   //   bidExpirationDate    — field_2635
   //   surveyRequestId, clientSite, projectAddress, bidVersionCounter,
   //   cuTaskId, triggeredBy, sceneId, type
+  //   qboInvoiceCsv / qboInvoiceCsvName / qboInvoiceRows — the QuickBooks
+  //                          Online invoice-import CSV of the priced lines
+  //                          (2026-10-28, sub-bid-document.js); and
+  //   qboInvoiceCsvAssetId — the Knack asset the bundle already attached to
+  //                          the bid record, when Builder has the file field
   var BID_SUBMIT_DROP_KEYS = [
     'recordId', 'hash', 'sowId', 'htmlPdf',
     'equipmentTotal', 'installationTotal', 'expirationDate',
@@ -3570,7 +3636,18 @@
           (cfg.payloadType === 'subcontractor bid' ? 'bid' : 'PDF') +
           '...', false, true);
 
-        sendToWebhook(unified, cfg)
+        // Sub bid: the QuickBooks CSV goes onto the bid record first
+        // (sub-bid-document.js beforeSubmit — bounded, never rejects, a
+        // no-op until Builder has the file field). The webhook follows
+        // either way.
+        var pre = null;
+        if (cfg.payloadType === 'subcontractor bid' && window.SCW && window.SCW.bidDocument &&
+            typeof window.SCW.bidDocument.beforeSubmit === 'function') {
+          try { pre = window.SCW.bidDocument.beforeSubmit(extra.recordId); } catch (ePre) { pre = null; }
+        }
+        var fireWebhook = function (attached) {
+          if (attached && attached.assetId) unified.qboInvoiceCsvAssetId = attached.assetId;
+          sendToWebhook(unified, cfg)
           .done(function (resp, status, xhr) {
             console.log('[SCW PDF Webhook] success', {
               status: xhr && xhr.status,
@@ -3615,6 +3692,12 @@
             showPublishToast('Submission sent -- continuing...', false, false);
             authorizeAndResubmit(true);
           });
+        };
+        if (pre && typeof pre.then === 'function') {
+          pre.then(fireWebhook, function () { fireWebhook(null); });
+        } else {
+          fireWebhook(null);
+        }
       }
 
       // Click on the submit button — the path Knack intercepts.
@@ -5272,7 +5355,24 @@
     // Make/e-sign templates, and buildPdfHtml(payload,
     // { includeCoSummary: true }) remains available if a summary variant
     // is ever wanted again.
-    var htmlStr       = buildPdfHtml(payload);
+    // Subcontractor bid: the document IS the preview page's render
+    // (sub-bid-document.js builds both from the grid's model). The generic
+    // renderer below is the fallback for a model that is not loaded.
+    var bidDoc        = (cfg.payloadType === 'subcontractor bid' && window.SCW && window.SCW.bidDocument) || null;
+    var bidDocHtml    = '';
+    var bidDocLines   = null;
+    var bidDocCsv     = null;
+    if (bidDoc) {
+      try {
+        bidDocHtml  = bidDoc.documentHtml() || '';
+        bidDocLines = bidDocHtml ? bidDoc.lineItems() : null;
+        bidDocCsv   = bidDocHtml && typeof bidDoc.qboCsv === 'function' ? bidDoc.qboCsv() : null;
+      } catch (eBdoc) {
+        console.warn('[SCW PDF Export] bid document failed — rendering the scraped payload instead', eBdoc);
+        bidDocHtml = ''; bidDocLines = null; bidDocCsv = null;
+      }
+    }
+    var htmlStr       = bidDocHtml || buildPdfHtml(payload);
     var summary       = extractSummaryFields(payload);
     var jsonSnapshot  = buildJsonSnapshot(cfg.sceneId);
     var plaintextStr  = htmlToPlaintext(htmlStr);
@@ -5332,7 +5432,15 @@
       type:                  cfg.payloadType,
       // Named line-item projection for the subcontractor-bid scenario only
       // (undefined elsewhere → dropped by JSON.stringify). See buildBidLineItems.
-      bidLineItems:          cfg.payloadType === 'subcontractor bid' ? buildBidLineItems(payload) : undefined,
+      bidLineItems:          cfg.payloadType === 'subcontractor bid' ? (bidDocLines || buildBidLineItems(payload)) : undefined,
+      // QuickBooks Online invoice-import CSV of the priced bid lines
+      // (sub-bid-document.js qboCsv): the file's text + name, and the rows as
+      // objects. Make can store the text as a file on the bid record
+      // (toBinary → Knack upload) when the bundle's own attach is not
+      // configured (qboInvoiceCsvAssetId rides when it is).
+      qboInvoiceCsv:         bidDocCsv ? bidDocCsv.csv : undefined,
+      qboInvoiceCsvName:     bidDocCsv ? bidDocCsv.name : undefined,
+      qboInvoiceRows:        bidDocCsv ? bidDocCsv.rows : undefined,
       bidLabel:              cfg.payloadType === 'subcontractor bid' ? ((payload.bidHeader || {}).label || '') : undefined,
       bidExpirationDate:     cfg.payloadType === 'subcontractor bid' ? ((payload.bidHeader || {}).expires || '') : undefined,
       sowId:                 summary.sowId,
@@ -5569,6 +5677,7 @@
     // payload, and the e-signatures element manifest from that HTML.
     buildPdfHtml: buildPdfHtml,
     buildSowDocumentElements: buildSowDocumentElements,
+    applyTbdToPublishPayload: applyTbdToPublishPayload,
     // Render just the appended image sections (Site Maps / Additional
     // Photos) for a scene as an HTML string — the exact same markup the
     // published PDF/HTML appends at the end. proposal-preview-images.js

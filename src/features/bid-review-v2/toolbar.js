@@ -18,7 +18,11 @@
  *                     "Add MDF/IDF" menu link (same auto-detect as
  *                     worksheet-v2's deploy-page button) — no config
  *                     needed, renders nothing when no such link exists.
- *   - + Add Photos  : SCW.bulkUpload modal (SOW photo context)
+ *   - + Add Photos  : the v2 photo modal (worksheet-v2/photo-assign.js) for
+ *                     the users it replaces v1 for (@getscw.com), over the
+ *                     page's SOW line items (view_3921) — 2026-10-28; the
+ *                     v1 SCW.bulkUpload modal (project photo context) for
+ *                     everyone else
  *
  * Reuses worksheet-v2's .scw-ws-v2-toolbar* CSS (injected globally).
  ****************************************************************************/
@@ -62,6 +66,15 @@
     return null;
   }
   function addMdfAvailable() {
+    // The add window (handleAddMdf → mdf-site-tools openAdd, every login) needs no Knack menu
+    // (2026-11-17): the button stays when the native "Add MDF/IDF" page + menu are deleted.
+    var siteGrid = window.SCW.bidReview && SCW.bidReview.CONFIG && SCW.bidReview.CONFIG.mdfIdfViewKey;
+    if (window.SCW.mdfSiteTools && typeof SCW.mdfSiteTools.canAdd === 'function' &&
+        SCW.mdfSiteTools.canAdd(siteGrid)) {
+      var menuHit = findAddMdfMenuLink();
+      if (menuHit && menuHit.solo) menuHit.menu.style.setProperty('display', 'none', 'important');
+      return true;
+    }
     var found = findAddMdfMenuLink();
     if (!found) return false;
     if (found.solo) found.menu.style.setProperty('display', 'none', 'important');
@@ -166,14 +179,46 @@
   // ── + Add MDF/IDF — click through to whatever "Add MDF/IDF" menu
   // link the scene carries (the same one that made the button render). ──
   function handleAddMdf() {
+    // Site route (mdf-site-route.js preview): Make 22.02 creates it on the project + its site.
+    var siteGrid = window.SCW.bidReview && SCW.bidReview.CONFIG && SCW.bidReview.CONFIG.mdfIdfViewKey;
+    // Every login since 2026-11-17: the window reads the site twin of the page's closet grid.
+    var addGrid = window.SCW.mdfSiteTools && typeof SCW.mdfSiteTools.addGridFor === 'function'
+      ? SCW.mdfSiteTools.addGridFor(siteGrid) : '';
+    if (addGrid) {
+      SCW.mdfSiteTools.openAdd({ viewKey: 'view_3921', gridKey: addGrid, pageGridKey: siteGrid,
+        // Make refuses a project with no site yet: hand over to the native form when it is there.
+        nativeFallback: function () {
+          var nat = findAddMdfMenuLink();
+          if (!nat) return false;
+          nat.link.click();
+          return true;
+        } });
+      return;
+    }
     var found = findAddMdfMenuLink();
     if (found) { found.link.click(); return; }
     alert('Could not find the "Add MDF/IDF" link on this page. ' +
           'Make sure the Knack menu link is enabled on the scene.');
   }
 
-  // ── + Add Photos — SCW.bulkUpload modal (project context) ─────
+  // ── + Add Photos ──────────────────────────────────────────────
+  // v2 (worksheet-v2/photo-assign.js) for the users it replaces v1 for
+  // (@getscw.com since 2026-10-16): its targets are the SOW line items of
+  // view_3921 — the same object as the Build SOW page's view_3962, so the
+  // field map (the worksheet-v2 config default), the slot reader (the
+  // photo columns ride view_3921 too), the Make route (sowLineItemID) and
+  // the scope (the project from the route, resolveScope's view_3482 entry)
+  // are the Build SOW page's; the save view is the edit-photo form
+  // (photo-edit-panel.js SAVE_VIEWS view_3921). The reconcile page was the
+  // last ops surface still opening the v1 modal (2026-10-28). Everyone
+  // else keeps v1 below.
   function handleAddPhotos() {
+    var pa = window.SCW && SCW.worksheetV2 && SCW.worksheetV2.photoAssign;
+    if (pa && typeof pa.replacesV1 === 'function' && pa.replacesV1() && typeof pa.open === 'function') {
+      var v1cfg = window.SCW && SCW.bidReview && SCW.bidReview.CONFIG;
+      pa.open((v1cfg && v1cfg.sowItemsViewKey) || 'view_3921', { label: 'Reconcile Bids · SOW line items' });
+      return;
+    }
     var bu = window.SCW && window.SCW.bulkUpload;
     if (!bu || typeof bu.open !== 'function' || !bu.config) {
       alert('Bulk upload is not loaded. Refresh the page and try again.');

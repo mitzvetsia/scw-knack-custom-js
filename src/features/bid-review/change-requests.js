@@ -305,6 +305,10 @@
       '}',
       '.scw-bid-cr-modal__checkbox-item input { margin: 3px 0 0; cursor: pointer; flex-shrink: 0; }',
       '.scw-bid-cr-modal__checkbox-item label { cursor: pointer; }',
+      '.scw-bid-cr-modal__sowunlink { margin-top: 10px; padding: 8px 10px; border: 1px solid #fecaca; border-radius: 5px; background: #fff7f7; }',
+      '.scw-bid-cr-modal__sowunlink .scw-bid-cr-modal__checkbox-item { padding: 0; font-weight: 600; color: #991b1b; }',
+      '.scw-bid-cr-modal__sowunlink-hint { font-size: 11.5px; color: #64748b; margin: 4px 0 0 20px; line-height: 1.4; }',
+      '.scw-bid-cr-card__row--sow { color: #991b1b; font-weight: 600; }',
       '.scw-bid-cr-modal__conn-info { font-size: 11px; color: #94a3b8; font-style: italic; width: 100%; padding-left: 20px; }',
       '.scw-bid-cr-modal__checkbox-empty {',
       '  font-size: 12px; color: #94a3b8; font-style: italic; padding: 4px 0;',
@@ -1255,6 +1259,11 @@
 
     if (item.removeFromBid) {
       card.appendChild(el('div', 'scw-bid-cr-card__row', 'Requesting removal'));
+      if (item.removeFromSow) {
+        var rmSow = item.removeFromSowName || (_pending[pkgId] && _pending[pkgId].sowName) || '';
+        card.appendChild(el('div', 'scw-bid-cr-card__row scw-bid-cr-card__row--sow',
+          'Also leaves ' + (rmSow ? 'SOW ' + rmSow : 'this SOW') + ' when submitted'));
+      }
       if (item.changeNotes) {
         card.appendChild(el('div', 'scw-bid-cr-card__notes', '\u201c' + item.changeNotes + '\u201d'));
       }
@@ -1486,6 +1495,11 @@
       h.push('<span style="color:#64748b;font-size:12px;">&mdash; ' + escHtml(item.productName) + '</span>');
     }
     h.push('</div>');
+    if (action === 'remove' && item.removeFromSow) {
+      h.push('<div style="font-size:12px;color:#991b1b;font-weight:600;margin-bottom:4px;">Also removed from ' +
+        (item.removeFromSowName ? 'SOW ' + escHtml(item.removeFromSowName) : 'the SOW') +
+        ' when this request was submitted.</div>');
+    }
 
     var renderedTable = false;
     if (action !== 'remove' && fieldList && fieldList.length) {
@@ -1601,6 +1615,10 @@
     // those branches, so it never reached ClickUp for other item shapes.
     if (item.changeNotes) lines.push('  "' + item.changeNotes + '"');
     else if (action === 'remove') lines.push('  Requesting removal');
+    if (action === 'remove' && item.removeFromSow) {
+      lines.push('  Also removed from ' + (item.removeFromSowName ? 'SOW ' + item.removeFromSowName : 'the SOW') +
+        ' when this request was submitted');
+    }
 
     return lines.join('\n');
   }
@@ -1633,7 +1651,7 @@
         action:       itemActionType(it),
         rowId:        it.rowId,
         bidRecordId:  it.bidRecordId || null,
-        sowItemId:    it.sowItemId || '',
+        sowItemId:    liveSowItemId(it.sowItemId || ''),
         // Carry the bid package per-item so it survives into the stored change
         // JSON. The acceptance flow (worksheet-v2/change-requests.js) reads it
         // back so Make knows which package to re-link a reinstated bid record
@@ -1645,6 +1663,11 @@
         changeNotes:  it.changeNotes || '',
       };
 
+      if (it.sowItemId && !entry.sowItemId) {
+        entry.sowItemGone = it.sowItemId;
+        try { console.warn('[BidReview CR] ' + (it.displayLabel || it.rowId) +
+          ': SOW line ' + it.sowItemId + ' is no longer on the project; the revision line is sent without it'); } catch (e) {}
+      }
       if (it.salesRevisionId) entry.salesRevisionId = it.salesRevisionId;
       if (it.salesRevisionRequestId) entry.salesRevisionRequestId = it.salesRevisionRequestId;
 
@@ -1653,6 +1676,10 @@
       // action is 'reinstate' (via itemActionType). This is what lets the Make
       // scenario branch reinstate vs. add vs. revise.
       if (it.reinstate) entry.reinstate = true;
+      // The SOW half of a removal is done by this page on submit (see "Remove
+      // from the SOW on submit"); the flag rides along so the stored change
+      // JSON / ClickUp show it. Make does not act on it.
+      if (it.removeFromBid) entry.removeFromSow = !!it.removeFromSow;
 
       // Proposal bucket + sort order
       entry.proposalBucket   = it.proposalBucket || '';
@@ -1937,6 +1964,12 @@
             h.push('&ldquo;' + escHtml(item.changeNotes) + '&rdquo;');
             h.push('</div>');
           }
+          // The SOW half of the removal (done by this page on submit).
+          if (item.removeFromSow) {
+            h.push('<div style="font-size:12px;color:#991b1b;font-weight:600;margin-top:4px;">Also removed from ' +
+              (item.removeFromSowName ? 'SOW ' + escHtml(item.removeFromSowName) : 'the SOW') +
+              ' when this request was submitted.</div>');
+          }
         } else {
           // Revise or Add — show field changes in a compact table
           var fields = buildItemFields(item);
@@ -2076,7 +2109,33 @@
       SCW.debug('[BidReview CR] HTML preview:', html.substring(0, 500) + '...');
     }
 
+    // Removals whose "Also remove from SOW" box was ticked: this page unlinks
+    // their SOW line items the moment the webhook accepts the request (see
+    // "Remove from the SOW on submit"). Captured BEFORE the POST — the pending
+    // package is deleted on success. Grouped by the SOW EACH REMOVAL NAMES
+    // (`removeFromSowId`, stamped by the Remove modal / the bulk modal from the
+    // grid the user acted in) — the package's own sowId is only the fallback
+    // for items queued before that stamp existed: a pending package is keyed by
+    // the bid alone, so one opened from the Original's tab used to send a
+    // removal ticked on the Alternate's tab to the Original (2026-10-29).
+    var unlinkGroups = planSowUnlinks(pkg);
+
     var deferred = $.Deferred();
+
+    function onSent(resp) {
+      // The SOW half starts FIRST and on its own: nothing the housekeeping
+      // below does (draft persistence, the v1 rerender + rehydrate, the toast)
+      // may skip it by throwing.
+      try { startSowUnlinks(unlinkGroups, refreshBoth); }
+      catch (eU) { console.error('[BidReview CR] remove from SOW did not start', eU); }
+      try { delete _pending[pkgId]; persist(); }
+      catch (eP) { console.error('[BidReview CR] draft housekeeping after submit failed', eP); }
+      try { triggerRerender(); }
+      catch (eR) { console.error('[BidReview CR] rerender after submit failed', eR); }
+      try { ns.renderToast('Change request submitted for ' + pkg.pkgName, 'success'); }
+      catch (eT) { /* toast is decorative */ }
+      deferred.resolve(resp);
+    }
 
     SCW.knackAjax({
       url:  CFG.changeRequestWebhook,
@@ -2084,22 +2143,14 @@
       data: JSON.stringify(payload),
       success: function (resp) {
         if (CFG.debug) SCW.debug('[BidReview CR] Submit success:', resp);
-        delete _pending[pkgId];
-        persist();
-        triggerRerender();
-        ns.renderToast('Change request submitted for ' + pkg.pkgName, 'success');
-        deferred.resolve(resp);
+        onSent(resp);
       },
       error: function (xhr) {
         // CORS may block the response even though Make received and
         // processed the request (status 0). Treat as success if so.
         if (xhr && xhr.status === 0) {
           if (CFG.debug) SCW.debug('[BidReview CR] Webhook CORS-blocked (status 0) — treating as success');
-          delete _pending[pkgId];
-          persist();
-          triggerRerender();
-          ns.renderToast('Change request submitted for ' + pkg.pkgName, 'success');
-          deferred.resolve();
+          onSent();
         } else {
           console.error('[BidReview CR] Submit failed:', xhr.status, xhr.responseText);
           ns.renderToast('Failed to submit change request — please try again', 'error');
@@ -2121,13 +2172,14 @@
     // and catches whatever Make has committed by then — the later ticks mop
     // up the slow tail without the user hand-refreshing. Refresh BOTH v1
     // (ns.refresh) and the displayed v2 grid (refetchAll) each tick.
-    var refreshBoth = function () {
-      try { if (ns.refresh) ns.refresh(); } catch (e) { /* ignore */ }
-      try {
-        var v2 = window.SCW && SCW.bidReviewV2 && SCW.bidReviewV2.data;
-        if (v2 && typeof v2.refetchAll === 'function') v2.refetchAll();
-      } catch (e2) { /* ignore */ }
-    };
+    // A tick that lands while the SOW unlinks are still in flight is skipped:
+    // each refresh re-reads every grid on the page at once, and those bursts
+    // competed with the unlink writes for Knack's ~10 requests a second. The
+    // unlinks call refreshBoth themselves when they are done.
+    function refreshBoth() {
+      if (_unlinkBusy > 0) return;
+      refreshGrids();
+    }
     var REFRESH_SCHEDULE_MS = [3000, 7000, 13000, 22000, 35000];
     for (var rs = 0; rs < REFRESH_SCHEDULE_MS.length; rs++) {
       setTimeout(refreshBoth, REFRESH_SCHEDULE_MS[rs]);
@@ -2195,6 +2247,718 @@
     document.body.appendChild(overlay);
   }
 
+  // ── Remove from the SOW on submit (2026-10-22, ClickUp 86bcdrp7m) ─────
+  // "Can a revision request to remove items from a bid also remove them from
+  // the SOW?" Yes, as an opt-in per removal: the Remove modal (and the bulk
+  // remove) carry an "Also remove from SOW <n>" box; the flag rides the pending
+  // item (`removeFromSow`) through the draft + the webhook payload, and the
+  // moment the change request is SUBMITTED this page unlinks the line item
+  // from the SOW itself — a view-based PUT of field_2154 through view_3921
+  // (the tray's "+ Add to this SOW" write in reverse), one per item through a
+  // capped queue with retry, then the same knack-cell-update Knack fires for
+  // an inline SOW edit so mirror-connection-sync's cascade runs (accessories
+  // follow the parent off the SOW; connected devices that no longer share a
+  // SOW are disconnected). Nothing is deleted: an item on no other SOW is left
+  // unassigned. Make is not involved in the SOW half.
+  // 2026-10-29 ("might not be firing after submit"): each flagged removal
+  // carries the SOW it was ticked for (`removeFromSowId`, from the grid the
+  // user acted in — the package is keyed by the bid alone and could have been
+  // opened from another SOW's tab, which sent the unlink to THAT SOW); the
+  // unlinks are planned per SOW (`planSowUnlinks`), started before the submit
+  // housekeeping (`startSowUnlinks`, nothing can skip them by throwing), and
+  // every step logs under "[BidReview CR] remove from SOW". An accessory whose
+  // parent stays on the SOW is unlinked but flagged (`followsParentOn`): the
+  // cascade re-aligns it on the parent's next SOW edit, so the hint and the
+  // toast say to remove it under the parent on the worksheet instead.
+  //
+  // 2026-11-29 ("the items remain on the SoW. I saw a fleeting error message — too
+  // quick to screen capture", bid 467 / SOW 2027, 13 switches): Make's half had
+  // run clean and nothing recorded why the page's own writes did not land — the
+  // only report was a toast that left after 4 s. Now:
+  //   - a failure is a notice that STAYS (showUnlinkFailures): each item, the step
+  //     that failed, the HTTP status and Knack's own words, Copy details, Try again;
+  //   - the read falls back to the SOW list the page has loaded (what the tray's
+  //     "+ Add to this SOW" has always written from) when the read-back fails or
+  //     carries no SOW field, and reads the ids off the formatted cell when a
+  //     reply carries no `_raw` (that reply used to end "already off");
+  //   - "removed" is said only when the write's reply no longer lists the SOW
+  //     (a 200 that still lists it is reported as not applied);
+  //   - a busy / dropped request gets one more pass `secondPassMs` later, and the
+  //     page's own post-submit refresh bursts wait until the unlinks are done.
+  var UNLINK = { concurrency: 2, gapMs: 150, attempts: 4, baseMs: 1200, jitterMs: 400, secondPassMs: 6000 };
+  var _unlinkBusy = 0;          // > 0 while unlinks are in flight (the refresh ticks wait)
+  var _lastUnlinkReport = null; // the last run, for the console: changeRequests.lastUnlinkReport()
+  function sowItemsViewKey() { return CFG.sowItemsViewKey || 'view_3921'; }
+  function sowConnKey() {
+    return (CFG.sowItemFieldKeys && CFG.sowItemFieldKeys.sow) || (FK && FK.sow) || 'field_2154';
+  }
+  function sowRefsOf(rec) {
+    var raw = rec ? rec[sowConnKey() + '_raw'] : null;
+    if (Array.isArray(raw)) return raw.filter(function (r) { return r && r.id; });
+    if (raw && raw.id) return [raw];
+    return [];
+  }
+  /** The SOW line link a revision line may carry (field_2708 on the
+   *  BID_revision line item). A SOW line deleted since the row was built —
+   *  an accessory swapped for another mount, a camera's default bracket
+   *  dropped after a model change — leaves a dead id behind, and Make 07.04
+   *  could not create the revision line with it: Knack answered 500, the
+   *  line never reached the sub, and the bid kept the item (Darke Metals,
+   *  2026-12-02: 4 of 15 removals lost). Returns the id when the loaded SOW
+   *  items grid (view_3921) has it, '' when that grid is fully loaded and
+   *  does not, and the id unchanged when the grid cannot say (not on the
+   *  page, empty, or truncated: never drop a link on a partial read). */
+  function liveSowItemId(itemId) {
+    if (!itemId) return '';
+    try {
+      var v = window.Knack && Knack.views && Knack.views[sowItemsViewKey()];
+      var data = v && v.model && v.model.data;
+      var models = (data && data.models) || [];
+      if (!models.length) return itemId;
+      var total = data.total_records != null ? data.total_records
+        : (data.pagination_meta && data.pagination_meta.total_records);
+      if (total == null || models.length < Number(total)) return itemId;
+      for (var i = 0; i < models.length; i++) {
+        var a = models[i] && models[i].attributes;
+        if (a && a.id === itemId) return itemId;
+      }
+      return '';
+    } catch (e) { return itemId; }
+  }
+  /** The loaded SOW line item (the view_3921 model) — for the modal's hint. */
+  function loadedSowItem(itemId) {
+    try {
+      var v = window.Knack && Knack.views && Knack.views[sowItemsViewKey()];
+      var models = (v && v.model && v.model.data && v.model.data.models) || [];
+      for (var i = 0; i < models.length; i++) {
+        var a = models[i] && models[i].attributes;
+        if (a && a.id === itemId) return a;
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+  /** Where a ticked "Also remove this item from the SOW" writes, for one line
+   *  item: `{ ids, names, onThis }`. The grid's SOW when the item is on it.
+   *  On a "Not on this SOW" row the item is NOT on the grid's SOW, so that
+   *  write was a no-op — "already off", nothing changed (SOW 1580, 2026-11-05):
+   *  there the target is every SOW the item IS on. null when the loaded item
+   *  is on no SOW at all (nothing to unlink); the grid's SOW when the item is
+   *  not loaded (the pre-existing fail-open — the GET on submit decides). */
+  function unlinkTarget(itemId, sowId, sowName) {
+    var grid = sowId ? { ids: [sowId], names: [sowName || ''], onThis: true } : null;
+    var rec = loadedSowItem(itemId);
+    if (!rec) return grid;
+    var refs = sowRefsOf(rec), ids = [], names = [];
+    for (var i = 0; i < refs.length; i++) {
+      if (refs[i].id === sowId) return grid;
+      ids.push(refs[i].id);
+      names.push(stripMarkup(refs[i].identifier || '') || refs[i].id);
+    }
+    if (!ids.length) return null;
+    return { ids: ids, names: names, onThis: false };
+  }
+  function sowListLabel(names) {
+    return (names.length === 1 ? 'SOW ' : 'SOWs ') + names.join(', ');
+  }
+  function parentFollowsNote(parentLbl, where) {
+    return ' It is an accessory of ' + parentLbl + ', which stays on ' + where + ': accessories follow their parent, ' +
+      'so it comes back the next time ' + parentLbl + '\'s SOW changes — to drop it for good, remove it under ' +
+      parentLbl + ' on the worksheet, or remove ' + parentLbl + ' from the SOW too.';
+  }
+  /** What unlinking this item leaves behind, in words — `target` from unlinkTarget. */
+  function sowUnlinkHint(itemId, sowId, sowName, target) {
+    var rec = loadedSowItem(itemId);
+    var lead = 'Happens on this page the moment the change request is submitted — Make is not involved. ';
+    if (!rec) return lead + 'The line item leaves this scope of work.';
+    var tail, parentLbl, t;
+    if (target && !target.onThis) {
+      tail = 'This item is not on ' + (sowName ? 'SOW ' + sowName : 'this SOW') + '; it is on ' +
+        sowListLabel(target.names) + '. It leaves ' + (target.names.length === 1 ? 'that SOW' : 'those SOWs') +
+        ' and will be left unassigned (on no scope of work) — it is not deleted.';
+      for (t = 0; t < target.ids.length; t++) {
+        parentLbl = followsParentOn(rec, target.ids[t], null);
+        if (parentLbl) { tail += parentFollowsNote(parentLbl, 'SOW ' + target.names[t]); break; }
+      }
+      return lead + tail;
+    }
+    var others = [];
+    var refs = sowRefsOf(rec);
+    for (var i = 0; i < refs.length; i++) {
+      if (refs[i].id === sowId) continue;
+      others.push(stripMarkup(refs[i].identifier || '') || refs[i].id);
+    }
+    tail = !others.length
+      ? 'It is on no other SOW, so it will be left unassigned (on no scope of work) — it is not deleted.'
+      : 'It stays on ' + sowListLabel(others) + '.';
+    parentLbl = followsParentOn(rec, sowId, null);
+    if (parentLbl) tail += parentFollowsNote(parentLbl, 'this SOW');
+    return lead + tail;
+  }
+  function transientStatus(st) {
+    return st === 0 || st === 408 || st === 429 || (st >= 500 && st <= 599);
+  }
+  /** One Knack view-based request as a promise (never hangs when Knack is absent). */
+  function knackReq(opts) {
+    return new Promise(function (resolve, reject) {
+      var o = {};
+      for (var k in opts) o[k] = opts[k];
+      o.success = function (resp) { resolve(resp); };
+      o.error   = function (xhr) { reject(xhr || { status: 0 }); };
+      try {
+        var r = SCW.knackAjax(o);
+        if (r === undefined && typeof Knack === 'undefined') reject({ status: 0 });
+      } catch (e) { reject({ status: 0, error: e }); }
+    });
+  }
+  /** Retry a request on 0 / 408 / 429 / 5xx with exponential backoff + jitter. */
+  function withRetry(makeReq) {
+    return new Promise(function (resolve, reject) {
+      var attempt = 0;
+      function go() {
+        attempt++;
+        makeReq().then(resolve, function (xhr) {
+          var st = (xhr && xhr.status) || 0;
+          if (transientStatus(st) && attempt < UNLINK.attempts) {
+            setTimeout(go, UNLINK.baseMs * Math.pow(2, attempt - 1) + Math.random() * UNLINK.jitterMs);
+            return;
+          }
+          reject(xhr || { status: st });
+        });
+      }
+      go();
+    });
+  }
+  /** Run promise-returning tasks at most `limit` at a time, starts at least
+   *  `gapMs` apart; resolves to the results array. Never rejects. */
+  function runQueue(tasks, limit, gapMs) {
+    return new Promise(function (resolve) {
+      var results = new Array(tasks.length);
+      var next = 0, active = 0, finished = 0, lastStart = 0;
+      if (!tasks.length) { resolve(results); return; }
+      function settle(i, r) {
+        results[i] = r;
+        active--; finished++;
+        if (finished === tasks.length) resolve(results);
+        else launch();
+      }
+      function start(i, wait) {
+        setTimeout(function () {
+          var p;
+          try { p = Promise.resolve(tasks[i]()); }
+          catch (e) { p = Promise.resolve({ ok: false, status: 0, error: String((e && e.message) || e) }); }
+          p.then(function (r) { settle(i, r); },
+                 function (e) { settle(i, { ok: false, status: 0, error: String((e && e.message) || e) }); });
+        }, wait);
+      }
+      function launch() {
+        while (active < limit && next < tasks.length) {
+          var i = next++;
+          active++;
+          var now = Date.now();
+          var at = Math.max(now, lastStart + gapMs);
+          lastStart = at;
+          start(i, at - now);
+        }
+      }
+      launch();
+    });
+  }
+  function withBase(base, extra) {
+    var out = {};
+    for (var k in base) out[k] = base[k];
+    for (var j in extra) out[j] = extra[j];
+    return out;
+  }
+  /** A view-scoped GET / PUT reply, as the record: Knack may wrap it as
+   *  `{ record: {…} }` (ops-stepper's recheckSource and sub-bid-diff's
+   *  readRemoteSnapshot read theirs the same way). Read off the wrapper, the
+   *  SOW list was empty and every unlink ended "already off — nothing to
+   *  write" while the item stayed on the SOW (SOW 1273, 2026-11-05). */
+  function unwrapRecord(resp) {
+    return (resp && resp.record && typeof resp.record === 'object' && resp.record.id) ? resp.record : resp;
+  }
+  function mergeSow(rec, key, ids) {
+    var out = {};
+    for (var k in rec) out[k] = rec[k];
+    out[key + '_raw'] = ids.map(function (id) { return { id: id }; });
+    return out;
+  }
+  /** The SOW ids a record (a reply, or the loaded model's attributes) carries;
+   *  null when it carries no SOW field at all. Reads `_raw` first; a reply with
+   *  only the formatted cell gives its ids off the connection spans (their
+   *  class is the record id) — read as "no ids", that reply was "already off". */
+  function sowIdsIn(rec) {
+    if (!rec || typeof rec !== 'object') return null;
+    var key = sowConnKey(), raw = rec[key + '_raw'], out = [], i;
+    if (Array.isArray(raw)) {
+      for (i = 0; i < raw.length; i++) if (raw[i] && raw[i].id) out.push(raw[i].id);
+      return out;
+    }
+    if (raw && raw.id) return [raw.id];
+    if (typeof rec[key] === 'string') {
+      var re = /class=["']([a-f0-9]{24})["']/gi, m;
+      while ((m = re.exec(rec[key]))) if (out.indexOf(m[1]) === -1) out.push(m[1]);
+      return out;
+    }
+    if (raw === undefined && rec[key] === undefined) return null;
+    return out;
+  }
+  /** Knack's own words for a refused request (its `errors[].message`, else the
+   *  reply text), one line, cut at 180 characters. '' when it sent none. */
+  function knackErrText(xhr) {
+    var t = '';
+    try { t = String((xhr && xhr.responseText) || ''); } catch (e) { t = ''; }
+    if (!t) return '';
+    try {
+      var j = JSON.parse(t);
+      if (j && Array.isArray(j.errors)) {
+        t = j.errors.map(function (e) { return (e && (e.message || e.msg)) || String(e); }).join('; ');
+      } else if (j && (j.message || j.error)) {
+        t = String(j.message || j.error);
+      }
+    } catch (e2) { /* not JSON — keep the text */ }
+    t = stripMarkup(t);
+    return t.length > 180 ? t.slice(0, 177) + '…' : t;
+  }
+  /** A failed result worth one more pass later: busy (429), a timeout, a 5xx
+   *  or a dropped connection — never a refusal, an unreadable list or a write
+   *  Knack answered without applying. */
+  function isTransientResult(r) {
+    return !!(r && !r.ok && !r.unreadable && !r.notApplied && transientStatus(r.status || 0));
+  }
+  /** Re-read both grids (v1's data + the displayed v2 grid). */
+  function refreshGrids() {
+    try { if (ns.refresh) ns.refresh(); } catch (e) { /* ignore */ }
+    try {
+      var v2 = window.SCW && SCW.bidReviewV2 && SCW.bidReviewV2.data;
+      if (v2 && typeof v2.refetchAll === 'function') v2.refetchAll();
+    } catch (e2) { /* ignore */ }
+  }
+  /** The event Knack fires after an inline SOW edit on this grid — so the
+   *  mirror cascade (and every other listener) treats our PUT as one. */
+  function fireSowCellUpdate(view, record, fieldKey) {
+    try { $(document).trigger('knack-cell-update.' + view, [{ key: view }, record, fieldKey]); }
+    catch (e) { /* listeners are best-effort */ }
+  }
+  /** Unlink each pending removal's SOW line item from `sowId`: an
+   *  authoritative GET of the record, then a PUT of its SOW set minus this
+   *  SOW (a no-op when it is already off). Resolves (never rejects) to one
+   *  { ok, itemId, label, status?, noop?, remaining? } per item. */
+  /** The accessory back-pointer of a loaded / fetched SOW line item
+   *  (`field_2464`, the child's own link — authoritative per Known Issue #12). */
+  function parentRefOf(rec) {
+    var key = (CFG.sowItemFieldKeys && CFG.sowItemFieldKeys.accessoryParent) || 'field_2464';
+    var raw = rec ? rec[key + '_raw'] : null;
+    if (Array.isArray(raw)) return (raw[0] && raw[0].id) ? raw[0] : null;
+    return (raw && raw.id) ? raw : null;
+  }
+  function itemLabelOf(rec, fallback) {
+    var key = (CFG.sowItemFieldKeys && CFG.sowItemFieldKeys.displayLabel) || 'field_1950';
+    var v = rec ? stripMarkup(rec[key] || '') : '';
+    return v || fallback || (rec && rec.id) || '';
+  }
+  /** An accessory follows its parent's SOW set (mirror-connection-sync's
+   *  cascade re-aligns it on the parent's next SOW edit; Make's syncs do the
+   *  same), so taking it off a SOW its parent stays on holds only until then.
+   *  Returns the parent's label when `rec` is such an accessory of a LOADED
+   *  parent that carries `sowId` and is not itself being unlinked (`batch`),
+   *  else ''. Never fetches — a parent the page has not loaded is no claim. */
+  function followsParentOn(rec, sowId, batch) {
+    var pref = parentRefOf(rec);
+    if (!pref || (batch && batch[pref.id])) return '';
+    var parent = loadedSowItem(pref.id);
+    if (!parent) return '';
+    var refs = sowRefsOf(parent);
+    for (var i = 0; i < refs.length; i++) {
+      if (refs[i].id === sowId) return itemLabelOf(parent, stripMarkup(pref.identifier || ''));
+    }
+    return '';
+  }
+  /** The unlink plan for a package about to be submitted: one group per SOW
+   *  the flagged removals name (`removeFromSowId`, else the package's sowId),
+   *  plus the removals no SOW could be resolved for. */
+  function planSowUnlinks(pkg) {
+    var groups = [], byId = {}, noSow = [];
+    var items = (pkg && pkg.items) || [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (!(it && it.removeFromBid && it.removeFromSow && it.sowItemId)) continue;
+      // One id per SOW the item leaves (removeFromSowIds); older items carry one.
+      var ids = (it.removeFromSowIds && it.removeFromSowIds.length) ? it.removeFromSowIds
+              : [it.removeFromSowId || (pkg && pkg.sowId) || ''];
+      var names = (it.removeFromSowNames && it.removeFromSowNames.length) ? it.removeFromSowNames
+              : [it.removeFromSowName || (pkg && pkg.sowName) || ''];
+      var any = false;
+      for (var k = 0; k < ids.length; k++) {
+        var sowId = ids[k];
+        if (!sowId) continue;
+        any = true;
+        if (!byId[sowId]) {
+          byId[sowId] = { sowId: sowId, sowName: names[k] || '', items: [] };
+          groups.push(byId[sowId]);
+        }
+        byId[sowId].items.push(it);
+      }
+      if (!any) noSow.push(it);
+    }
+    return { groups: groups, noSow: noSow };
+  }
+  /** Run the plan's groups one after another (each through the capped queue),
+   *  then ONE toast for all of them (renderToast shows a single toast at a
+   *  time) and `onDone`. Logs every step — read the console when a removal
+   *  "did not fire". */
+  function startSowUnlinks(plan, onDone) {
+    var groups = (plan && plan.groups) || [], noSow = (plan && plan.noSow) || [];
+    if (noSow.length) {
+      console.warn('[BidReview CR] remove from SOW: ' + noSow.length + ' flagged removal(s) name no SOW — skipped',
+        noSow.map(function (it) { return it.displayLabel || it.sowItemId; }));
+    }
+    if (!groups.length) {
+      // Reported on the next tick: the caller's "submitted" toast follows this
+      // call synchronously and renderToast shows one toast at a time.
+      return new Promise(function (resolve) {
+        setTimeout(function () {
+          if (noSow.length) reportUnlinkGroups([], noSow);
+          resolve([]);
+        }, 0);
+      });
+    }
+    var done = [];
+    var chain = Promise.resolve();
+    _unlinkBusy++;
+    groups.forEach(function (g) {
+      chain = chain.then(function () {
+        return runUnlinkGroup(g).then(function (results) {
+          done.push({ sowId: g.sowId, sowName: g.sowName, results: results, items: g.items });
+        });
+      });
+    });
+    function finish() {
+      _unlinkBusy = Math.max(0, _unlinkBusy - 1);
+      try { reportUnlinkGroups(done, noSow); }
+      catch (eR) { console.error('[BidReview CR] remove from SOW: the report failed', eR); }
+      if (typeof onDone === 'function') onDone();
+      return done;
+    }
+    return chain.then(finish, function (e) {
+      console.error('[BidReview CR] remove from SOW stopped early', e);
+      return finish();
+    });
+  }
+  /** One SOW's items through the queue, then ONE more pass, `secondPassMs`
+   *  later, over the items that failed on a busy / dropped request: by then
+   *  the page's own cascade writes and Make's burst have gone quiet. */
+  function runUnlinkGroup(g) {
+    return removeItemsFromSow(g.items, g.sowId).then(function (results) {
+      var again = [];
+      for (var i = 0; i < results.length; i++) if (isTransientResult(results[i])) again.push(g.items[i]);
+      if (!again.length) return results;
+      console.info('[BidReview CR] remove from SOW: ' + again.length + ' item(s) hit a busy or dropped request — one more pass in ' +
+        Math.round(UNLINK.secondPassMs / 1000) + ' s');
+      return new Promise(function (resolve) {
+        setTimeout(function () {
+          removeItemsFromSow(again, g.sowId).then(function (second) {
+            var byId = {};
+            for (var s = 0; s < second.length; s++) if (second[s] && second[s].itemId) byId[second[s].itemId] = second[s];
+            resolve(results.map(function (r) {
+              return (r && byId[r.itemId]) ? withBase(byId[r.itemId], { secondPass: true }) : r;
+            }));
+          });
+        }, UNLINK.secondPassMs);
+      });
+    });
+  }
+  function removeItemsFromSow(items, sowId) {
+    var key = sowConnKey(), view = sowItemsViewKey();
+    var batch = {};
+    for (var b = 0; b < items.length; b++) if (items[b] && items[b].sowItemId) batch[items[b].sowItemId] = true;
+    console.info('[BidReview CR] remove from SOW ' + sowId + ': ' + items.length + ' item(s) through ' + view,
+      items.map(function (it) { return (it.displayLabel || it.productName || '') + ' (' + it.sowItemId + ')'; }));
+    var tasks = [];
+    for (var i = 0; i < items.length; i++) {
+      (function (it) {
+        tasks.push(function () {
+          var url  = SCW.knackRecordUrl(view, it.sowItemId);
+          var base = { itemId: it.sowItemId, label: it.displayLabel || it.productName || it.sowItemId };
+          function fail(xhr, step) {
+            var st = (xhr && xhr.status) || 0, why = knackErrText(xhr);
+            console.warn('[BidReview CR] remove from SOW: ' + base.label + ' FAILED at the ' + step + ' (HTTP ' + st + ')' +
+              (why ? ' — Knack says: ' + why : ''), xhr);
+            return withBase(base, { ok: false, status: st, step: step, reason: why });
+          }
+          // `rec` / `ids` = the record and the SOW list the write is computed
+          // from; `source` = 'read' (the authoritative read-back) or 'grid'
+          // (the page's loaded copy, when the read-back could not say).
+          function write(rec, ids, source) {
+            var next = [];
+            for (var n = 0; n < ids.length; n++) if (ids[n] !== sowId) next.push(ids[n]);
+            if (next.length === ids.length) {
+              console.info('[BidReview CR] remove from SOW: ' + base.label + ' is already off SOW ' + sowId +
+                ' (on ' + (ids.length ? ids.join(', ') : 'no SOW') + ') — nothing to write');
+              return withBase(base, { ok: true, noop: true, remaining: next.length, source: source });
+            }
+            var follows = followsParentOn(rec, sowId, batch);
+            if (follows) {
+              console.warn('[BidReview CR] remove from SOW: ' + base.label + ' is an accessory of ' + follows +
+                ', which stays on SOW ' + sowId + ' — the unlink lands, but accessories follow their parent, so the ' +
+                'next change to the parent\'s SOW puts it back (remove it under the parent on the worksheet to drop it for good)');
+            }
+            var body = {};
+            body[key] = next;
+            return withRetry(function () { return knackReq({ url: url, type: 'PUT', data: JSON.stringify(body) }); })
+              .then(function (resp) {
+                var put = unwrapRecord(resp);
+                // A 200 is not a removal: Knack answers 200 and changes nothing
+                // when the column is not editable on the view. The reply says.
+                var after = sowIdsIn(put);
+                if (after && after.indexOf(sowId) !== -1) {
+                  console.warn('[BidReview CR] remove from SOW: ' + base.label + ' — Knack answered the write (HTTP 200) but the ' +
+                    'record still lists SOW ' + sowId + ' — not applied (is ' + key + ' an editable column on ' + view + '?)', resp);
+                  return withBase(base, { ok: false, status: 200, step: 'write', notApplied: true });
+                }
+                console.info('[BidReview CR] remove from SOW: ' + base.label + ' PUT ok — now on ' +
+                  (next.length ? next.join(', ') : 'no SOW') + (after ? '' : ' (the reply carried no ' + key + ' to confirm it)'));
+                fireSowCellUpdate(view, (put && put.id) ? put : mergeSow(rec, key, next), key);
+                return withBase(base, { ok: true, remaining: next.length, followsParent: follows, verified: !!after, source: source });
+              }, function (xhr) { return fail(xhr, 'write'); });
+          }
+          function fromGrid() {
+            var grid = loadedSowItem(it.sowItemId);
+            var gids = sowIdsIn(grid);
+            return gids ? { rec: grid, ids: gids } : null;
+          }
+          return withRetry(function () { return knackReq({ url: url, type: 'GET' }); })
+            .then(function (resp) {
+              var rec = unwrapRecord(resp);
+              var ids = sowIdsIn(rec);
+              if (ids) return write(rec, ids, 'read');
+              // "Already off" is a verdict only a reply that CARRIES the SOW
+              // field may give. One without it: write from the list the page
+              // has loaded; with neither, report it — never a no-op.
+              var g = fromGrid();
+              console.warn('[BidReview CR] remove from SOW: ' + base.label + ' — the read-back carries no ' + key +
+                ' (is it a column on ' + view + '?) — ' + (g ? 'writing from the SOW list this page has loaded' : 'not written'), resp);
+              if (!g) return withBase(base, { ok: false, status: 0, unreadable: true, step: 'read' });
+              return write(g.rec, g.ids, 'grid');
+            }, function (xhr) {
+              var g = fromGrid();
+              if (!g) return fail(xhr, 'read');
+              console.warn('[BidReview CR] remove from SOW: ' + base.label + ' could not be read back (HTTP ' +
+                ((xhr && xhr.status) || 0) + ') — writing from the SOW list this page has loaded', xhr);
+              return write(g.rec, g.ids, 'grid');
+            })
+            .then(null, function (e) {
+              console.warn('[BidReview CR] remove from SOW: ' + base.label + ' FAILED (unexpected)', e);
+              return withBase(base, { ok: false, status: 0, step: 'write', reason: String((e && e.message) || e || '') });
+            });
+        });
+      })(items[i]);
+    }
+    return runQueue(tasks, UNLINK.concurrency, UNLINK.gapMs);
+  }
+  /** One toast for every group of the plan: what was removed from which SOW,
+   *  what was already off, what failed (by label, with the HTTP status), and
+   *  which accessories will follow their parent back. */
+  function reportUnlinkGroups(groups, noSow) {
+    var removed = [], already = [], failed = [], follows = [], failures = [];
+    for (var g = 0; g < groups.length; g++) {
+      var grp = groups[g], where = grp.sowName ? 'SOW ' + grp.sowName : 'the SOW';
+      var n = 0, results = grp.results || [], gItems = grp.items || [];
+      for (var i = 0; i < results.length; i++) {
+        var r = results[i] || { label: 'item', status: 0 };
+        if (!r.ok) {
+          var why = r.notApplied ? 'Knack answered the write but the item is still on the SOW'
+                  : r.unreadable ? 'its SOW list could not be read'
+                  : r.status ? 'HTTP ' + r.status : '';
+          failed.push(r.label + (why ? ' (' + why + ')' : '') + ' from ' + where);
+          failures.push({ sowId: grp.sowId || '', sowName: grp.sowName || '', item: gItems[i] || null, result: r });
+          continue;
+        }
+        if (r.noop) { already.push(r.label + ' was already off ' + where); continue; }
+        n++;
+        if (r.followsParent) {
+          follows.push(r.label + ' is an accessory of ' + r.followsParent + ' (still on ' + where +
+            ') and comes back the next time its SOW changes — remove it under ' + r.followsParent + ' on the worksheet to drop it for good');
+        }
+      }
+      if (n) removed.push(n + ' item' + (n === 1 ? '' : 's') + ' from ' + where);
+    }
+    _lastUnlinkReport = { at: new Date().toISOString(), groups: groups, noSow: noSow || [] };
+    var parts = [];
+    if (removed.length) parts.push('Removed ' + removed.join(' and '));
+    if (already.length) parts.push(already.join('; '));
+    if (failed.length) {
+      console.warn('[BidReview CR] remove from SOW failed', failed);
+      parts.push('Could not remove ' + failed.join('; ') + ' — take them off on the worksheet');
+    }
+    if (noSow && noSow.length) {
+      parts.push('Could not remove ' + noSow.length + ' item' + (noSow.length === 1 ? '' : 's') +
+        ' from the SOW — the request names no SOW; take them off on the worksheet');
+    }
+    if (follows.length) parts.push(follows.join('; '));
+    // The toast is gone in a few seconds; a failure also gets a notice that
+    // stays until someone closes it. A clean run takes an older notice down.
+    try {
+      if (failures.length || (noSow && noSow.length)) showUnlinkFailures(failures, noSow || [], removed);
+      else hideUnlinkFailures();
+    } catch (eN) { console.error('[BidReview CR] remove from SOW: the failure notice did not render', eN); }
+    if (!parts.length) return;
+    ns.renderToast(parts.join('. ') + '.', (failed.length || (noSow && noSow.length)) ? 'error' : 'success');
+  }
+
+  // ── The failure notice (stays until closed) ─────────────────────────────
+  var UNLINK_NOTICE_ID = 'scw-bid-cr-unlink-notice';
+  var UNLINK_NOTICE_CSS_ID = 'scw-bid-cr-unlink-notice-css';
+  function injectUnlinkNoticeCss() {
+    if (document.getElementById(UNLINK_NOTICE_CSS_ID)) return;
+    var style = document.createElement('style');
+    style.id = UNLINK_NOTICE_CSS_ID;
+    style.textContent = [
+      '#' + UNLINK_NOTICE_ID + '{position:fixed;right:24px;bottom:24px;z-index:100020;width:460px;max-width:calc(100vw - 32px);',
+      '  max-height:70vh;display:flex;flex-direction:column;background:#fff;color:#1e293b;border:1px solid #fecaca;',
+      '  border-top:4px solid #dc2626;border-radius:8px;box-shadow:0 12px 32px rgba(15,23,42,.28);font-size:13px;line-height:1.45}',
+      '#' + UNLINK_NOTICE_ID + ' .scw-cr-un__head{padding:12px 14px 6px;font-weight:700;font-size:14px;color:#991b1b}',
+      '#' + UNLINK_NOTICE_ID + ' .scw-cr-un__lead{padding:0 14px 8px;color:#475569}',
+      '#' + UNLINK_NOTICE_ID + ' .scw-cr-un__list{margin:0;padding:0 14px 4px;list-style:none;overflow:auto}',
+      '#' + UNLINK_NOTICE_ID + ' .scw-cr-un__list li{padding:7px 0;border-top:1px solid #f1f5f9}',
+      '#' + UNLINK_NOTICE_ID + ' .scw-cr-un__item{font-weight:600}',
+      '#' + UNLINK_NOTICE_ID + ' .scw-cr-un__why{color:#475569;word-break:break-word}',
+      '#' + UNLINK_NOTICE_ID + ' .scw-cr-un__note{padding:6px 14px 0;color:#475569}',
+      '#' + UNLINK_NOTICE_ID + ' .scw-cr-un__foot{display:flex;justify-content:flex-end;gap:8px;padding:10px 14px 12px}',
+      '#' + UNLINK_NOTICE_ID + ' .scw-cr-un__btn{border:1px solid #cbd5e1;background:#fff;color:#1e293b;border-radius:6px;',
+      '  padding:6px 12px;font-size:13px;font-weight:600;cursor:pointer}',
+      '#' + UNLINK_NOTICE_ID + ' .scw-cr-un__btn:disabled{cursor:default;color:#94a3b8}',
+      '#' + UNLINK_NOTICE_ID + ' .scw-cr-un__btn--primary{background:#1e3a8a;border-color:#1e3a8a;color:#fff}',
+      '#' + UNLINK_NOTICE_ID + ' .scw-cr-un__btn--primary:disabled{background:#94a3b8;border-color:#94a3b8;color:#fff}'
+    ].join('\n');
+    document.head.appendChild(style);
+  }
+  function hideUnlinkFailures() {
+    var old = document.getElementById(UNLINK_NOTICE_ID);
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+  }
+  /** Why one item was not removed, in plain words (what Knack said included). */
+  function unlinkWhy(r) {
+    r = r || {};
+    var said = r.reason ? ' Knack says: “' + r.reason + '”' : '';
+    if (r.notApplied) return 'Knack answered the write but the item is still on the SOW. The SOW column may not be editable on this page’s line-item grid.';
+    if (r.unreadable) return 'This page could not read which SOWs the item is on, so nothing was written.';
+    var step = r.step === 'read' ? 'read' : 'write';
+    if (r.status === 429) return 'Knack was too busy to take the ' + step + ' (HTTP 429), after every retry.' + said;
+    if (r.status === 401 || r.status === 403) {
+      return 'Knack refused the ' + step + ' (HTTP ' + r.status + '): this login or this page is not allowed to change the item, or the session has expired.' + said;
+    }
+    if (r.status >= 500) return 'Knack failed on the ' + step + ' (HTTP ' + r.status + '), after every retry.' + said;
+    if (r.status) return 'Knack refused the ' + step + ' (HTTP ' + r.status + ').' + said;
+    return 'No reply from Knack on the ' + step + ' (the connection dropped), after every retry.' + said;
+  }
+  function unlinkDetailsText(failures, noSow) {
+    var lines = ['Remove from SOW — not removed', new Date().toISOString(), String(window.location.href || '')];
+    for (var i = 0; i < failures.length; i++) {
+      var f = failures[i], r = f.result || {};
+      lines.push('- ' + (r.label || 'item') + ' | item ' + (r.itemId || '') + ' | SOW ' + (f.sowName || '') + ' ' + (f.sowId || '') +
+        ' | step ' + (r.step || '') + ' | HTTP ' + (r.status || 0) + (r.notApplied ? ' | not applied' : '') +
+        (r.unreadable ? ' | SOW list not readable' : '') + (r.secondPass ? ' | after a second pass' : '') +
+        (r.reason ? ' | Knack: ' + r.reason : ''));
+    }
+    for (var n = 0; n < noSow.length; n++) {
+      lines.push('- ' + (noSow[n].displayLabel || noSow[n].productName || 'item') + ' | item ' + (noSow[n].sowItemId || '') + ' | the request names no SOW');
+    }
+    return lines.join('\n');
+  }
+  function copyText(text, done) {
+    function fallback() {
+      try {
+        var ta = document.createElement('textarea');
+        ta.value = text; ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed'; ta.style.left = '-9999px';
+        document.body.appendChild(ta); ta.select();
+        var ok = false;
+        try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+        document.body.removeChild(ta);
+        done(ok);
+      } catch (e2) { done(false); }
+    }
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(text).then(function () { done(true); }, fallback);
+        return;
+      }
+    } catch (e3) { /* fall through */ }
+    fallback();
+  }
+  /** `failures` = [{ sowId, sowName, item, result }]; `removed` = the toast's
+   *  "N items from SOW x" parts for what DID land in the same run. */
+  function showUnlinkFailures(failures, noSow, removed) {
+    injectUnlinkNoticeCss();
+    hideUnlinkFailures();
+    var total = failures.length + noSow.length;
+    var box = el('div');
+    box.id = UNLINK_NOTICE_ID;
+    box.setAttribute('role', 'alert');
+    box.appendChild(el('div', 'scw-cr-un__head',
+      total + ' item' + (total === 1 ? ' was' : 's were') + ' NOT removed from the SOW'));
+    box.appendChild(el('div', 'scw-cr-un__lead',
+      'The change request itself was sent. ' + (total === 1 ? 'This item is' : 'These items are') + ' still on the SOW' +
+      (removed && removed.length ? ' (removed in the same run: ' + removed.join(' and ') + ')' : '') + '.'));
+    var list = el('ul', 'scw-cr-un__list');
+    for (var i = 0; i < failures.length; i++) {
+      var f = failures[i], li = el('li');
+      li.appendChild(el('div', 'scw-cr-un__item', ((f.result && f.result.label) || 'Item') + (f.sowName ? ' · SOW ' + f.sowName : '')));
+      li.appendChild(el('div', 'scw-cr-un__why', unlinkWhy(f.result)));
+      list.appendChild(li);
+    }
+    for (var n = 0; n < noSow.length; n++) {
+      var li2 = el('li');
+      li2.appendChild(el('div', 'scw-cr-un__item', noSow[n].displayLabel || noSow[n].productName || 'Item'));
+      li2.appendChild(el('div', 'scw-cr-un__why', 'The request names no SOW for this item, so nothing was written.'));
+      list.appendChild(li2);
+    }
+    box.appendChild(list);
+    var retryable = [];
+    for (var k = 0; k < failures.length; k++) if (failures[k].item && failures[k].sowId) retryable.push(failures[k]);
+    box.appendChild(el('div', 'scw-cr-un__note', retryable.length
+      ? 'Try again here, or take them off the SOW on the worksheet.'
+      : 'Take them off the SOW on the worksheet.'));
+    var foot = el('div', 'scw-cr-un__foot');
+    var closeBtn = el('button', 'scw-cr-un__btn', 'Close');
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('data-scw-cr-un', 'close');
+    closeBtn.addEventListener('click', hideUnlinkFailures);
+    foot.appendChild(closeBtn);
+    var copyBtn = el('button', 'scw-cr-un__btn', 'Copy details');
+    copyBtn.type = 'button';
+    copyBtn.setAttribute('data-scw-cr-un', 'copy');
+    copyBtn.addEventListener('click', function () {
+      copyText(unlinkDetailsText(failures, noSow), function (ok) { copyBtn.textContent = ok ? 'Copied' : 'Copy failed'; });
+    });
+    foot.appendChild(copyBtn);
+    if (retryable.length) {
+      var retryBtn = el('button', 'scw-cr-un__btn scw-cr-un__btn--primary', 'Try again');
+      retryBtn.type = 'button';
+      retryBtn.setAttribute('data-scw-cr-un', 'retry');
+      retryBtn.addEventListener('click', function () {
+        retryBtn.disabled = true; copyBtn.disabled = true; closeBtn.disabled = true;
+        retryBtn.textContent = 'Trying again…';
+        var groups = [], byId = {};
+        for (var r = 0; r < retryable.length; r++) {
+          var x = retryable[r];
+          if (!byId[x.sowId]) { byId[x.sowId] = { sowId: x.sowId, sowName: x.sowName, items: [] }; groups.push(byId[x.sowId]); }
+          byId[x.sowId].items.push(x.item);
+        }
+        // startSowUnlinks reports again when it is done: this notice is
+        // replaced by the new one, or taken down when everything landed.
+        startSowUnlinks({ groups: groups, noSow: [] }, refreshGrids);
+      });
+      foot.appendChild(retryBtn);
+    }
+    box.appendChild(foot);
+    document.body.appendChild(box);
+  }
+  /** One group — kept for callers of the pre-2026-10-29 shape. */
+  function reportUnlink(results, sowName) {
+    reportUnlinkGroups([{ sowName: sowName, results: results }], []);
+  }
   // ── Remove from Bid ─────────────────────────────────────
   function openRemoveModal(params) {
     injectCrStyles();
@@ -2229,6 +2993,37 @@
     if (params.prefillNotes) ta.value = params.prefillNotes;
     notesRow.appendChild(ta);
     body.appendChild(notesRow);
+
+    // Opt-in: also take the line item OFF this SOW when the request is
+    // submitted (see "Remove from the SOW on submit" above). Offered only
+    // when the bid line maps to a SOW line item — a bid-only line has nothing
+    // to unlink. A re-opened pending removal shows its stored note + choice.
+    var existingRm = findPendingItem(params.pkgId, (params.cell && params.cell.id) || params.rowId) ||
+                     findPendingItem(params.pkgId, params.rowId);
+    if (!params.prefillNotes && existingRm && existingRm.removeFromBid && existingRm.changeNotes) {
+      ta.value = existingRm.changeNotes;
+    }
+    var sowChk = null, target = null;
+    if (params.sowItemId && params.sowId) target = unlinkTarget(params.sowItemId, params.sowId, params.sowName);
+    if (target) {
+      // On this SOW → the grid's SOW. A "Not on this SOW" row → the SOW(s) the
+      // item is actually on (removing it from one it is not on wrote nothing).
+      var sowLbl = target.onThis
+        ? (params.sowName ? 'SOW ' + params.sowName : 'this SOW')
+        : sowListLabel(target.names);
+      var unlinkBox = el('div', 'scw-bid-cr-modal__sowunlink');
+      var unlinkRow = el('label', 'scw-bid-cr-modal__checkbox-item');
+      sowChk = document.createElement('input');
+      sowChk.type = 'checkbox';
+      sowChk.setAttribute('data-scw-cr-remove-sow', '1');
+      sowChk.checked = !!(params.prefillRemoveFromSow || (existingRm && existingRm.removeFromSow));
+      unlinkRow.appendChild(sowChk);
+      unlinkRow.appendChild(document.createTextNode('Also remove this item from ' + sowLbl));
+      unlinkBox.appendChild(unlinkRow);
+      unlinkBox.appendChild(el('div', 'scw-bid-cr-modal__sowunlink-hint',
+        sowUnlinkHint(params.sowItemId, params.sowId, params.sowName, target)));
+      body.appendChild(unlinkBox);
+    }
     modal.appendChild(body);
 
     var footer = el('div', 'scw-bid-cr-modal__footer');
@@ -2254,6 +3049,17 @@
         proposalBucket: params.proposalBucket || '',
         proposalBucketId: params.proposalBucketId || '',
         removeFromBid: true,
+        // Opt-in SOW unlink on submit (see "Remove from the SOW on submit").
+        // The SOW is the one the grid the user acted in reviews — stamped on
+        // the item itself, since the pending package (keyed by the bid) may
+        // have been opened from another SOW's tab.
+        removeFromSow:     !!(sowChk && sowChk.checked),
+        removeFromSowId:   target ? target.ids[0] : (params.sowId || ''),
+        removeFromSowName: target ? target.names.join(', ') : (params.sowName || ''),
+        // Every SOW the unlink writes to (one, or — for a "Not on this SOW"
+        // row — each SOW the item is on); planSowUnlinks groups per id.
+        removeFromSowIds:   target ? target.ids.slice() : [],
+        removeFromSowNames: target ? target.names.slice() : [],
         current:       {},
         requested:     {},
         changeNotes:   ta.value.trim(),
@@ -2261,7 +3067,10 @@
       applyRevMeta(rmItem, params);
       addPendingItem(params.pkgId, params.pkgName, params.sowId, params.sowName, rmItem, params.surveyId);
       closeModal();
-      ns.renderToast('Removal added to change request', 'success');
+      var leaves = target ? sowListLabel(target.names) : (params.sowName ? 'SOW ' + params.sowName : 'this SOW');
+      ns.renderToast(rmItem.removeFromSow
+        ? 'Removal added to change request — the item also leaves ' + leaves + ' when it is submitted'
+        : 'Removal added to change request', 'success');
     });
     footer.appendChild(removeBtn);
     modal.appendChild(footer);
@@ -2605,6 +3414,17 @@
      *  Cancel | Submit footer. */
     preview:          openSubmitPreview,
     clear:            function () { _pending = {}; sclear(); saveToKnack(); triggerRerender(); },
+    /** Remove-from-SOW-on-submit plumbing (ClickUp 86bcdrp7m): the hint the
+     *  Remove modal shows, the unlink batch itself, and its knobs for tests. */
+    sowUnlinkHint:      sowUnlinkHint,
+    removeItemsFromSow: removeItemsFromSow,
+    planSowUnlinks:     planSowUnlinks,
+    unlinkTarget:       unlinkTarget,
+    liveSowItemId:      liveSowItemId,
+    _buildSubmitPayload: buildSubmitPayload,
+    _unlink:            UNLINK,
+    /** The last "remove from SOW" run (groups, results, when) — for the console. */
+    lastUnlinkReport:   function () { return _lastUnlinkReport; },
     /** Silently add a pending item (no modal). Used by Convert All. */
     addSilent:        function (pkgId, pkgName, sowId, sowName, item, surveyId) {
       addPendingItem(pkgId, pkgName, sowId, sowName, item, surveyId);

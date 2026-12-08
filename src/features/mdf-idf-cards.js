@@ -18,14 +18,21 @@
  * carrying the MDF/IDF signature (field_1641 type + field_1943 name + field_1642
  * computed display name) is transformed — so every sibling location grid picks
  * the design up automatically. The raw table is kept (display:none) for the
- * model + native links; a persisted "Table view" toggle restores it.
+ * model + native links. There is no way back to the raw table (the "Table
+ * view" toggle was removed 2026-11-03): its inline-editable survey-notes
+ * cell let anyone overwrite the closet's stamped survey-notes log, and the
+ * cards carry everything the table offered. A grid with more closets than
+ * its page size must be forced to one page (change-record-limit.js) — the
+ * cards hide Knack's page controls.
  ***************************************************************************/
 (function () {
   'use strict';
 
   var STYLE_ID = 'scw-mdf-idf-cards-css';
   var EVENT_NS = '.scwMdfIdfCards';
-  var MODE_LS  = 'scwMdfIdfCardsMode';   // 'cards' | 'table'
+  // Retired 2026-11-03 with the "Table view" toggle; cleared once so a
+  // browser that last chose the table is not left reading a stale key.
+  var MODE_LS  = 'scwMdfIdfCardsMode';
 
   // MDF/IDF location object fields (same object on every sibling view).
   var F = {
@@ -239,6 +246,11 @@
     var noteBits = [];
     for (var i = 0; i < NOTE_FIELDS.length; i++) {
       var f = NOTE_FIELDS[i];
+      if (f.key === F.surveyNotes && window.SCW && SCW.mdfEdit && SCW.mdfEdit.renderSurveyLog) {
+        var logBit = surveyNotesBit(viewKey, recId, tr, attrs);
+        if (logBit) noteBits.push(logBit);
+        continue;
+      }
       var v = val(attrs, tr, f.key);
       var editable = isEditable(tr, f.key);
       if (!editable && !v) continue;
@@ -258,12 +270,83 @@
     return card;
   }
 
+  // ── survey notes: a stamped log (mdf-edit-core.js, 2026-11-02) ──────────
+  // Never an overwrite box. On a survey page (the route names a survey
+  // request) whose grid lets the field be edited: this survey's entries
+  // (plus unstamped earlier text) and an empty "add a note" input that adds
+  // an entry "[11/02/2026 · SR1145] …" on top. Anywhere else: every entry,
+  // read-only — survey notes are the surveys' to write.
+  function surveyLogText(attrs, tr) {
+    if (attrs) {
+      var r = attrs[F.surveyNotes + '_raw'];
+      if (r != null && typeof r !== 'object') return String(r);
+      if (attrs[F.surveyNotes] != null && typeof attrs[F.surveyNotes] !== 'object') return String(attrs[F.surveyNotes]);
+    }
+    var td = tr && tr.querySelector('td.' + F.surveyNotes + ', td[data-field-key="' + F.surveyNotes + '"]');
+    return td ? td.innerHTML : '';   // the core turns <br> into line breaks
+  }
+  function surveyNotesBit(viewKey, recId, tr, attrs) {
+    var core = SCW.mdfEdit;
+    var ctx = core.surveyContext();
+    var canAdd = !!ctx && isEditable(tr, F.surveyNotes);
+    var log = core.renderSurveyLog(surveyLogText(attrs, tr),
+      { ownOnly: !!ctx, only: ctx ? ctx.label : '' });
+    if (!canAdd && !log) return '';
+    return '<div class="scw-mdf-note scw-mdf-note--log"><span class="scw-mdf-note__l">Survey notes</span>' +
+      '<div class="scw-mdf-svlog-wrap" data-scw-mdf-svlog="' + esc(recId) + '">' + log + '</div>' +
+      (canAdd
+        ? input(viewKey, recId, F.surveyNotes, '', 'scw-mdf-note__input',
+            'data-append="1" placeholder="Add a survey note" aria-label="Add a survey note"')
+        : '') +
+      '</div>';
+  }
+  function appendSurveyInput(el, viewKey, recId) {
+    var text = el.value;
+    if (!String(text).trim()) { el.value = ''; return; }
+    if (el.getAttribute('data-scw-sending') === '1') return;
+    var core = SCW.mdfEdit;
+    var ctx = core.surveyContext() || { label: '' };
+    el.setAttribute('data-scw-sending', '1');
+    el.classList.add('scw-mdf-input--saving');
+    function flagErr(a, b) {
+      el.removeAttribute('data-scw-sending');
+      el.classList.remove('scw-mdf-input--saving');
+      el.classList.add('scw-mdf-input--err');
+      var msg = typeof a === 'string' ? a : (typeof b === 'string' ? b : '');
+      if (msg) el.title = msg;
+      setTimeout(function () { el.classList.remove('scw-mdf-input--err'); }, 2500);
+    }
+    var started = core.appendSurveyNote({
+      viewKey: viewKey, recordId: recId, text: text, survey: ctx.label,
+      onDone: function (res) {
+        if (res.dropped.length) return;   // onDropped already flagged it
+        el.removeAttribute('data-scw-sending');
+        el.removeAttribute('title');
+        el.classList.remove('scw-mdf-input--saving');
+        var now = el.value;   // keep anything typed while the save was in flight
+        el.value = now.indexOf(text) === 0 ? now.slice(text.length).replace(/^\s+/, '') : now;
+        var note = el.closest('.scw-mdf-note');
+        var wrap = note && note.querySelector('[data-scw-mdf-svlog]');
+        if (wrap) wrap.innerHTML = core.renderSurveyLog(res.value, { ownOnly: true, only: ctx.label });
+        el.classList.add('scw-mdf-input--saved');
+        setTimeout(function () { el.classList.remove('scw-mdf-input--saved'); }, 1200);
+      },
+      onDropped: flagErr,
+      onError: flagErr
+    });
+    if (!started) { el.removeAttribute('data-scw-sending'); el.classList.remove('scw-mdf-input--saving'); }
+  }
+
   // ── inline save ─────────────────────────────────────────────
   function saveInput(el) {
     var viewKey = el.getAttribute('data-view');
     var recId   = el.getAttribute('data-rec');
     var field   = el.getAttribute('data-field');
     if (!viewKey || !recId || !field) return;
+    if (el.getAttribute('data-append') === '1') {
+      if (window.SCW && SCW.mdfEdit && SCW.mdfEdit.appendSurveyNote) appendSurveyInput(el, viewKey, recId);
+      return;
+    }
     if (el.getAttribute('data-scw-saved-val') === el.value) return;   // unchanged
     if (!(window.SCW && SCW.mdfEdit)) return;
     var value = el.value;
@@ -319,37 +402,8 @@
       return opts;
     };
   }
-  function currentMode() {
-    try { return localStorage.getItem(MODE_LS) === 'table' ? 'table' : 'cards'; }
-    catch (e) { return 'cards'; }
-  }
-  function applyMode(view, mode) {
-    if (mode === 'table') view.classList.remove('scw-mdf-cards-on');
-    else view.classList.add('scw-mdf-cards-on');
-    var btn = view.querySelector('.scw-mdf-toggle');
-    if (btn) btn.textContent = (mode === 'table') ? '▤ Card view' : '▤ Table view';
-  }
+  try { window.localStorage.removeItem(MODE_LS); } catch (e) { /* storage blocked */ }
   function ensureChrome(view, wrapper) {
-    if (!view.querySelector('.scw-mdf-toolbar')) {
-      var toolbar = document.createElement('div');
-      toolbar.className = 'scw-mdf-toolbar';
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'scw-mdf-toggle';
-      btn.addEventListener('click', function () {
-        var mode = view.classList.contains('scw-mdf-cards-on') ? 'table' : 'cards';
-        try { localStorage.setItem(MODE_LS, mode); } catch (e) {}
-        applyMode(view, mode);
-        // Re-inject photo strips into whichever surface is now visible —
-        // the cards (cards mode) or the native table rows (table mode).
-        if (window.SCW && SCW.inlinePhotoRow &&
-            typeof SCW.inlinePhotoRow.refresh === 'function') {
-          SCW.inlinePhotoRow.refresh(view.id);
-        }
-      });
-      toolbar.appendChild(btn);
-      wrapper.parentNode.insertBefore(toolbar, wrapper);
-    }
     var container = view.querySelector('.scw-mdf-cards');
     if (!container) {
       container = document.createElement('div');
@@ -364,7 +418,6 @@
   function teardown(view) {
     view.classList.remove('scw-mdf-cards-on');
     var c = view.querySelector('.scw-mdf-cards'); if (c && c.parentNode) c.parentNode.removeChild(c);
-    var t = view.querySelector('.scw-mdf-toolbar'); if (t && t.parentNode) t.parentNode.removeChild(t);
   }
 
   // True when a MOUNTED worksheet-v2 deployment manages this locations grid
@@ -413,9 +466,8 @@
     if (ae && ae.classList && ae.classList.contains('scw-mdf-input') && view.contains(ae)) return;
 
     var container = ensureChrome(view, wrapper);
-    // Delete gate also covers the raw-table fallback ("Table view" toggle):
-    // the native delete link hides while the gate is active, so the toggle
-    // can't be used to bypass it.
+    // Delete gate: the native delete link stays hidden while the gate is
+    // active (belt and braces — the raw table is never shown now).
     view.classList.toggle('scw-mdf-delgated', !!deleteGateActive(viewKey));
     var rows = table.querySelectorAll('tbody tr[id]');
     var typeOptions = typeOptionsFactory(rows);
@@ -438,7 +490,7 @@
     } else {
       container.appendChild(frag);
     }
-    applyMode(view, currentMode());
+    view.classList.add('scw-mdf-cards-on');   // always cards — no table view
 
     // Let inline-photo-row inject its photo strip into each card we just
     // built. Its own render pass targets the (now display:none) native
@@ -460,10 +512,6 @@
       '.scw-mdf-cards-on .kn-records-nav { display: none !important; }',
       '.kn-view:not(.scw-mdf-cards-on) .scw-mdf-cards { display: none !important; }',
 
-      '.scw-mdf-toolbar { display: flex; justify-content: flex-end; margin: 0 0 10px; }',
-      '.scw-mdf-toggle { background: #fff; border: 1px solid #cbd5e1; color: #475569;',
-      '  border-radius: 6px; padding: 4px 10px; font: 600 12px/1.2 system-ui, sans-serif; cursor: pointer; }',
-      '.scw-mdf-toggle:hover { background: #f1f5f9; }',
 
       '.scw-mdf-cards { display: flex; flex-direction: column; gap: 10px; }',
       '.scw-mdf-empty { padding: 24px; text-align: center; color: #94a3b8; background: #fff;',
@@ -509,6 +557,8 @@
       '.scw-mdf-note { display: flex; flex-direction: column; gap: 3px; min-width: 0; }',
       '.scw-mdf-note__l { font: 700 10px/1 system-ui, sans-serif; text-transform: uppercase; letter-spacing: .4px; color: #94a3b8; }',
       '.scw-mdf-note__input { width: 100%; box-sizing: border-box; }',
+      '.scw-mdf-svlog-wrap { margin: 2px 0 4px; }',
+      '.scw-mdf-svlog-wrap:empty { display: none; }',
 
       '.scw-mdf-card__aside { flex: none; display: flex; align-items: center; gap: 6px; }',
       '.scw-mdf-photos { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px;',

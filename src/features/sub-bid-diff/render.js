@@ -10,7 +10,8 @@
  * Included exception types (everything else is suppressed):
  *   - material : matched line, SOW fee ≠ sub bid labor
  *   - added    : SOW line that REQUIRES a bid (field_2479 ≠ No) but has none
- *   - orphan   : bid line pointing outside THIS SOW (bid-only or other-SOW)
+ *   - orphan   : bid line pointing outside THIS SOW (bid-only or other-SOW);
+ *                labelled "Not on this SOW" (2026-10-16), note says where
  * Excluded: covered (equal), field_2479=No, and removed (on neither side —
  * v2 already drops those from grid.rows).
  ****************************************************************************/
@@ -111,23 +112,54 @@
       // pkgId set but blob unresolvable → leave field_2941 out of the body;
       // the next auto-save will catch it up.
     }
-    savingGrid[sowId] = true; render();
-    SCW.knackAjax({
-      url: SCW.knackRecordUrl(C.basisBidView, sowId),
-      type: 'PUT',
-      data: JSON.stringify(body)
-    }).then(function () {
+    savingGrid[sowId] = true; delete basisWriteErr[sowId]; render();
+    putWithRetry({ url: SCW.knackRecordUrl(C.basisBidView, sowId), data: JSON.stringify(body) }).then(function () {
       savingGrid[sowId] = false;
       if (pkgId) savedByGrid[sowId] = true; else delete savedByGrid[sowId];
       if (C.snapshotField) {
-        if (blob) { savedSnap[sowId] = true; lastWrittenSig[sowId] = sig; }
+        if (blob) {
+          savedSnap[sowId] = true; lastWrittenSig[sowId] = sig;
+          patchLocalSnapshot(sowId, JSON.stringify(blob));
+          if ((sowId in noteByGrid) && noteByGrid[sowId] === blob.note) delete noteByGrid[sowId];
+          if (draftNote(sowId) === blob.note) clearDraft(sowId);
+        }
         else if (!pkgId) { savedSnap[sowId] = false; delete lastWrittenSig[sowId]; }
       }
       render();
     }, function (xhr) {
       savingGrid[sowId] = false;
+      // Every attempt failed: the record does NOT carry this basis. Say so
+      // in the bar, with a Retry — the proposal page's publish gate reads
+      // the record and was asking to "select the basis bid" over a pick
+      // that silently never landed (2026-10-22).
+      basisWriteErr[sowId] = { status: (xhr && xhr.status) || 0, pkgId: pkgId };
       console.warn('[scw-sub-bid-diff] basis write failed', sowId, xhr && xhr.status);
       render();
+    });
+  }
+
+  // Retry-with-backoff for the basis PUT (CLAUDE.md rate-limit rule): Knack
+  // answers 429 silently under load and a lone PUT lost the award. Transient
+  // = 429 / 408 / 5xx / network; a permanent 4xx fails at once.
+  var BASIS_RETRY = { attempts: 4, baseMs: 1500, jitterMs: 400 };
+  var basisWriteErr = Object.create(null);   // sowId → { status, pkgId } once every attempt failed
+  function transientStatus(s) { s = Number(s) || 0; return s === 0 || s === 408 || s === 429 || s >= 500; }
+  function putWithRetry(req) {
+    return new Promise(function (resolve, reject) {
+      function go(n) {
+        var p = SCW.knackAjax({ url: req.url, type: 'PUT', data: req.data });
+        if (!p || typeof p.then !== 'function') { resolve(); return; }
+        p.then(resolve, function (xhr) {
+          var st = xhr && xhr.status;
+          if (n < BASIS_RETRY.attempts && transientStatus(st)) {
+            var wait = BASIS_RETRY.baseMs * Math.pow(2, n - 1) + Math.random() * BASIS_RETRY.jitterMs;
+            setTimeout(function () { go(n + 1); }, wait);
+            return;
+          }
+          reject(xhr);
+        });
+      }
+      go(1);
     });
   }
 
@@ -400,6 +432,27 @@
   var savedSnap  = Object.create(null);  // sowId → true after a successful save
   var savingSnap = Object.create(null);  // sowId → true while a save is in flight
 
+  /** Tolerant parse of a stored field_2941 value: the verbatim JSON first
+   *  (exactly what the PUT wrote), then HTML-entity-decoded, then tag-stripped
+   *  (a value that came back through Knack's paragraph renderer — <p> wrapper,
+   *  <br>, or the attribute-quote mangling of Known Issue #24 inside the HTML
+   *  fragments). Stripping FIRST was the old order, and a '<' typed into a
+   *  reviewer note ("under <$500") swallowed everything up to the next '>' in
+   *  bidHtml — a valid blob that read back as null: note gone on reload. */
+  function parseSnapshotString(raw) {
+    if (raw == null) return null;
+    var t = String(raw).trim();
+    if (!t) return null;
+    try { return JSON.parse(t); } catch (e0) { /* next */ }
+    try {
+      var ta = document.createElement('textarea');
+      ta.innerHTML = t;
+      return JSON.parse(String(ta.value).trim());
+    } catch (e1) { /* next */ }
+    try { return JSON.parse(t.replace(/<[^>]*>/g, '').trim()); } catch (e2) { /* give up */ }
+    return null;
+  }
+
   /** Parsed field_2941 JSON for a SOW, or null. */
   function persistedSnapshot(sowId) {
     if (!C.snapshotField) return null;
@@ -408,14 +461,58 @@
       if (sows[i] && sows[i].id === sowId) {
         var raw = sows[i][C.snapshotField + '_raw'];
         if (raw == null) raw = sows[i][C.snapshotField];
-        if (raw == null) return null;
-        var s = String(raw).replace(/<[^>]*>/g, '').trim();
-        if (!s) return null;
-        try { return JSON.parse(s); } catch (e) { return null; }
+        return parseSnapshotString(raw);
       }
     }
     return null;
   }
+
+  // ── Reviewer-note durability (2026-10-20: "not reliably saving") ───────
+  // The note used to persist ONLY on the textarea's `change` (blur). Three
+  // ways that lost text: (1) a data tick rebuilt the SOW section while the
+  // reviewer typed — the textarea was replaced, no blur ever fired, and the
+  // keystrokes after that went nowhere; (2) the basis was only the
+  // Builder-assigned default, so autoSave never wrote a blob while the bar
+  // still said "saves automatically"; (3) another tab with a stale snapshot
+  // wrote its own blob — and the stale note in it — over the fresh one. Now
+  // every keystroke is kept in a per-device draft and persisted after a
+  // short idle, a defaulted basis writes a NOTE-ONLY blob (see
+  // buildBlobWith), the blob write re-reads the record first and keeps a
+  // note another tab saved, and failures back off and show in the bar.
+  var NOTE_DRAFT_LS     = 'scwSbdNoteDraft';
+  var NOTE_DRAFT_TTL_MS = 14 * 24 * 3600 * 1000;
+  var NOTE_IDLE_SAVE_MS = 1500;
+  function loadDrafts() {
+    try { return JSON.parse(localStorage.getItem(NOTE_DRAFT_LS)) || {}; }
+    catch (e) { return {}; }
+  }
+  function saveDraft(sowId, note) {
+    try {
+      var d = loadDrafts(), now = Date.now();
+      for (var k in d) { if (!d[k] || (now - (d[k].t || 0)) > NOTE_DRAFT_TTL_MS) delete d[k]; }
+      if (String(note || '').trim()) d[sowId] = { t: now, note: String(note) };
+      else delete d[sowId];
+      localStorage.setItem(NOTE_DRAFT_LS, JSON.stringify(d));
+    } catch (e) { /* storage unavailable — the in-session copy still works */ }
+  }
+  function clearDraft(sowId) {
+    try {
+      var d = loadDrafts();
+      if (!(sowId in d)) return;
+      delete d[sowId];
+      localStorage.setItem(NOTE_DRAFT_LS, JSON.stringify(d));
+    } catch (e) { /* ignore */ }
+  }
+  function draftNote(sowId) {
+    var d = loadDrafts()[sowId];
+    if (!d || !d.note) return '';
+    if ((Date.now() - (d.t || 0)) > NOTE_DRAFT_TTL_MS) return '';
+    return String(d.note);
+  }
+  var lastSaveError  = Object.create(null);   // sowId → { status, at } of the last failed write
+  var saveFailCount  = Object.create(null);   // sowId → consecutive failures
+  var saveBlockedSig = Object.create(null);   // sowId → content signature we gave up on
+  var noteIdleTimers = Object.create(null);   // sowId → idle-save timer
 
   var lastWrittenSig = Object.create(null);  // sowId → signature last PUT to field_2941
   var autoTimers     = Object.create(null);  // sowId → pending debounce timer
@@ -425,7 +522,14 @@
   function currentNote(sowId) {
     if (sowId in noteByGrid) return noteByGrid[sowId] || '';
     var snap = persistedSnapshot(sowId);
-    return (snap && snap.note) || '';
+    var persisted = (snap && snap.note) || '';
+    if (persisted) return persisted;
+    // Nothing saved, but this device kept a draft (typed before a reload, or
+    // while the basis was still the soft default): resume it as the
+    // in-session note so the next blob write carries it.
+    var draft = draftNote(sowId);
+    if (draft) { noteByGrid[sowId] = draft; return draft; }
+    return '';
   }
 
   // Bump when the bidHtml/diffHtml RENDER changes (pdf-html.js) — the
@@ -459,6 +563,26 @@
     var sowId = grid.sowId;
     var pkgId = basisFor(sowId);
     if (!pkgId) return null;
+    // Soft REL_SOW default (nothing chosen, nothing persisted): the basis pick
+    // is the award moment and must stay a human gesture, so the DIFF is not
+    // frozen and no basis id is written — a blob with a basisBidId reads as
+    // "basis chosen" downstream (ops publish gate). The reviewer NOTE still
+    // saves (2026-10-20: "just update the field"): a note-only blob, no
+    // basis, no fragments, no field_2942. Save-as-basis / a pick builds the
+    // full blob and carries the note forward (currentNote reads it back).
+    if (isDefaulted(sowId)) {
+      return {
+        v: 1, rv: PDF_RENDER_VERSION, sowId: sowId, sowName: grid.sowName || '',
+        basisBidId: '', basisBidName: '', basisSubId: '', basisSubName: '',
+        savedAt: new Date().toISOString(),
+        laborDelta: 0, counts: { material: 0, spec: 0, added: 0, orphan: 0 },
+        coverageGaps: 0, total: 0, exceptions: [], basisTotal: null,
+        note: currentNote(sowId),
+        noteOnly: true,            // written before any basis was saved
+        defaultBidId: pkgId,       // the Builder-assigned bid the panel was showing
+        bidHtml: '', diffHtml: ''
+      };
+    }
     // K1 sentinel — no bid to diff against. A minimal, well-formed blob so
     // every snapshot reader (ops stepper, publish payload) sees a truthy
     // basisBidId with zero differences and no HTML fragments.
@@ -530,7 +654,10 @@
       basisTotal: res.basisTotal,
       exceptions: res.exceptions.map(function (e) {
         return { tier: e.tier, label: e.label, product: e.product, fields: e.fields || [],
-                 sowFee: e.sowFee, bidLabor: e.bidLabor, delta: e.delta, jumpId: e.jumpId || '' };
+                 sowFee: e.sowFee, bidLabor: e.bidLabor, delta: e.delta, jumpId: e.jumpId || '',
+                 // Where an off-SOW line is ("on 1684" / "on no SOW") — stored
+                 // since 2026-10-16 so pdf-html's snapshot rebuild keeps it.
+                 note: e.note || '' };
       }),
       note: currentNote(sowId),
       bidHtml: bidHtml, diffHtml: diffHtml
@@ -573,37 +700,172 @@
     }
   }
 
-  /** Persist a blob to field_2941. Records its signature so auto-save won't
-   *  re-write the same content (the local model isn't refetched after a PUT). */
+  /** Read the SOW record fresh (view-scoped GET, the endpoint the PUT uses)
+   *  and hand back its parsed snapshot — null on any failure. */
+  function readRemoteSnapshot(sowId, cb) {
+    try {
+      SCW.knackAjax({
+        url: SCW.knackRecordUrl(C.basisBidView, sowId), type: 'GET',
+        success: function (resp) {
+          var rec = (resp && resp.record && resp.record.id) ? resp.record : resp;
+          var raw = rec ? rec[C.snapshotField + '_raw'] : null;
+          if (raw == null && rec) raw = rec[C.snapshotField];
+          cb(parseSnapshotString(raw));
+        },
+        error: function () { cb(null); }
+      });
+    } catch (e) { cb(null); }
+  }
+
+  /** Mirror a written blob onto the local model row so persistedSnapshot()
+   *  reads it without a refetch (and the in-session copies can retire). */
+  function patchLocalSnapshot(sowId, jsonStr) {
+    try {
+      var v = Knack.views[C.basisBidView];
+      var models = (v && v.model && v.model.data && v.model.data.models) || [];
+      for (var i = 0; i < models.length; i++) {
+        var m = models[i];
+        if (!m || m.id !== sowId) continue;
+        var a = m.attributes || m;
+        a[C.snapshotField + '_raw'] = jsonStr;
+        a[C.snapshotField] = jsonStr;
+      }
+    } catch (e) { /* best-effort */ }
+  }
+
+  /** The textarea's status line (saving / saved / draft / error / waiting on
+   *  the basis) — rendered by noteBar and refreshed in place by
+   *  refreshNoteStatus so a focused textarea is never rebuilt under the user. */
+  function saveErrorText(err) {
+    var s = err && err.status;
+    if (s === 403 || s === 400 || s === 404) {
+      return 'not saved (HTTP ' + s + ') — ' + C.snapshotField +
+        ' must be inline-editable on ' + C.basisBidView;
+    }
+    if (s === 413) return 'not saved (HTTP 413) — the snapshot is too large for the field';
+    if (!s) return 'not saved — network error, retrying';
+    return 'not saved (HTTP ' + s + ') — retrying';
+  }
+  function noteStatusHtml(sowId) {
+    var msg = '', hint = 'Saves automatically as you type and when you click away.';
+    var err = lastSaveError[sowId];
+    if (savingSnap[sowId]) {
+      msg = '<span class="scw-sbd-savemsg">saving…</span>';
+    } else if (err) {
+      msg = '<span class="scw-sbd-savemsg scw-sbd-savemsg--err">' + esc(saveErrorText(err)) + '</span>';
+    } else if (savedSnap[sowId]) {
+      msg = '<span class="scw-sbd-savemsg scw-sbd-savemsg--ok">✓ auto-saved</span>';
+    } else {
+      var snap = persistedSnapshot(sowId);
+      if (snap && snap.savedAt) {
+        msg = '<span class="scw-sbd-savemsg">saved ' + esc(String(snap.savedAt).slice(0, 10)) + '</span>';
+      } else if (draftNote(sowId)) {
+        msg = '<span class="scw-sbd-savemsg">draft kept on this device</span>';
+      }
+    }
+    return msg + '<span class="scw-sbd-hint">' + esc(hint) + '</span>';
+  }
+  function refreshNoteStatus(sowId) {
+    var sec = document.querySelector('.scw-bid-review-v2__sow[data-sow-id="' + sowId + '"]');
+    var row = sec && sec.querySelector('.scw-sbd-inline .scw-sbd-noterow');
+    if (row) row.innerHTML = noteStatusHtml(sowId);
+  }
+
+  /** Grid for a SOW from the current (v2-published or memoized) state. */
+  function gridForSow(sowId) {
+    var v2t = window.SCW.bidReviewV2 && window.SCW.bidReviewV2.transform;
+    if (!v2t || typeof v2t.buildState !== 'function') return null;
+    var state = currentState(v2t);
+    if (!state || !state.sowGrids) return null;
+    for (var i = 0; i < state.sowGrids.length; i++) {
+      if (state.sowGrids[i].sowId === sowId) return state.sowGrids[i];
+    }
+    return null;
+  }
+  /** Persist a note the reviewer is still typing: a short idle after the last
+   *  keystroke, through the same guarded autoSave — render() skips a focused
+   *  block, so only the status line under the textarea changes. */
+  function scheduleNoteSave(sowId) {
+    if (noteIdleTimers[sowId]) clearTimeout(noteIdleTimers[sowId]);
+    noteIdleTimers[sowId] = setTimeout(function () {
+      noteIdleTimers[sowId] = null;
+      var grid = gridForSow(sowId);
+      if (grid) autoSave(grid);
+      refreshNoteStatus(sowId);
+    }, NOTE_IDLE_SAVE_MS);
+  }
+
+  /** Persist a blob to field_2941. Re-reads the record first so a note another
+   *  tab saved is kept, records the written signature so auto-save won't
+   *  re-write the same content, mirrors the blob onto the local model, and
+   *  backs off on failure (shown in the note bar) instead of looping. */
   function writeSnapshotWith(grid, sig) {
     if (!C.snapshotField || !grid) return;
     if (!(window.SCW && typeof SCW.knackAjax === 'function' && SCW.knackRecordUrl)) return;
     warnIfFieldMissingFromWriteView();
     var sowId = grid.sowId;
-    var blob = buildBlobWith(grid);
-    if (!blob) return;
-    if (!sig) sig = blobSig(blob);
-    var body = {};
-    body[C.snapshotField] = JSON.stringify(blob);
-    // field_2942 rides in the same PUT, set to the basis this blob was built
-    // for — snapshot and basis connection stay consistent no matter which
-    // write path (or which tab) lands last. K1 is a sentinel, not a record
-    // id — never write it into the connection (writeBasis already cleared it).
-    if (C.basisBidField && blob.basisBidId && blob.basisBidId !== K1_ID) {
-      body[C.basisBidField] = [blob.basisBidId];
-    }
-    savingSnap[sowId] = true; render();
-    SCW.knackAjax({
-      url: SCW.knackRecordUrl(C.basisBidView, sowId),
-      type: 'PUT', data: JSON.stringify(body)
-    }).then(function () {
-      savingSnap[sowId] = false; savedSnap[sowId] = true;
-      if (C.basisBidField && blob.basisBidId) savedByGrid[sowId] = true;
-      lastWrittenSig[sowId] = sig; render();
-    }, function (xhr) {
-      savingSnap[sowId] = false;
-      console.warn('[scw-sub-bid-diff] snapshot write failed', sowId, xhr && xhr.status);
-      render();
+    savingSnap[sowId] = true; render(); refreshNoteStatus(sowId);
+    // Read-before-write: another tab (or another reviewer) may have saved a
+    // note since this model loaded. When THIS tab has no in-session edit of
+    // the note, the record's current note wins over the stale model copy —
+    // otherwise an unrelated diff change here would write the old note back.
+    readRemoteSnapshot(sowId, function (remote) {
+      var blob = buildBlobWith(grid);
+      if (!blob) { savingSnap[sowId] = false; refreshNoteStatus(sowId); return; }
+      if (!(sowId in noteByGrid) && remote && typeof remote.note === 'string' &&
+          remote.note.trim() && remote.note !== blob.note) {
+        blob.note = remote.note;
+      }
+      var wroteSig = blobSig(blob);
+      var jsonStr = JSON.stringify(blob);
+      var body = {};
+      body[C.snapshotField] = jsonStr;
+      // field_2942 rides in the same PUT, set to the basis this blob was built
+      // for — snapshot and basis connection stay consistent no matter which
+      // write path (or which tab) lands last. K1 is a sentinel, not a record
+      // id — never write it into the connection (writeBasis already cleared it).
+      if (C.basisBidField && blob.basisBidId && blob.basisBidId !== K1_ID) {
+        body[C.basisBidField] = [blob.basisBidId];
+      }
+      SCW.knackAjax({
+        url: SCW.knackRecordUrl(C.basisBidView, sowId),
+        type: 'PUT', data: JSON.stringify(body)
+      }).then(function () {
+        savingSnap[sowId] = false; savedSnap[sowId] = true;
+        if (C.basisBidField && blob.basisBidId) savedByGrid[sowId] = true;
+        lastWrittenSig[sowId] = wroteSig;
+        saveFailCount[sowId] = 0; delete lastSaveError[sowId]; delete saveBlockedSig[sowId];
+        // The model now holds what the server holds, so the in-session copy
+        // and the device draft have done their job — unless the reviewer kept
+        // typing meanwhile; then the newer text stays and saves next.
+        patchLocalSnapshot(sowId, jsonStr);
+        if ((sowId in noteByGrid) && noteByGrid[sowId] === blob.note) delete noteByGrid[sowId];
+        if (draftNote(sowId) === blob.note) clearDraft(sowId);
+        render(); refreshNoteStatus(sowId);
+      }, function (xhr) {
+        savingSnap[sowId] = false;
+        var status = (xhr && xhr.status) || 0;
+        var n = (saveFailCount[sowId] || 0) + 1;
+        saveFailCount[sowId] = n;
+        lastSaveError[sowId] = { status: status, at: Date.now() };
+        console.warn('[scw-sub-bid-diff] snapshot write failed', sowId, status, '(attempt ' + n + ')');
+        // Back off instead of the old render → autoSave → 400 ms retry loop:
+        // transient failures retry at 2 s, 4 s, 8 s … up to a minute, six
+        // times; a permanent 4xx (the field is not editable on the view)
+        // stops at once. Either way the bar shows it until the content
+        // changes, which re-arms the save.
+        var permanent = status === 400 || status === 403 || status === 404;
+        if (permanent || n >= 6) {
+          saveBlockedSig[sowId] = wroteSig;
+        } else {
+          var wait = Math.min(60000, 2000 * Math.pow(2, n - 1));
+          autoTimers[sowId] = setTimeout(function () {
+            autoTimers[sowId] = null;
+            writeSnapshotWith(grid, wroteSig);
+          }, wait);
+        }
+        render(); refreshNoteStatus(sowId);
+      });
     });
   }
 
@@ -614,14 +876,23 @@
     if (!C.snapshotField || !grid) return;
     var sowId = grid.sowId;
     if (!basisFor(sowId)) return;
-    // Soft REL_SOW default: never snapshot it. A field_2941 blob with a
-    // basisBidId reads as "basis chosen" downstream (ops publish gate), and
-    // a Builder connection nobody confirmed must not open that gate. The
-    // moment the user picks (or Save-as-basis promotes it), this clears.
-    if (isDefaulted(sowId)) return;
+    // Soft REL_SOW default: buildBlobWith returns a NOTE-ONLY blob (no basis
+    // id, so the publish gate stays closed). Write it only when the NOTE
+    // differs from what is persisted — never because a blob merely exists —
+    // so a load with nothing typed writes nothing (no empty blob per
+    // defaulted SOW, and an older full blob is not downgraded on its own).
+    if (isDefaulted(sowId)) {
+      var ps = persistedSnapshot(sowId);
+      var persistedNote = (ps && typeof ps.note === 'string') ? ps.note : '';
+      if (String(currentNote(sowId) || '') === persistedNote) return;
+    }
     var blob = buildBlobWith(grid);
     if (!blob) return;
     var sig = blobSig(blob);
+    if (saveBlockedSig[sowId]) {
+      if (saveBlockedSig[sowId] === sig) return;         // gave up on this exact content — wait for a change
+      delete saveBlockedSig[sowId]; saveFailCount[sowId] = 0; delete lastSaveError[sowId];
+    }
     if (lastWrittenSig[sowId] === sig) return;          // already persisted this exact diff
     var snap = persistedSnapshot(sowId);
     if (snap && blobSig(snap) === sig) {                // model already has it
@@ -701,6 +972,7 @@
       }
       if (!clicked) break;
     }
+    try { if (window.SCW && SCW.v2ScrollAnchor && SCW.v2ScrollAnchor.cancel) SCW.v2ScrollAnchor.cancel(); } catch (eG) { /* ignore */ }
     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     // Flash the host row AND (when the target is a dupe sub-item) the dupe
     // block itself — the row-level flash is the visible cue, the block-level
@@ -721,6 +993,22 @@
     var laborDelta = 0;
     var rows = grid.rows || [];
     var v2t = window.SCW.bidReviewV2 && window.SCW.bidReviewV2.transform;
+    // A cell's money = the primary bid line + any stacked 2nd bid line on the
+    // same SOW item (cell.dupes) — the SAME sum the column total uses
+    // (transform.js cellLaborTotal), so the panel can never contradict it.
+    function cellMoney(c) {
+      if (!c) return 0;
+      if (v2t && typeof v2t.cellLaborTotal === 'function') return v2t.cellLaborTotal(c);
+      var t = Number(c.labor) || 0;
+      for (var di = 0; c.dupes && di < c.dupes.length; di++) {
+        t += (c.dupes[di] && Number(c.dupes[di].labor)) || 0;
+      }
+      return t;
+    }
+    function dupeNote(c) {
+      var n = (c && c.dupes) ? c.dupes.length : 0;
+      return n ? (n + 1) + ' bid items on this SOW item' : '';
+    }
     // Same normalization v2 uses, so our labor-desc/conduit diffs match its
     // grid underlines exactly.
     function wseq(v) {
@@ -743,28 +1031,34 @@
       // Orphan — bid line that points outside THIS SOW (bid-only OR other-SOW).
       if (row.offSow) {
         if (!cell) continue;                    // not on the basis package
-        var ol = Number(cell.labor) || 0;
+        var ol = cellMoney(cell);
         // Absent vs $0 reads as a MATCH (user rule 2026-07-14): a $0 bid-only
         // line (Wattbox/UPS placeholders the sub listed but didn't price)
         // moves no money and isn't a coverage gap — suppress it like any
-        // covered line instead of stacking "Bid only" exceptions.
-        if (moneyEq(ol, 0)) continue;
+        // covered line instead of stacking "Not on this SOW" exceptions.
+        // NOT for a line scoped on ANOTHER SOW (2026-10-16): a $0 placeholder
+        // is noise, a $0 line that another SOW carries is still a gap here.
+        if (moneyEq(ol, 0) && row.otherKind !== 'other-sow') continue;
         laborDelta -= ol; counts.orphan++;
         ex.push({
           tier: 'orphan',
           label: row.displayLabel || row.productName ||
                  (cell.productName || '') || '(bid item)',
           product: cell.productName || row.productName || '',
+          // The tier name says "Not on this SOW"; the note says where it is.
           note: (row.otherSowNames && row.otherSowNames.length)
-                  ? 'on ' + row.otherSowNames.join(', ') : 'not on this SOW',
+                  ? 'on ' + row.otherSowNames.join(', ') : 'on no SOW',
           sowFee: 0, bidLabor: ol, delta: -ol,
           jumpId: row.id || '', jumpAttr: 'bid'   // off-sow rows keyed by bid record id
         });
         continue;
       }
 
-      // Matched to this SOW. Exclude require-sub-bid = No.
+      // Matched to this SOW. Exclude require-sub-bid = No, and licenses — a
+      // sub never prices a license, so one missing from the basis bid is not
+      // a coverage gap (bid-review-v2/transform.js isLicenseRow).
       if (isReqNo(row.requireSubBidSow)) continue;
+      if (v2t && typeof v2t.isLicenseRow === 'function' && v2t.isLicenseRow(row)) continue;
 
       // Live SOW fee, blank-safe: a blank/zero fee on the LIVE SOW item is a
       // real $0 — never fall through to row.sowFee (the bid view's related
@@ -794,7 +1088,7 @@
         continue;
       }
 
-      var bidLabor = Number(cell.labor) || 0;
+      var bidLabor = cellMoney(cell);
       var feeDiff = !moneyEq(sowFee, bidLabor);
 
       // Non-labor spec diffs (labor desc / connected-to / connected-devices /
@@ -826,7 +1120,7 @@
         var d = sowFee - bidLabor;
         laborDelta += d; counts.material++;
         ex.push({ tier: 'material', label: label, product: product,
-                  note: '', fields: changed.slice(),
+                  note: dupeNote(cell), fields: changed.slice(),
                   sowFee: sowFee, bidLabor: bidLabor, delta: d,
                   jumpId: jId, jumpAttr: 'item' });
       } else {
@@ -854,7 +1148,7 @@
       var trow = rows[t];
       if (!trow) continue;
       var tcell = trow.cellsByPackage && trow.cellsByPackage[pkgId];
-      if (tcell) basisTotal += Number(tcell.labor) || 0;
+      if (tcell) basisTotal += cellMoney(tcell);
       if (trow.sowItemData && !trow.offSow) sowSubAll += Number(trow.sowItemData.fee) || 0;
     }
     var totalDelta  = sowSubAll - basisTotal;   // SOW − sub (panel sign; = −deltaVsSow)
@@ -870,7 +1164,7 @@
           ? (Number(nrow.sowItemData.fee) || 0)
           : (Number(nrow.sowFee) || 0);
         var ncell = nrow.cellsByPackage && nrow.cellsByPackage[pkgId];
-        var nbid  = ncell ? (Number(ncell.labor) || 0) : 0;
+        var nbid  = ncell ? cellMoney(ncell) : 0;
         if (moneyEq(nfee, nbid)) continue;      // covered — not part of the gap
         nonBidItems.push({
           label:   nrow.displayLabel ||
@@ -1056,8 +1350,16 @@
         '</option>';
     }
     var note;
+    var werr = basisWriteErr[grid.sowId];
     if (savingGrid[grid.sowId]) {
       note = '<span class="scw-sbd-baseline__meta">saving…</span>';
+    } else if (werr && selId && werr.pkgId === selId) {
+      note = '<span class="scw-sbd-baseline__meta scw-sbd-baseline__meta--req">⚠ basis NOT saved' +
+        (werr.status ? ' (HTTP ' + werr.status + ')' : ' (no response)') +
+        ' — the proposal page will not see it</span>' +
+        '<button type="button" class="scw-sbd-savedef" data-scw-sbd-savedef ' +
+          'data-sow-id="' + esc(grid.sowId) + '" data-pkg-id="' + esc(selId) + '"' +
+          ' title="Write the basis to the SOW again">Retry</button>';
     } else if (selId && isDefaulted(grid.sowId)) {
       // Soft REL_SOW default: shown, compared, but deliberately unsaved.
       // The button is the explicit award gesture (re-selecting the same
@@ -1100,7 +1402,7 @@
     var dCls = Math.abs(d) <= C.moneyEps ? 'zero' : (d > 0 ? 'pos' : 'neg');
     return '<div class="scw-sbd-tally">' +
       stat(res.counts.added, 'Not bid') +
-      stat(res.counts.orphan, 'Bid only') +
+      stat(res.counts.orphan, 'Not on this SOW') +
       stat(res.counts.material, 'Labor change') +
       stat(res.counts.spec, 'Spec change') +
       '<div class="scw-sbd-stat scw-sbd-stat--delta"><span class="scw-sbd-stat__n ' + dCls +
@@ -1255,8 +1557,13 @@
     } else {
       res = distill(grid, selId);
       needsNote = res.total > 0 && !currentNote(sowId).trim();
+      // A Builder-assigned default is shown and compared but NOT saved: the
+      // SOW record carries no basis, so the proposal page's publish gate
+      // still asks for one. Never call that reviewed (2026-10-22).
+      var defaulted = isDefaulted(sowId);
       if (needsNote)               rd = { state: 'needs-note',   label: 'Add a reviewer note' };
       else if (savingSnap[sowId])  rd = { state: 'needs-review', label: 'Saving…' };
+      else if (defaulted)          rd = { state: 'needs-basis',  label: 'Default bid shown — save it as the basis' };
       else                         rd = { state: 'ready',        label: '✓ Reviewed — auto-saved' };
     }
 
@@ -1462,14 +1769,6 @@
    *  to field_2941 when the reviewer clicks away. Required when diffs exist. */
   function noteBar(sowId, needsNote) {
     var noteVal = currentNote(sowId);
-    var msg = '';
-    if (savingSnap[sowId]) msg = '<span class="scw-sbd-savemsg">saving…</span>';
-    else if (savedSnap[sowId]) msg = '<span class="scw-sbd-savemsg scw-sbd-savemsg--ok">✓ auto-saved</span>';
-    else {
-      var snap = persistedSnapshot(sowId);
-      if (snap && snap.savedAt) msg = '<span class="scw-sbd-savemsg">saved ' +
-        esc(String(snap.savedAt).slice(0, 10)) + '</span>';
-    }
     var reqLbl = needsNote
       ? ' <span class="scw-sbd-req">(required — there are differences)</span>'
       : ' (optional)';
@@ -1479,8 +1778,7 @@
       '<textarea class="scw-sbd-note" data-scw-sbd-note data-sow-id="' + esc(sowId) + '" ' +
         'rows="2" placeholder="e.g. labor delta approved with sub; descriptions reworded, scope unchanged.">' +
         esc(noteVal) + '</textarea>' +
-      '<div class="scw-sbd-noterow">' + msg +
-        '<span class="scw-sbd-hint">Saves automatically when you click away.</span></div></div>';
+      '<div class="scw-sbd-noterow">' + noteStatusHtml(sowId) + '</div></div>';
   }
 
   /** Inject/refresh a per-SOW diff block inside each v2 SOW section. Deferred
@@ -1665,17 +1963,26 @@
       var nt = e.target.closest && e.target.closest('[data-scw-sbd-note]');
       if (nt) {
         var nsow = nt.getAttribute('data-sow-id');
-        if (nsow) { noteByGrid[nsow] = nt.value; render(); }  // render → autoSave persists the note
+        if (nsow) {
+          noteByGrid[nsow] = nt.value; saveDraft(nsow, nt.value);
+          if (noteIdleTimers[nsow]) { clearTimeout(noteIdleTimers[nsow]); noteIdleTimers[nsow] = null; }
+          render();   // render → autoSave persists the note
+        }
       }
     });
     // Capture the reviewer note live (no re-render → caret stays put; render()
-    // also skips rebuilds while a note is focused). The actual save happens on
-    // 'change' (blur) above.
+    // also skips rebuilds while a note is focused), keep a per-device draft,
+    // and persist after a short idle — so a section rebuild or a reload
+    // mid-sentence never loses what was typed. 'change' (blur) above still
+    // saves at once.
     document.addEventListener('input', function (e) {
       var n = e.target.closest && e.target.closest('[data-scw-sbd-note]');
       if (!n) return;
       var sowId = n.getAttribute('data-sow-id');
-      if (sowId) noteByGrid[sowId] = n.value;
+      if (!sowId) return;
+      noteByGrid[sowId] = n.value;
+      saveDraft(sowId, n.value);
+      scheduleNoteSave(sowId);
     });
     document.addEventListener('click', function (e) {
       // K1 bid PDF — one button opens the shared upload modal.
@@ -1733,6 +2040,13 @@
   // K1 snapshot sentinel), so the filter always agrees with the dropdown.
   ns.render = { render: render, bindOnce: bindOnce, distill: distill,
                 markDirty: markDirty, basisFor: basisFor,
+                // The soft Builder default shown but unsaved (header badge /
+                // status line), the basis write in flight, its last failure,
+                // and the retry knobs (tests shorten the backoff).
+                isDefaulted: isDefaulted,
+                isSavingBasis: function (sowId) { return !!savingGrid[sowId]; },
+                basisWriteError: function (sowId) { return basisWriteErr[sowId] || null; },
+                _basisRetry: BASIS_RETRY,
                 // K1 bid PDF: current file for a SOW (session / snapshot /
                 // SOW file field) + the upload entry point (tests, tooling).
                 currentK1Pdf: currentK1Pdf, uploadK1Pdf: uploadK1Pdf,

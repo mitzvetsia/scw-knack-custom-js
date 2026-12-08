@@ -25,7 +25,14 @@
  * Document slots (agreement / bid-basis PDF / Xero invoice / Xero
  * estimate) turn GREEN once populated — the card doubles as a
  * completeness checklist. All four are editable in place: URL modal for
- * the links, file picker + Knack asset upload for the PDFs.
+ * the links, file picker + Knack asset upload for the PDFs. A populated
+ * PDF tile also carries a hover × that REMOVES the file (confirm → clear
+ * the field through this view → refetch); the uploader's "Remove file"
+ * button is the same gesture. 2026-10-30: a populated signed-agreement
+ * tile used to render READ-ONLY (the proposal-sourced guard in fileSlot
+ * caught it too), so neither replace nor remove was reachable once the
+ * PDF was on the record — "I need the ability to remove a signed PDF
+ * document from an acceptance record".
  *
  * COLUMN GUARD: the ops card only takes over a view whose table actually
  * has the proposal column (th.field_2755) — otherwise the native table
@@ -1274,6 +1281,11 @@
       '.scw-acpt-doc:hover .scw-acpt-doc__edit,',
       '.scw-acpt-doc:focus-within .scw-acpt-doc__edit { opacity: .65; }',
       '.scw-acpt-doc__edit:hover { opacity: 1 !important; background: #dcfce7; }',
+      // Remove (×) — rose, the destructive colour; sits before the pencil
+      // (destructive first). The tile greys while its clear is in flight.
+      '.scw-acpt-doc__rm { color: #be123c; }',
+      '.scw-acpt-doc__rm:hover { background: #fee2e2 !important; }',
+      '.scw-acpt-doc.is-removing { opacity: .55; pointer-events: none; }',
       'button.scw-acpt-doc--missing { box-sizing: border-box;',
       '  display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px 7px 10px;',
       '  border-radius: 8px; border: 1.5px dashed #cbd5e1; background: #fff;',
@@ -1448,6 +1460,23 @@
       '  letter-spacing: .1em; text-transform: uppercase; color: #475569; }',
       '.scw-acpt-foot .scw-acpt-line__val--total { font-size: 17px; }',
       '.scw-acpt-foot .scw-acpt-line__val--rate { font-size: 21px; }',
+      '.scw-acpt-foot__note { display: block; margin-top: 4px;',
+      '  font: 600 10.5px/1.45 system-ui, sans-serif; color: #94a3b8; }',
+      // NOT YET ACCEPTED — the unsigned rows\' tally under the project
+      // total: a dashed rule, an amber caption (waiting, like the rollup
+      // pill), muted figures (nothing here is agreed yet); the rate keeps
+      // its on / under colour — a thin CO is worth seeing before signature.
+      // Alone (nothing accepted yet) it sits directly under the rows and
+      // takes the footer\'s own rule.
+      '.scw-acpt-foot--pending { margin-top: 0; padding-top: 8px;',
+      '  border-top: 1px dashed #e2e8f0; }',
+      '.scw-acpt-card > .scw-acpt-foot--pending { margin-top: 4px; padding-top: 12px;',
+      '  border-top: 2px solid #e2e8f0; }',
+      '.scw-acpt-foot--pending .scw-acpt-foot__cap { color: #b45309; }',
+      '.scw-acpt-foot--pending .scw-acpt-line__val:not(.scw-acpt-line__val--rate) {',
+      '  color: #64748b; }',
+      '.scw-acpt-foot--pending .scw-acpt-line__val--total { font-size: 15px; }',
+      '.scw-acpt-foot--pending .scw-acpt-line__val--rate { font-size: 17px; }',
       // The bid + change-order split rides in the footer\'s identity cell,
       // beside the word PROJECT. It used to be a third band with its own
       // layout, whose Total poked past every other right edge — and that
@@ -1767,6 +1796,20 @@
     return '<span class="scw-acpt-pill ' + (yes ? 'is-yes' : 'is-no') + '">' +
       (yes ? CHECK_SVG : CLOCK_SVG) + '<span>' + esc(label) + '</span></span>';
   }
+  /** Accepted on the record: e-signed, or approved on one of the two
+   *  no-signature paths (field_3309 approved without signature / field_3310
+   *  not billable — the pills below already read them as approved). The
+   *  tallies count these as settled, never as "awaiting signature":
+   *  2026-10-30, two not-billable COs kept the Paperwork tile on "Waiting"
+   *  with "2 change orders awaiting signature". */
+  function isAcceptedRow(row) {
+    return isYes(cellText(row, F.signed)) ||
+           isYes(cellText(row, F.noSig)) || isYes(cellText(row, F.notBill));
+  }
+  function isNoSigRow(row) {
+    return !isYes(cellText(row, F.signed)) &&
+           (isYes(cellText(row, F.noSig)) || isYes(cellText(row, F.notBill)));
+  }
   // Signature pill honoring the no-e-signature paths: an acceptance SCW
   // approved without a client signature reads as approved (green), not
   // as "not signed" (amber clock); a not-billable one adds a slate pill.
@@ -1795,6 +1838,12 @@
     '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" ' +
     'stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">' +
     '<line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
+  // Remove glyph for a populated file tile: the × beside the pencil clears
+  // the slot without opening the uploader.
+  var X_SVG =
+    '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" ' +
+    'stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">' +
+    '<line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
 
   // ── Own editors (view-based PUT through view_3914) ──────────────
   // The Knack cell-editor proxy proved unreliable against the Vue table
@@ -1821,6 +1870,30 @@
     var f = {};
     f[fieldKey] = null;
     return putAcceptance(viewKey, recId, f);
+  }
+  /** The one remove gesture for a file slot — the tile's × and the
+   *  uploader's "Remove file" both land here: confirm (confirmRemoveFile,
+   *  naming the file), clear the field, refetch the grid, toast. The slot
+   *  returns to its empty "+ add" state; the uploaded asset itself is not
+   *  destroyed, the signed / approved flags are not touched, and NO
+   *  webhook fires — the greenlight / CO fire is strictly tied to an
+   *  upload. */
+  function confirmRemoveFile(name) {
+    return window.confirm('Remove "' + (name || 'this file') + '" from this record?\n\n' +
+      'The slot goes back to empty — you can upload a new file any time.');
+  }
+  function removeAcptFile(viewKey, recId, fieldKey, title) {
+    return clearAcptFile(viewKey, recId, fieldKey).then(function () {
+      refreshAcptView(viewKey);
+      toast(title + ' removed.');
+    });
+  }
+  /** The file name Knack's asset anchor carries (data-file-name, else its
+   *  text) — what the confirm names. */
+  function anchorName(a) {
+    if (!a) return '';
+    return a.getAttribute('data-file-name') ||
+      (a.textContent || '').replace(/\s+/g, ' ').trim();
   }
 
   function putAcceptance(viewKey, recId, fields) {
@@ -1975,16 +2048,12 @@
       var foot = m.backdrop.querySelector('.scw-acpt-m__foot');
       foot.insertBefore(rmBtn, foot.firstChild);
       rmBtn.addEventListener('click', function () {
-        if (!window.confirm('Remove "' + (current.name || 'this file') +
-              '" from this record?\n\nThe slot goes back to empty — you can ' +
-              'upload a new file any time.')) return;
+        if (!confirmRemoveFile(current.name)) return;
         rmBtn.disabled = true;
         rmBtn.textContent = 'Removing…';
         m.ok.disabled = true;
-        clearAcptFile(viewKey, recId, fieldKey).then(function () {
+        removeAcptFile(viewKey, recId, fieldKey, title).then(function () {
           m.close();
-          refreshAcptView(viewKey);
-          toast(title + ' removed.');
         }).catch(function (err) {
           rmBtn.disabled = false;
           rmBtn.textContent = 'Remove file';
@@ -2245,7 +2314,13 @@
       // no data-edit-field. Previously this fell through to the editable
       // tile below with fk=field_2945 — the click handler only knows
       // F.bidPdf, so the pencil painted and the click did nothing.
-      if (fk !== F.bidPdf) {
+      // ⚠ Only the acceptance's OWN file fields are writable here — the
+      // signed agreement (F.agreement) as much as the bid PDF stamp. The
+      // guard used to read `fk !== F.bidPdf`, which sent a POPULATED
+      // signed agreement down this read-only branch: no pencil, no modal,
+      // no replace, no remove (2026-10-30).
+      var writable = (fk === F.agreement || fk === F.bidPdf);
+      if (!writable) {
         return '<span class="scw-acpt-doc scw-acpt-doc--ro">' +
           '<a class="scw-acpt-doc__open" target="_blank" rel="noopener" href="' +
             esc(anchor.getAttribute('href') || '') + '" title="Open ' + esc(full) +
@@ -2254,13 +2329,16 @@
           '</a>' +
         '</span>';
       }
-      // Populated: the WHOLE tile (main zone and pencil alike) opens the
-      // uploader modal, which shows the current file and takes a
-      // replacement — one behavior, no viewer/editor split.
+      // Populated: the main zone and the pencil open the uploader modal,
+      // which shows the current file, takes a replacement and carries
+      // "Remove file"; the × (destructive first, hover-revealed like the
+      // pencil) removes the file right here after a confirm — the one
+      // affordance on the tile that SAYS the file can be removed.
       return '<span class="scw-acpt-doc">' +
-        '<a class="scw-acpt-doc__open" data-edit-field="' + fk + '" href="javascript:void(0)" title="View or replace ' + esc(full) + '">' +
+        '<a class="scw-acpt-doc__open" data-edit-field="' + fk + '" href="javascript:void(0)" title="View, replace or remove ' + esc(full) + '">' +
           CHECK_SVG + '<span class="scw-acpt-doc__lbl">' + esc(label) + '</span>' +
         '</a>' +
+        '<button type="button" class="scw-acpt-doc__edit scw-acpt-doc__rm" data-remove-field="' + fk + '" title="Remove ' + esc(full) + '">' + X_SVG + '</button>' +
         '<button type="button" class="scw-acpt-doc__edit" data-edit-field="' + fk + '" title="' + esc(editTitle) + '">' + PENCIL_SVG + '</button>' +
       '</span>';
     }
@@ -2542,9 +2620,34 @@
         }
       });
     }
+    // The × on a populated file tile: confirm, clear through this view,
+    // refetch. The tile greys while the PUT is in flight; a failure
+    // restores it and says why (toast — the tile has no status line).
+    var rmBtns = card.querySelectorAll('[data-remove-field]');
+    for (var rb = 0; rb < rmBtns.length; rb++) {
+      rmBtns[rb].addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        var btn   = this;
+        var fk    = btn.getAttribute('data-remove-field');
+        var isAgr = fk === F.agreement;
+        var what  = isAgr ? 'Signed agreement' : 'Bid basis PDF';
+        if (!confirmRemoveFile(anchorName(isAgr ? fileA : bidPdfA))) return;
+        var tile = btn.parentNode;
+        btn.disabled = true;
+        if (tile) tile.classList.add('is-removing');
+        removeAcptFile(viewKey, recId, fk, what).catch(function (err) {
+          btn.disabled = false;
+          if (tile) tile.classList.remove('is-removing');
+          toast('Could not remove the ' + what.toLowerCase() + ' — ' +
+            ((err && err.message) || 'save failed'), true);
+        });
+      });
+    }
     return { el: card, isCo: isCo, amount: amt ? amt.amount : null,
              source: amt ? amt.source : '', billed: billed,
-             sowKey: sowRef.id || sowRef.token, survey: svyCost };
+             sowKey: sowRef.id || sowRef.token, survey: svyCost,
+             accepted: isAcceptedRow(row) };
   }
 
   /** SUB VARIANT — one read-only row per acceptance: the bid we're paying
@@ -2702,7 +2805,7 @@
       });
     }
     return { el: el, isCo: isCoRow, amount: amt ? amt.amount : null,
-             source: amt ? amt.source : '' };
+             source: amt ? amt.source : '', accepted: isAcceptedRow(row) };
   }
 
   /** Running tally for the sub: what the scope started at, what the change
@@ -2720,56 +2823,101 @@
    *  the sub is entitled to see: its own running total. No equipment, no
    *  billed-to-client, no survey cost, no margin — the ops-only figures
    *  are absent in content, not in position. */
-  function buildProjectMoney(entries, forSub) {
-    var eq = null, inst = null, sub = null, svy = null;
-    var billedRows = 0, derived = false;
+  /** Σ over a set of rows: billed equipment / install, the sub's bills
+   *  (with provenance), the survey cost ONCE PER SOW — two acceptances
+   *  against the same SOW (a re-issue, say) share its one survey, and
+   *  counting it twice would invent cost and understate the rate. */
+  function sumEntries(entries) {
+    var s = { eq: null, inst: null, sub: null, svy: null, billedRows: 0, derived: false };
     var seenSow = Object.create(null);
     for (var i = 0; i < entries.length; i++) {
       var e = entries[i], b = e.billed;
       if (b) {
-        billedRows++;
-        if (b.equip   != null) eq   = (eq   == null ? 0 : eq)   + b.equip;
-        if (b.install != null) inst = (inst == null ? 0 : inst) + b.install;
+        s.billedRows++;
+        if (b.equip   != null) s.eq   = (s.eq   == null ? 0 : s.eq)   + b.equip;
+        if (b.install != null) s.inst = (s.inst == null ? 0 : s.inst) + b.install;
       }
       if (e.amount != null) {
-        sub = (sub == null ? 0 : sub) + e.amount;
-        if (e.source === 'derived') derived = true;
+        s.sub = (s.sub == null ? 0 : s.sub) + e.amount;
+        if (e.source === 'derived') s.derived = true;
       }
-      // ONCE PER SOW. Two acceptances against the same SOW (a re-issue,
-      // say) share its one survey — counting it twice would invent cost
-      // and understate the project rate.
       if (e.survey != null && e.sowKey && !seenSow[e.sowKey]) {
         seenSow[e.sowKey] = 1;
-        svy = (svy == null ? 0 : svy) + e.survey;
+        s.svy = (s.svy == null ? 0 : s.svy) + e.survey;
       }
     }
+    return s;
+  }
+  /** One footer band on the rows' grid: caption (+ a quiet note and the
+   *  base / CO split) in the identity cell, the two money columns. */
+  function footBand(cls, cap, note, s, split, forSub) {
+    var el = document.createElement('div');
+    el.className = 'scw-acpt-foot' + (cls ? ' ' + cls : '');
+    el.innerHTML =
+      '<span class="scw-acpt-id">' +
+        '<span class="scw-acpt-foot__cap">' + esc(cap) + '</span>' +
+        (note ? '<span class="scw-acpt-foot__note">' + esc(note) + '</span>' : '') +
+        split +
+      '</span>' +
+      (forSub ? equipCell('') : clientStat(s.eq, s.inst, false)) +
+      (forSub
+        ? '<span class="scw-acpt-col scw-acpt-col--labor">' +
+            (s.sub == null ? '' : line(esc(money(s.sub)), 'your total' +
+              (s.derived ? ' <span class="scw-acpt-line__src" title="' +
+                esc(DERIVED_NOTE) + '">(line items)</span>' : ''))) +
+          '</span>'
+        : laborStat(s.inst, s.sub == null ? null : { amount: s.sub,
+            source: s.derived ? 'derived' : 'quoted' }, s.svy));
+    return el;
+  }
+  /** What is still waiting, as the note on the pending band — the
+   *  rollup pill's wording, so the header and the footer agree. */
+  function pendingNote(pend) {
+    var coN = 0;
+    for (var i = 0; i < pend.length; i++) if (pend[i].isCo) coN++;
+    if (pend.length === 1) {
+      return coN ? '1 change order awaiting signature' : '1 agreement awaiting signature';
+    }
+    return pend.length + ' awaiting signature' +
+      (coN ? ' \u00b7 ' + coN + (coN > 1 ? ' are change orders' : ' is a change order') : '');
+  }
+  /** The project footer sums ONLY the accepted rows — signed, or approved
+   *  on a no-signature path (isAcceptedRow); whatever is still unsigned is
+   *  tallied in its own quieter band underneath, NOT YET ACCEPTED, so the
+   *  headline never counts money the client has not agreed to (2026-10-30:
+   *  an unsigned CO's $3,231 rode the project's "billed to client"). A row
+   *  with no `accepted` flag counts as accepted. */
+  function buildProjectMoney(entries, forSub) {
+    var acc = [], pend = [], i;
+    for (i = 0; i < entries.length; i++) {
+      (entries[i].accepted === false ? pend : acc).push(entries[i]);
+    }
+    var ps = sumEntries(pend);
+    var pendBand = (pend.length && (ps.billedRows || ps.sub != null))
+      ? footBand('scw-acpt-foot--pending', 'Not yet accepted', pendingNote(pend), ps,
+                 splitLine(pend, forSub), forSub)
+      : null;
+    var s = sumEntries(acc);
     // The footer earns its place when it SUMS something — two or more
     // billed rows — or when there's a base-vs-CO split to explain. A view
     // with no billed columns still has the split, which is the whole
-    // footer in that case.
-    var split = splitLine(entries, forSub);
-    // On the sub card the split line IS the footer's reason to exist (it
-    // never has a billed column to sum), so a lone base row gets nothing —
-    // its own row already says the total.
-    if (billedRows < 2 && !split) return null;
-    var el = document.createElement('div');
-    el.className = 'scw-acpt-foot';
-    el.innerHTML =
-      '<span class="scw-acpt-id">' +
-        '<span class="scw-acpt-foot__cap">' +
-          (billedRows < 2 ? 'Project total' : 'Project') + '</span>' +
-        split +
-      '</span>' +
-      (forSub ? equipCell('') : clientStat(eq, inst, false)) +
-      (forSub
-        ? '<span class="scw-acpt-col scw-acpt-col--labor">' +
-            (sub == null ? '' : line(esc(money(sub)), 'your total' +
-              (derived ? ' <span class="scw-acpt-line__src" title="' +
-                esc(DERIVED_NOTE) + '">(line items)</span>' : ''))) +
-          '</span>'
-        : laborStat(inst, sub == null ? null : { amount: sub,
-            source: derived ? 'derived' : 'quoted' }, svy));
-    return el;
+    // footer in that case. On the sub card the split line IS the footer's
+    // reason to exist (it never has a billed column to sum), so a lone
+    // base row gets nothing — its own row already says the total. With a
+    // pending band underneath, the accepted total renders beside it so
+    // the two can be read against each other.
+    var split = splitLine(acc, forSub);
+    var main = (acc.length && (s.billedRows >= 2 || split || pendBand))
+      ? footBand('', s.billedRows < 2 && !pendBand ? 'Project total' : 'Project',
+                 pendBand ? 'accepted agreements only' : '', s, split, forSub)
+      : null;
+    if (!main) return pendBand;
+    if (!pendBand) return main;
+    var wrap = document.createElement('div');
+    wrap.className = 'scw-acpt-foots';
+    wrap.appendChild(main);
+    wrap.appendChild(pendBand);
+    return wrap;
   }
 
   /** The base-scope + change-order split, as a line under PROJECT. It
@@ -2841,13 +2989,14 @@
       '</div>';
     // Per-SOW sub-bid sums, resolved ONCE for the whole card.
     var bySow = proposedSubBidBySow();
-    var signedCount = 0, pendingCo = 0, entries = [];
+    var signedCount = 0, pendingCo = 0, noSigCount = 0, entries = [];
     var dups = dupTokensFor(VIEW, rows);
     _dupTokens = dups.byToken;
-    for (var ri = 0; ri < rows.length; ri++) {
-      if (isYes(cellText(rows[ri], F.signed))) signedCount++;
-      else if (isCoRow(VIEW, rows[ri])) pendingCo++;
-      var entry = buildSubRow(VIEW, rows[ri], bySow);
+    var ordered = orderRows(VIEW, rows);   // base scope first, then COs oldest → newest
+    for (var ri = 0; ri < ordered.length; ri++) {
+      if (isAcceptedRow(ordered[ri])) { signedCount++; if (isNoSigRow(ordered[ri])) noSigCount++; }
+      else if (isCoRow(VIEW, ordered[ri])) pendingCo++;
+      var entry = buildSubRow(VIEW, ordered[ri], bySow);
       entries.push(entry);
       card.appendChild(entry.el);
     }
@@ -2856,7 +3005,7 @@
     var foot = buildProjectMoney(entries, true);
     if (foot) card.appendChild(foot);
     viewEl.appendChild(card);
-    rollup(viewEl, rows.length - signedCount, pendingCo, dups.rows);
+    rollup(viewEl, rows.length - signedCount, pendingCo, dups.rows, noSigCount);
   }
 
   /** A change-order acceptance: the SOW number's CO suffix (SW1418CO) when
@@ -2864,6 +3013,35 @@
   function isCoRow(viewKey, row) {
     if (/\bSW\d+CO\b/i.test(cellText(row, F.proposal))) return true;
     try { return isCoSnapshot(readSnapshot(viewKey, row)); } catch (e) { return false; }
+  }
+  /** Row order for both variants (2026-10-30: "always show the non-CO
+   *  acceptances FIRST, followed by the COs in chronological oldest to
+   *  newest order"): the base-scope acceptances, then the change orders,
+   *  each group oldest → newest. The clock is the proposal's quote number
+   *  off the identifier ("59277492086-SW1838CO | 20261007-11977": the
+   *  publish date and a running sequence), the SOW number when a row
+   *  carries no quote (SW numbers only grow), then the grid's own order.
+   *  The attention tier used to float unsigned rows to the top; the pill
+   *  and the amber dot still say what waits — the list no longer
+   *  reshuffles under a PM who knows where each agreement sits. */
+  function chronoKey(row, order) {
+    var txt = cellText(row, F.proposal);
+    var q  = txt.match(/\b(\d{8})-(\d{3,})\b/);
+    var sw = txt.match(/\bSW\s*-?\s*(\d+)/i);
+    return [q ? +q[1] : 0, q ? +q[2] : 0, sw ? +sw[1] : 0, order];
+  }
+  function orderRows(viewKey, rows) {
+    var list = [], i;
+    for (i = 0; i < rows.length; i++) {
+      list.push({ row: rows[i], co: isCoRow(viewKey, rows[i]) ? 1 : 0, key: chronoKey(rows[i], i) });
+    }
+    list.sort(function (a, b) {
+      if (a.co !== b.co) return a.co - b.co;
+      for (var k = 0; k < 4; k++) if (a.key[k] !== b.key[k]) return a.key[k] - b.key[k];
+      return 0;
+    });
+    for (i = 0; i < list.length; i++) list[i] = list[i].row;
+    return list;
   }
   /** Duplicate base acceptances: two (or more) non-CO rows for the same
    *  SOW — a rep accepted the proposal twice (accept-proposal-guard.js now
@@ -2890,7 +3068,7 @@
    *  Paperwork tile needs to know whether the base agreement or a CO is
    *  the holdup — and when the same SOW was accepted more than once.
    *  Shared by both variants. */
-  function rollup(viewEl, pending, pendingCo, dupRows) {
+  function rollup(viewEl, pending, pendingCo, dupRows, noSigCount) {
     var acc = viewEl.closest('.scw-ktl-accordion');
     if (!acc) return;
     dupRows = dupRows || 0;
@@ -2907,7 +3085,9 @@
     }
     roll.classList.toggle('scw-acpt-rollup--warn', pending > 0 || dupRows > 0);
     roll.classList.toggle('scw-acpt-rollup--ok', pending === 0 && dupRows === 0);
-    var text = 'all signed';
+    // "all signed" only when every settled row carries a signature; an
+    // approval without one reads "all accepted" (still green — nothing waits).
+    var text = noSigCount > 0 ? 'all accepted' : 'all signed';
     if (pending > 0) {
       pendingCo = pendingCo || 0;
       if (pendingCo === pending) {
@@ -2972,36 +3152,29 @@
 
     // Rebuild from scratch — a project accrues one acceptance per signed
     // agreement (base proposal + each CO). ONE card, one compact list row
-    // per record in the grid's own order, so a testing pile of 20 doesn't
-    // eat the page.
+    // per record — base scope first, then the COs oldest → newest
+    // (orderRows) — so a testing pile of 20 doesn't eat the page.
     var prior = viewEl.querySelector(':scope > .scw-acpt-card');
     if (prior) prior.remove();
 
     var rows = viewEl.querySelectorAll('tbody tr[id]');
     if (!rows.length) return;
 
-    // Triage sort: rows still needing something (unsigned agreement, or a
-    // base acceptance with neither payment nor terms approval) float to the
-    // top so a 6-12 acceptance pile on a big project self-prioritizes.
+    // Fixed order (orderRows): the base-scope acceptances first, then the
+    // change orders oldest → newest. The tally below still counts what
+    // waits (the pill + the amber dot say so); it no longer reorders.
     var entries = [];
-    var signedCount = 0, pendingCo = 0;
+    var signedCount = 0, pendingCo = 0, noSigCount = 0;
     var dups = dupTokensFor(VIEW, rows);
     _dupTokens = dups.byToken;
-    for (var ri = 0; ri < rows.length; ri++) {
-      var r = rows[ri];
-      var rSigned = isYes(cellText(r, F.signed));
-      var rPaid   = isYes(cellText(r, F.payment));
-      var rTerms  = isYes(cellText(r, F.terms));
-      var rIsCo   = isCoRow(VIEW, r);
-      var attention = !rSigned || (!rIsCo && !rTerms && !rPaid) || isDupRow(VIEW, r);
-      if (rSigned) signedCount++;
-      else if (rIsCo) pendingCo++;
-      entries.push({ row: r, attention: attention, order: ri });
+    var ordered = orderRows(VIEW, rows);
+    for (var ri = 0; ri < ordered.length; ri++) {
+      var r = ordered[ri];
+      // Settled = e-signed OR approved without a signature (isAcceptedRow).
+      if (isAcceptedRow(r)) { signedCount++; if (isNoSigRow(r)) noSigCount++; }
+      else if (isCoRow(VIEW, r)) pendingCo++;
+      entries.push({ row: r });
     }
-    entries.sort(function (a, b) {
-      if (a.attention !== b.attention) return a.attention ? -1 : 1;
-      return a.order - b.order;   // stable within each tier
-    });
 
     var card = document.createElement('div');
     card.className = 'scw-acpt-card';
@@ -3059,7 +3232,7 @@
 
     // Rollup badge in the accordion header bar — visible without
     // expanding; the attention attribute feeds the deploy nav's amber dot.
-    rollup(viewEl, rows.length - signedCount, pendingCo, dups.rows);
+    rollup(viewEl, rows.length - signedCount, pendingCo, dups.rows, noSigCount);
   }
 
   if (window.SCW && typeof SCW.onViewRender === 'function') {

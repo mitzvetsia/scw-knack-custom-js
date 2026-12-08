@@ -89,6 +89,36 @@
   }
   // Every connected identifier (not just the first) — used for multi-value
   // connections like accessories, where each attached record's label matters.
+  // ── Designator (drop label: E-001, I-038, RA-E-200) ──────────────────────
+  // The label a device carries is server-computed from its drop prefix + drop
+  // number (SOW field_1950 from field_2240 + field_1951; survey field_2365
+  // from field_2361 + field_2362). Non-device rows render a product-based
+  // label there ("NVR (MDF)" / "<recordId> (<mdf>)"), so a label counts as a
+  // designator only when it is drop-shaped; otherwise the designator is
+  // composed from the prefix identifier + the number (3-digit padded, the
+  // rule the computed labels follow) when the record carries them.
+  var DROP_LABEL_RE = /^[A-Za-z]{1,6}(?:-[A-Za-z]{1,6})*-?\d{1,5}$/;
+  function designatorOfLabel(label) {
+    var s = String(label == null ? '' : label).replace(/<[^>]*>/g, ' ')
+      .replace(/\s+/g, ' ').trim();
+    return DROP_LABEL_RE.test(s) ? s : '';
+  }
+  function composeDesignator(prefix, number) {
+    var p = String(prefix == null ? '' : prefix).replace(/<[^>]*>/g, '').trim();
+    var n = String(number == null ? '' : number).replace(/[,\s]/g, '');
+    if (!p || !/^\d+$/.test(n)) return '';
+    return p + (n.length < 3 ? ('000' + n).slice(-3) : n);
+  }
+  function designatorOf(rec, labelKey, prefixKey, numberKey) {
+    return designatorOfLabel(raw(rec, labelKey)) ||
+           composeDesignator(connectionLabel(rec, prefixKey), raw(rec, numberKey));
+  }
+  // Comparison key: case-, whitespace- and zero-padding-insensitive, so
+  // "E-001" and "e-1" read as the same designator.
+  function designatorKey(d) {
+    var s = String(d == null ? '' : d).toLowerCase().replace(/\s+/g, '');
+    return s.replace(/(\d+)$/, function (m) { return String(parseInt(m, 10)); });
+  }
   function connectionLabels(rec, key) {
     var c = connectionAll(rec, key);
     var out = [];
@@ -133,6 +163,88 @@
   }
 
   // ── per-SOW pivot ────────────────────────────────────────────
+
+  // ── Change orders (CONFIG.hideChangeOrders) ──────────────────────────
+  // A change-order SOW is recognised by the CO suffix on its identifier /
+  // name ("1781CO", "SW-1781CO", "60486704913-SW1781CO") or by Type =
+  // change order (field_2952) on the next-step SOW grid (view_3918), read
+  // off its DOM the way header.js sowTypeText does.
+  var CO_LABEL_RE = /\bSW-?\d+\s*CO\b|^\s*\d{2,6}\s*CO(?:\s*$|\s*[-–—:·(])/i;
+  function coLabel(txt) { return CO_LABEL_RE.test(stripHtml(txt)); }
+  function coIdsFromGrid() {
+    var set = Object.create(null);
+    try {
+      var cfg = window.SCW.bidReview && window.SCW.bidReview.CONFIG;
+      var viewKey = (cfg && cfg.nextStepViewKey) || 'view_3918';
+      var fld = (cfg && cfg.sowTypeField) || 'field_2952';
+      var view = document.getElementById(viewKey);
+      var rows = view ? view.querySelectorAll('tbody tr[id]') : [];
+      for (var i = 0; i < rows.length; i++) {
+        var td = rows[i].querySelector('td.' + fld + ', td[data-field-key="' + fld + '"]');
+        if (td && /change\s*order/i.test(stripHtml(td.textContent))) set[rows[i].id] = true;
+      }
+    } catch (e) { /* no grid */ }
+    return set;
+  }
+  var _coSowIds = Object.create(null);
+  /** Is this SOW ref ({id, identifier} / {id, name}) a change order? */
+  function isChangeOrderSow(ref, coIds) {
+    if (!ref) return false;
+    if (coLabel(ref.identifier) || coLabel(ref.name)) return true;
+    var set = coIds || _coSowIds;
+    return !!(ref.id && set && set[ref.id]);
+  }
+  function hidesChangeOrders() { return !!(ns.CONFIG && ns.CONFIG.hideChangeOrders); }
+  /** Drop change orders from the raw inputs: CO SOW ids are collected (grid
+   *  Type + identifier suffix over every SOW ref), then every SOW line item
+   *  and bid record whose SOW membership is non-empty and ALL change orders
+   *  goes. An item / record on a base SOW as well stays; one on no SOW stays
+   *  (it is the removed / orphan machinery's business). */
+  function dropChangeOrders(records, sowItems) {
+    var SFK = ns.CONFIG.sowItemFieldKeys || {};
+    var coIds = coIdsFromGrid();
+    function note(refs) {
+      for (var i = 0; i < refs.length; i++) {
+        if (refs[i] && refs[i].id && coLabel(refs[i].identifier)) coIds[refs[i].id] = true;
+      }
+    }
+    var i;
+    for (i = 0; i < records.length; i++)  note(connectionAll(records[i], FK.sow));
+    for (i = 0; i < sowItems.length; i++) note(connectionAll(sowItems[i], SFK.sow));
+    function allCo(ids) {
+      if (!ids.length) return false;
+      for (var k = 0; k < ids.length; k++) if (!coIds[ids[k]]) return false;
+      return true;
+    }
+    var itemSows = Object.create(null);
+    var keptItems = [], dropped = 0;
+    for (i = 0; i < sowItems.length; i++) {
+      var it = sowItems[i];
+      if (!it || !it.id) continue;
+      var sids = connectionAll(it, SFK.sow).map(function (r) { return r && r.id; }).filter(Boolean);
+      itemSows[it.id] = sids;
+      if (allCo(sids)) { dropped++; continue; }
+      keptItems.push(it);
+    }
+    var keptRecords = [], droppedRecs = 0;
+    for (i = 0; i < records.length; i++) {
+      var rec = records[i];
+      if (!rec) continue;
+      var ids = connectionAll(rec, FK.sow).map(function (r) { return r && r.id; }).filter(Boolean);
+      var rel = connectionAll(rec, FK.relatedSowItem);
+      for (var r2 = 0; r2 < rel.length; r2++) {
+        var more = rel[r2] && itemSows[rel[r2].id];
+        if (more) ids = ids.concat(more);
+      }
+      if (allCo(ids)) { droppedRecs++; continue; }
+      keptRecords.push(rec);
+    }
+    _coSowIds = coIds;
+    if (ns.CONFIG.debug && (dropped || droppedRecs)) {
+      try { console.log('[scw-br-v2] change orders hidden:', dropped, 'line items,', droppedRecs, 'bid records'); } catch (e) {}
+    }
+    return { records: keptRecords, sowItems: keptItems, coIds: coIds };
+  }
 
   function extractSows(records) {
     var seen = Object.create(null);
@@ -283,6 +395,99 @@
     return out;
   }
 
+  // A bid cell's money for its bid's TOTAL: the primary bid line's labor plus
+  // every stacked extra (cell.dupes) — a second bid line item on the same bid
+  // pointing at the same SOW item is still a line of that bid, priced on the
+  // bid document, so the column total and "matches the SOW" must count it
+  // (2026-11-12: bid 413 read $40,025 "matches the SOW" while its document
+  // totals $40,160 — a second $135 switch stacked on the SOW item). The cell
+  // itself still shows the primary's numbers; the extras show beneath it.
+  function cellLaborTotal(cell) {
+    if (!cell) return 0;
+    var t = Number(cell.labor) || 0;
+    if (cell.dupes) {
+      for (var i = 0; i < cell.dupes.length; i++) {
+        t += (cell.dupes[i] && Number(cell.dupes[i].labor)) || 0;
+      }
+    }
+    return t;
+  }
+
+  // ── Orphaned SCW-provided accessory lines (2026-12-03, Darke Metals) ──
+  // A bid's accessory line follows its SOW accessory line only through the
+  // survey item's field_2404. Delete that SOW line (a mount swapped for
+  // another, a camera's default bracket dropped after a model change) and
+  // Knack empties field_2404: the bid line stays on the bid, $0, Require Sub
+  // Bid No, and used to render as its own "Not on any SOW" row — 15 of them
+  // on one bid. Such a line still names its device (REL_parent field_2416),
+  // so it folds under that device's row instead: listed in the device's bid
+  // cell, counted in a bar above the grid, with one "Take off the bid"
+  // action (bid-orphan-cleanup.js → Make 06.09). Only lines that are on no
+  // SOW (otherKind 'bid-only'), carry no labor on any bid, say Require Sub
+  // Bid = No, and whose parent is a row of this grid fold; everything else
+  // stays the row it was. Columns the basis filter hides are skipped.
+  function isNoFlag(v) {
+    if (v === false) return true;
+    if (v == null) return false;
+    return /^(no|false)$/i.test(String(v).replace(/<[^>]*>/g, '').trim());
+  }
+  function foldOrphanAccessories(candidates, allRows, hiddenPkg) {
+    var byCell = Object.create(null);
+    function index(row) {
+      if (!row) return;
+      if (row.id && !byCell[row.id]) byCell[row.id] = row;
+      var cells = row.cellsByPackage || {};
+      for (var p in cells) {
+        var c = cells[p];
+        if (!c) continue;
+        if (c.id && !byCell[c.id]) byCell[c.id] = row;
+        if (c.dupes) for (var d = 0; d < c.dupes.length; d++) {
+          if (c.dupes[d] && c.dupes[d].id && !byCell[c.dupes[d].id]) byCell[c.dupes[d].id] = row;
+        }
+      }
+    }
+    for (var i = 0; i < allRows.length; i++) index(allRows[i]);
+    var kept = [], byPkg = Object.create(null), count = 0;
+    for (var j = 0; j < candidates.length; j++) {
+      var r = candidates[j];
+      var parent = (r && r.otherKind === 'bid-only' && r.bidParentId) ? byCell[r.bidParentId] : null;
+      var pids = Object.keys((r && r.cellsByPackage) || {}).filter(function (pk) {
+        return !(hiddenPkg && hiddenPkg[pk]);
+      });
+      var priced = false;
+      for (var q = 0; q < pids.length; q++) {
+        var pc = r.cellsByPackage[pids[q]];
+        if (cellLaborTotal(pc) > 0 || (Number(pc && pc.rate) || 0) > 0) { priced = true; break; }
+      }
+      if (!parent || parent === r || parent.orphanFolded || !pids.length || priced ||
+          !isNoFlag(r.requireSubBid)) {
+        kept.push(r);
+        continue;
+      }
+      r.orphanFolded = true;
+      parent.orphanAcc = parent.orphanAcc || Object.create(null);
+      for (var k = 0; k < pids.length; k++) {
+        var cell = r.cellsByPackage[pids[k]];
+        var entry = {
+          id:          cell.id,
+          rowId:       r.id,
+          label:       r.displayLabel || '',
+          productName: cell.productName || r.productName || '',
+          qty:         cell.qty,
+          parentLabel: parent.displayLabel || '',
+          parentRowId: parent.id,
+          // The sub's survey note: a line with one is kept (off the bid,
+          // detached, SCW note) instead of deleted — Make 06.09's rule.
+          notes:       String(cell.notes == null ? '' : cell.notes).trim()
+        };
+        (parent.orphanAcc[pids[k]] = parent.orphanAcc[pids[k]] || []).push(entry);
+        (byPkg[pids[k]] = byPkg[pids[k]] || []).push(entry);
+      }
+      count++;
+    }
+    return { kept: kept, byPkg: byPkg, count: count };
+  }
+
   function buildRow(meta, cellRecords, sowItemId) {
     var cellsByPackage = Object.create(null);
     for (var i = 0; i < cellRecords.length; i++) {
@@ -323,6 +528,12 @@
           // Bid record's own display label (field_2365) — diffed against the
           // SOW line item's authoritative label so drift is visible per cell.
           label:        raw(rec, FK.displayLabel),
+          // The bid line's designator (E-001 …): its label when drop-shaped,
+          // else composed from its own prefix + number (field_2361/2362).
+          // Shown on every bid cell and diffed against the SOW item's.
+          designator:   designatorOf(rec, FK.displayLabel, FK.dropPrefix, FK.dropNumber),
+          dropPrefix:   connectionLabel(rec, FK.dropPrefix),
+          dropNumber:   raw(rec, FK.dropNumber),
           productName:  raw(rec, FK.productName),
           qty:          num(rec, FK.qty),
           rate:         num(rec, FK.rate),
@@ -354,6 +565,10 @@
       // the first related line item for off-SOW / no-context callers.
       sowItem:      (sowItemId != null) ? sowItemId : connectionId(meta, FK.relatedSowItem),
       parentId:     connectionId(meta, 'field_2464'),
+      // The BID line's own parent (survey item REL_parent field_2416, view_3680).
+      // Read for the orphaned-accessory fold below: a bid line whose SOW line
+      // was deleted still names its device here.
+      bidParentId:  connectionId(meta, 'field_2416'),
       requireSubBidSow: raw(meta, 'field_2479'),
       displayLabel: raw(meta, FK.displayLabel),
       productName:  raw(meta, FK.productName),
@@ -491,17 +706,31 @@
   // No-MDF rows are routed to a synthetic L1 by proposal-bucket text, just
   // like the device worksheet (groups.js): "service" → Project Wide
   // Services, "assumption" → Project Wide Assumptions, else Unassigned.
+  // Licenses (LICENSE_BUCKET_ID / a bucket named "License…") get their own
+  // "Licenses" L1 whatever the record's MDF/IDF says — a license is not
+  // installed anywhere — last of all, as on the worksheet (2026-10-13:
+  // view_3921 no longer filters the License bucket out).
+  var LICENSE_BUCKET_ID = '645554dce6f3a60028362a6a';
+  var LICENSE_L1        = 'Licenses';
+  function isLicenseRow(row) {
+    if (!row) return false;
+    if (row.proposalBucketId === LICENSE_BUCKET_ID) return true;
+    return /^\s*licen[cs]e/i.test(String(row.proposalBucket || ''));
+  }
   function syntheticL1ForBucket(bucketLabel) {
     var lc = String(bucketLabel || '').toLowerCase();
+    if (/^\s*licen[cs]e/.test(lc))       return LICENSE_L1;
     if (lc.indexOf('service') !== -1)    return 'Project Wide Services';
     if (lc.indexOf('assumption') !== -1) return 'Project Wide Assumptions';
     return 'Unassigned';
   }
-  // Sort rank: real MDF/IDF first (alpha), then the synthetic groups last.
+  // Sort rank: real MDF/IDF first (alpha), then the synthetic groups last,
+  // licenses after everything.
   function l1Rank(label) {
     if (label === 'Project Wide Services')    return 1;
     if (label === 'Project Wide Assumptions') return 2;
     if (label === 'Unassigned')               return 3;
+    if (label === LICENSE_L1)                 return 4;
     return 0;
   }
 
@@ -516,7 +745,10 @@
     var mdfMap = Object.create(null);
     var removedMap = Object.create(null);
     var mdfOrder = [];
-    function keyOf(r) { return r.mdfIdf || syntheticL1ForBucket(r.proposalBucket); }
+    function keyOf(r) {
+      if (isLicenseRow(r)) return LICENSE_L1;   // never under an MDF/IDF
+      return r.mdfIdf || syntheticL1ForBucket(r.proposalBucket);
+    }
     function ensure(k) {
       if (!mdfMap[k]) { mdfMap[k] = []; removedMap[k] = []; mdfOrder.push(k); }
     }
@@ -569,8 +801,14 @@
           defaultCollapsed: true
         });
       }
+      var isLicenseGroup = (mdfKey === LICENSE_L1);
       groups.push({
-        key: mdfKey, label: mdfKey, mdfIdfId: mdfIdfId,
+        key: mdfKey, label: mdfKey,
+        // The Licenses group is a bucket, not a place: no location record to
+        // manage, no survey notes / photos band, whatever MDF a license
+        // record happens to carry.
+        mdfIdfId: isLicenseGroup ? '' : mdfIdfId,
+        licenseItems: isLicenseGroup,
         level: 1, rows: weaveAccessories(mdfRows), subgroups: subgroups
       });
     }
@@ -695,7 +933,18 @@
   }
 
   function buildState(records, sowItems, bidPackages) {
+    records  = records  || [];
+    sowItems = sowItems || [];
+    var hideCo = hidesChangeOrders();
+    if (hideCo) {
+      var cof = dropChangeOrders(records, sowItems);
+      records = cof.records; sowItems = cof.sowItems;
+    } else {
+      _coSowIds = Object.create(null);
+    }
     var sows = extractSows(records);
+    // A kept (mixed) bid record can still name a change order — no grid for it.
+    if (hideCo) sows = sows.filter(function (sw) { return !isChangeOrderSow(sw); });
     // Also surface SOWs reachable through the SOW line items (view_3921): a bid
     // record's own field_2154 can be empty while its related line item IS on a
     // SOW (the line item is authoritative — same rule groupBySow uses). Without
@@ -712,6 +961,7 @@
           var id = conns[c] && conns[c].id;
           if (!id || seen[id]) continue;
           seen[id] = true;
+          if (hideCo && isChangeOrderSow(conns[c])) continue;
           sows.push({ id: id, name: stripHtml(conns[c].identifier || ('SOW ' + sows.length)) });
         }
       }
@@ -944,7 +1194,16 @@
         installFee:  num(s, SFK.installFee),
         equipmentTotal: num(s, SFK.equipmentTotal),
         laborDesc:   rawHtml(s, SFK.laborDesc),
+        // The product's catalog description (stored copy, field_1962) — the
+        // SOW cell shows it under the product name on service rows when the
+        // view serves the column (productized services, 2026-10-23).
+        productDesc: SFK.productDesc ? rawHtml(s, SFK.productDesc) : '',
         displayLabel: raw(s, SFK.displayLabel),
+        // The SOW line item's designator — field_1950 when drop-shaped, else
+        // composed from its prefix + number (field_2240 / field_1951).
+        designator:  designatorOf(s, SFK.displayLabel, SFK.dropPrefix, SFK.dropNumber),
+        dropPrefix:  connectionLabel(s, SFK.dropPrefix),
+        dropNumber:  raw(s, SFK.dropNumber),
         surveyNotes: raw(s, SFK.notes),
         scwNotes:    raw(s, SFK.scwNotes),
         // Attached accessories (field_2207, "REL_Accessories" — the parent's
@@ -959,6 +1218,7 @@
         mdfIdf:      connectionLabel(s, SFK.mdfIdf),
         mdfIdfId:    connectionId(s, SFK.mdfIdf),
         proposalBucket: connectionLabel(s, SFK.proposalBucket),
+        proposalBucketId: connectionId(s, SFK.proposalBucket),
         // Connection topology for the comparison cells. An NVR/switch has
         // connDevice (field_1957) populated (its cameras); a camera/reader
         // has connTo (field_2197) populated (its NVR) — the cell renders
@@ -1337,6 +1597,7 @@
           // SOW line item so a no-MDF item lands in the bucket the worksheet
           // shows, not the bid record's copy.
           rows[r].proposalBucket = sidx.proposalBucket || '';
+          if (sidx.proposalBucketId) rows[r].proposalBucketId = sidx.proposalBucketId;
         }
         if (sidx && sidx.sowIds && !sidx.sowIds[sow.id]) rows[r].offSow = true;
       }
@@ -1368,12 +1629,15 @@
           otherRecs.push(orec);
         }
       }
-      // "Other items" split into TWO kinds, treated differently:
-      //   • on-another-SOW — the bid item HAS a SOW line item, it just
-      //     belongs to a different SOW. Informational (cut-out, shows
-      //     which SOW it's on).
-      //   • bid-only — added to the bid with NO corresponding SOW item
-      //     anywhere. Actionable: the SOW cell offers "+ Add to SOW".
+      // "Other items" — bid lines whose line item is NOT on this SOW. Two
+      // kinds, BOTH rendered as grid rows with the same two actions (Remove
+      // from bid · + Add to this SOW); only the copy and the add WRITE differ:
+      //   • other-sow — the bid item HAS a SOW line item, on a different
+      //     SOW. addMode 'union': "+ Add to this SOW (also)" PUTs field_2154
+      //     on that existing item as a union (sow-item-tray.js addToSow).
+      //   • bid-only — NO corresponding SOW item anywhere (or not loaded).
+      //     addMode 'create': "+ Add to this SOW" is the row_add_to_sow CR
+      //     (Make creates the line item and re-points the bid record).
       var builtOther = otherRecs.length ? buildRowsForSow(otherRecs) : [];
       var otherSowRows = [], bidOnlyRows = [];
       for (var orw = 0; orw < builtOther.length; orw++) {
@@ -1406,8 +1670,12 @@
         var otherSowIds = (oIdx && oIdx.sowIds)
           ? Object.keys(oIdx.sowIds).filter(function (id) { return id !== sow.id; })
           : [];
+        // Either kind: the SOW cell renders the empty shape and offers the
+        // two remedies (card.js buildSowCell keys off needsSow).
+        orr.needsSow = true;
         if (otherSowIds.length) {
           orr.otherKind = 'other-sow';
+          orr.addMode   = 'union';    // the existing line item gains this SOW
           // Names of the OTHER SOW(s) this item belongs to, for display.
           orr.otherSowNames = otherSowIds
             .map(function (id) { return sowNameById[id] || ''; })
@@ -1415,7 +1683,7 @@
           otherSowRows.push(orr);
         } else {
           orr.otherKind = 'bid-only';
-          orr.needsSow  = true;   // → SOW cell offers "+ Add to SOW"
+          orr.addMode   = 'create';   // no line item anywhere — Make creates one
           bidOnlyRows.push(orr);
         }
       }
@@ -1431,28 +1699,35 @@
       otherSowRows        = dedupeRowsBySowItem(otherSowRows, _seenSowItem, false);
       bidOnlyRows         = dedupeRowsBySowItem(bidOnlyRows, _seenSowItem, false);
 
-      // ── Basis-filter interaction: bid-only rows with no VISIBLE cell ──
+      // Every bid line not on this SOW — other-sow AND bid-only — is a grid
+      // row (2026-10-16). Until then only the bid-only rows rendered; the
+      // other-sow rows fed the column totals and the "Items not on this SOW"
+      // tray, so a basis bid's priced line that sat on a sibling SOW had no
+      // row to act on (13 of Bid 8's lines on SOW 1105, all on 1684).
+      var notOnSowRows = otherSowRows.concat(bidOnlyRows);
+
+      // ── Basis-filter interaction: not-on-SOW rows with no VISIBLE cell ──
       // With a basis bid chosen, non-basis columns are display:none'd
-      // (basis-filter.js). A bid-only row whose EVERY cell sits on a hidden
-      // column renders as a husk — empty SOW cell plus a cutout on the
-      // displayed bid — while the bid that actually carries it is invisible.
-      // Route those into the collapsed Removed subgroup ("not on this SOW or
+      // (basis-filter.js). A row whose EVERY cell sits on a hidden column
+      // renders as a husk — empty SOW cell plus a cutout on the displayed
+      // bid — while the bid that actually carries it is invisible. Route
+      // those into the collapsed Removed subgroup ("not on this SOW or
       // displayed bid — still on another bid"). The show-all toggle and
       // basis changes trigger a rebuild (basis-filter.js rebuildGrid), so
       // the row returns to the main grid whenever its column is shown.
       var hiddenPkg = (ns.basisFilter && typeof ns.basisFilter.hiddenFor === 'function')
         ? ns.basisFilter.hiddenFor(sow.id, packages.map(function (p) { return p.id; }))
         : null;
-      if (hiddenPkg && bidOnlyRows.length) {
-        var keptBidOnly = [];
-        for (var hb = 0; hb < bidOnlyRows.length; hb++) {
-          var hbr = bidOnlyRows[hb];
+      if (hiddenPkg && notOnSowRows.length) {
+        var keptNotOnSow = [];
+        for (var hb = 0; hb < notOnSowRows.length; hb++) {
+          var hbr = notOnSowRows[hb];
           var hbPids = Object.keys(hbr.cellsByPackage || {});
           var hbVisible = !hbPids.length;   // no cells at all → not a husk, keep
           for (var hv = 0; hv < hbPids.length; hv++) {
             if (!hiddenPkg[hbPids[hv]]) { hbVisible = true; break; }
           }
-          if (hbVisible) { keptBidOnly.push(hbr); continue; }
+          if (hbVisible) { keptNotOnSow.push(hbr); continue; }
           hbr.removed       = true;
           hbr.hiddenBidOnly = true;
           hbr.hasBidRecord  = true;
@@ -1470,10 +1745,13 @@
           }
           removedRowsGrid.push(hbr);
         }
-        bidOnlyRows = keptBidOnly;
+        notOnSowRows = keptNotOnSow;
       }
 
-      var otherRows = otherSowRows.concat(bidOnlyRows);
+      var foldOut = foldOrphanAccessories(notOnSowRows, rows.concat(notOnSowRows), hiddenPkg);
+      notOnSowRows = foldOut.kept;
+
+      var otherRows = notOnSowRows;
 
       // Rows used for totals/grid include the "other" items; rendering
       // keeps them in dedicated bottom groups so the matched grid is
@@ -1482,12 +1760,16 @@
 
       // ── Column totals + SOW match delta ────────────────────────
       // SOW sub-bid total = Σ SOW-item fee; install = Σ install fee, both
-      // excluding offSow rows. Each bid column total = Σ cell labor
+      // excluding offSow rows. Each bid column total = Σ cell labor (cellLaborTotal: the
+      // primary bid line plus any stacked 2nd bid line on the same SOW item)
       // across ALL rows (matched + other). A bid "matches" within a penny.
+      // Licenses are excluded from both: a sub never prices a license and
+      // nothing is installed, so a license fee would only ever put the SOW
+      // "off" every bid by its own amount.
       var sowSub = 0, sowInstall = 0;
       for (var sr = 0; sr < allRows.length; sr++) {
         var sdat = allRows[sr].sowItemData;
-        if (sdat && !allRows[sr].offSow) {
+        if (sdat && !allRows[sr].offSow && !isLicenseRow(allRows[sr])) {
           sowSub     += sdat.fee || 0;
         }
       }
@@ -1503,7 +1785,7 @@
       // the moment an accessory carried a fee.
       for (var itKey in sowItemIndex) {
         var itIdx = sowItemIndex[itKey];
-        if (itIdx && itIdx.sowIds && itIdx.sowIds[sow.id]) {
+        if (itIdx && itIdx.sowIds && itIdx.sowIds[sow.id] && !isLicenseRow(itIdx)) {
           sowInstall += itIdx.installFee || 0;
         }
       }
@@ -1512,7 +1794,7 @@
         for (var pr = 0; pr < allRows.length; pr++) {
           var cpkg = allRows[pr].cellsByPackage[packages[pi].id];
           if (cpkg) {
-            pkgTotal += cpkg.labor || 0;
+            pkgTotal += cellLaborTotal(cpkg);
             if (!allRows[pr].offSow) onSowCount++;
           }
         }
@@ -1546,38 +1828,31 @@
         if (isChildOnlyAccessory(frow)) continue;
         displayRows.push(frow);
       }
-      // Bid-only items (on these bids, no SOW item yet) render INSIDE the
+      // Bid lines not on this SOW (bid-only AND other-sow) render INSIDE the
       // MDF/IDF group their bid record's field_2375 matches — or a synthetic
-      // Unassigned / Project Wide group when they have no location — rather
-      // than being pulled out into a separate "On Bid — not on SOW" block.
-      // They keep offSow/needsSow so the SOW cell still cuts out and offers
-      // "+ Add to SOW"; they just sit in context with the matched rows.
-      // Removed rows are bucketed into their MDF/IDF L1 as a collapsed
-      // "Removed" subgroup (groupRows handles it) — no longer a single
-      // pile pinned to the top.
+      // Unassigned / Project Wide group when they have no location — in
+      // context with the matched rows, never in a separate block. They keep
+      // offSow/needsSow so the SOW cell renders the empty shape ("Not on this
+      // SOW. On 1684." / "Not on any SOW.") with Remove from bid · + Add to
+      // this SOW (card.js buildSowCell). Removed rows are bucketed into their
+      // MDF/IDF L1 as a collapsed "Removed" subgroup (groupRows handles it).
+      //
+      // RULE (2026-10-16): with a basis bid chosen, EVERY basis-bid line whose
+      // line item is not on this SOW gets a row here, whether that line item
+      // lives on another SOW or on none. The earlier "On these bids — belong
+      // to another SOW" block had been dropped as a contradiction and its rows
+      // moved to the tray (sow-item-tray.js) — which left the sub's priced
+      // lines with no row at all on the SOW being reviewed. The row passes no
+      // judgment on which SOW the item belongs to: it is a line the sub
+      // priced on this bid, and the two actions are the two honest remedies.
+      // Nothing here is gated on the bid package's field_2387. The tray keeps
+      // only the items NOT on this section's bid. Accepted consequence: a bid
+      // assigned to two SOWs shows each of its lines on both grids — matched
+      // on the owner, "Not on this SOW" on the other.
       var groups = groupRows(
-        bidOnlyRows.length ? displayRows.concat(bidOnlyRows) : displayRows,
+        notOnSowRows.length ? displayRows.concat(notOnSowRows) : displayRows,
         removedRowsGrid
       );
-      // NOTE: there is deliberately NO "On these bids — belong to another SOW"
-      // group any more.
-      //
-      // It put rows for line items that are NOT on this SOW into this SOW's
-      // grid, and every framing of that was wrong somewhere. With no basis
-      // picked the bid columns are hidden, so "On these bids" sat beside no
-      // bids at all; and the row itself belongs to a different SOW, so the
-      // grid was asserting two things the page was visibly contradicting.
-      // Gating it on the bid columns being visible only fixed half of that —
-      // the row still didn't belong to this SOW.
-      //
-      // Items not on this SOW now live in the collapsed tray below the grid
-      // (sow-item-tray.js), which is built for exactly this: grouped by the
-      // SOW they DO belong to, badged when they're on this section's bid, and
-      // offering "+ Add to this SOW". The bid record itself still renders in
-      // full in the grid of the SOW it actually belongs to.
-      //
-      // otherSowRows is still computed above — it feeds `otherRows` for the
-      // column totals, which must keep counting the sub's priced lines.
 
       sowGrids.push({
         sowId:    sow.id,
@@ -1585,7 +1860,9 @@
         packages: packages,
         sowTotals: { subBid: sowSub, install: sowInstall },
         rows:     allRows,
-        groups:   groups
+        groups:   groups,
+        // { pkgId: [entry] } — the folded orphaned accessory lines (above).
+        orphanAccessories: foldOut.byPkg
       });
       } catch (eGrid) {
         try {
@@ -1713,14 +1990,19 @@
     // Cabling diffs anchor on the BID carrying a value (incl. 0), so a bid that
     // simply didn't capture conduit/drop (blank) doesn't flag every row against
     // a spec that has one. Booleans flag on any true≠false delta.
-    // Designator drift — the bid record's copy of the display label
-    // (field_2365, cell.label) vs the SOW line item's authoritative label
-    // (field_1950, swapped onto row.displayLabel by buildState). Both
-    // sides must carry a label — a missing one is data lag, not a change.
-    var sowLblD = norm(row.displayLabel), bidLblD = norm(cell.label);
+    // Designator drift — the bid line's designator (field_2365 when drop-
+    // shaped, else its prefix + number) vs the SOW line item's (field_1950,
+    // else field_2240 + field_1951), compared case- and padding-insensitive.
+    // ANY discrepancy flags, a one-sided designator included: a matched bid
+    // line is seeded with the SOW's prefix + number, so a bid that lost its
+    // designator (or carries one the SOW lacks) is a real difference, not
+    // data lag. Only with the SOW item loaded — nothing to compare otherwise.
+    var sowDesK = row.sowItemData ? designatorKey(row.sowItemData.designator) : '';
+    var bidDesK = designatorKey(cell.designator);
+    var desDiff = (!!row.sowItemData && (sowDesK || bidDesK)) ? (sowDesK !== bidDesK) : false;
 
     var m = {
-      designator: (sowLblD && bidLblD) ? sowLblD !== bidLblD : false,
+      designator: desDiff,
       product:    productDiff,
       laborDesc:  wseq(sowDesc) !== wseq(cell.laborDesc),
       // Anchor qty on the SOW side carrying a value (mirrors the conn anchors)
@@ -1753,9 +2035,21 @@
 
   ns.transform = {
     NO_SOW:           NO_SOW,
+    isChangeOrderSow: isChangeOrderSow,
+    hidesChangeOrders: hidesChangeOrders,
+    dropChangeOrders: dropChangeOrders,
+    LICENSE_BUCKET_ID: LICENSE_BUCKET_ID,
+    LICENSE_L1:       LICENSE_L1,
+    isLicenseRow:     isLicenseRow,
+    cellLaborTotal:   cellLaborTotal,
+    _foldOrphanAccessories: foldOrphanAccessories,
     buildState:       buildState,
     groupRows:        groupRows,
     getMismatches:    getMismatches,
+    designatorOf:     designatorOf,
+    designatorOfLabel: designatorOfLabel,
+    composeDesignator: composeDesignator,
+    designatorKey:    designatorKey,
     stripHtml:        stripHtml,
     raw:              raw,
     rawHtml:          rawHtml,

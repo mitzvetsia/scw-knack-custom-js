@@ -8,6 +8,13 @@ if (typeof window.SCW.init !== 'function') {
 }
 window.SCW.CONFIG = window.SCW.CONFIG || {
   VERSION: "dev",
+  // Client sign-off on photos (DOC_photos field_2860 QA_client sign off) is a
+  // future-state idea: clients QA-ing photos as well as SCW. OFF (2026-11-19,
+  // Lee: "What is this from the Deployment page?"): the stored value is ignored
+  // everywhere in the bundle — no "Client signoff" chips in the photo QA window,
+  // no "Client pending" chit, a photo is complete on SCW's Pass alone, and the
+  // field is never written. true = the pre-11-19 behaviour.
+  PHOTO_CLIENT_SIGNOFF: false,
   MAKE_PHOTO_MOVE_WEBHOOK: "https://hook.us1.make.com/7oetygbj2g2hu5fspgtt5kcydjojid81",
   // Fires when a user clicks an empty *required* photo card and picks a
   // file. The browser reads the file as base64 and POSTs to this hook.
@@ -69,20 +76,34 @@ window.SCW.CONFIG = window.SCW.CONFIG || {
   //   Response body: { success: true,  newSowId: "<hex>", newSowUrl: "<full URL>" }
   //             or:  { success: false, error: "<message>" }
   MAKE_DUPLICATE_SOW_WEBHOOK: "https://hook.us1.make.com/ysbsl1qw19vdhc6f3hpk8barcfk79puu",
-  // Fires on "Import Unique Items" click in view_3869 (per-row OR the
-  // bulk bar above the grid). Expects:
+  // Fires from the alternative-SOWs grid (view_3869) on the SOW page —
+  // per-row "Add (N) unique items" / "Delete SW-x", or the bar's "Add unique
+  // items from other SOWs" / "Consolidate K SOWs into this one"
+  // (import-unique-items-btn.js). Two intents:
+  //   share        — link uniqueItemIds onto the receiving SOW (append its id
+  //                  to each item's field_2154, a multi-connection). The
+  //                  source SOWs KEEP the items: one record on both SOWs.
+  //                  deleteSourceIds is [].
+  //   consolidate  — link EVERY unique item, then DELETE deleteSourceIds (==
+  //                  sourceRecordIds). Knack drops a deleted record's
+  //                  connections, so the items end up on the receiving SOW
+  //                  only. The client offers this ONLY when no source SOW
+  //                  has field_2706 (Survey Requested?) = Yes, and never
+  //                  includes a change-order SOW (field_2952). In bulk mode
+  //                  sourceRecordIds is every other SOW on the project, even
+  //                  one with nothing unique to add.
   //   Request body:  {
+  //     mode:                    'share' | 'consolidate',
   //     receivingRecordId:       <current SOW id>,
   //     sourceRecordId:          <row SOW id> | null  (null in bulk mode),
-  //     sourceRecordIds:         [ <contributing SOW ids> ],
-  //     uniqueItemIds:           [ <line item record ids being imported —
+  //     sourceRecordIds:         [ <source SOW ids> ],
+  //     uniqueItemIds:           [ <line item record ids being linked —
   //                                 already deduped, all NOT on receiving> ],
-  //     deleteSourceIds:         [ <SOW ids the user opted to delete after
-  //                                 import; subset of sourceRecordIds; only
-  //                                 SOWs WITHOUT field_2706 = Yes are ever
-  //                                 included> ],
+  //     deleteSourceIds:         [ <SOW ids to delete after linking — [] for
+  //                                 share, == sourceRecordIds for consolidate;
+  //                                 never a SOW with field_2706 = Yes> ],
   //     deleteSourceAfterImport: <bool — true iff deleteSourceIds non-empty>,
-  //     bulk:                    <bool — true for the bulk bar>,
+  //     bulk:                    <bool — true for the bar buttons>,
   //     triggeredBy:             { id, name, email }
   //   }
   //   Response body: { success: true,  imported: <count>, message?: "..." }
@@ -182,6 +203,16 @@ window.SCW.CONFIG = window.SCW.CONFIG || {
   //     qty, prefix, startNumber,      // startNumber/prefix: cameras only
   //     existingCabling, exterior, plenum,   // cameras only (bool)
   //     serviceCost, description, notes,
+  //     // Mounting Hardware bucket (594a94536877675816984cb9) only — the device
+  //     // the hardware mounts, '' elsewhere:
+  //     parentLineItemId,              // SOW line item → write it to the created
+  //                                    // line's field_2464 (accessory parent) so
+  //                                    // the bracket folds under its device
+  //     parentInstallItemId,           // the install record when the device is
+  //                                    // already installed (field_2819 of it is
+  //                                    // parentLineItemId when view_4086 serves it)
+  //     parentProductId, parentLabel, parentSource: 'co'|'install'|'',
+  //     // Skip default-accessory auto-adds for this bucket (a bracket has none).
   //     triggeredBy: { id, name, email },
   //     origin: 'sub'|'ops',           // STRUCTURAL initiator: which page fired
   //                                    // the add — 'sub' = sub portal Manage CO
@@ -218,6 +249,36 @@ window.SCW.CONFIG = window.SCW.CONFIG || {
   //   }
   //   Response: 2xx = accepted (body optional; only {success:false}|{error} fails)
   MAKE_SOW_ADD_ITEMS_WEBHOOK: "https://hook.us1.make.com/rrypzupolck7mbov3gmiv8hbvnw5lns4",
+  // SURVEY ADD item (worksheet-v2/sow-add-item-form.js in SURVEY mode — the
+  // sub survey / bid worksheet view_3505, scene_1140): the same modal running
+  // the survey DTO form's (view_3627) per-bucket rules, firing this INSTEAD of
+  // the native "Add Survey/Bid Item" DTO form. Make scenario 05.01 "SURVEY
+  // ITEM | Create from DTO (DUPE USING CUSTOM MODAL)" is the DTO scenario
+  // re-triggered by this webhook (module 2 = the webhook, so every
+  // `2.field_XXXX_raw` read resolves against this payload unchanged):
+  //   Request body: {
+  //     surveyRequestId, surveyRequest,            // the page's request (route
+  //                                                // …/site-survey-request-details/<id>)
+  //                                                // + its identifier when a loaded
+  //                                                // view names it ('' otherwise)
+  //     bidIds: [...], projectId,                  // bids picked (view_3507); the
+  //                                                // request's project when a view on
+  //                                                // the scene loads field_2346, else ''
+  //     bucketId, bucketName, productIds, accessoryIds, mdfIds, qty, prefixId, prefix,
+  //     startNumber, existingCabling, exterior, plenum,
+  //     laborBid (= serviceCost), surveyNotes (= notes), description,
+  //     sowId: '', sowIds: [], triggeredBy, origin: 'sub', originPage, originView, originScene,
+  //     // survey DTO mirror (field_2426 request, field_2427 bids, field_2432 notes,
+  //     // field_2233 labor bid, field_2185 pre-fix text, field_2246 unified product,
+  //     // field_2181 project, field_2182 = []) + the shared DTO keys above
+  //     field_2426, field_2426_raw, field_2427_raw, field_2223_raw, field_2432, field_2432_raw, …
+  //   }
+  //   Response: 2xx = accepted (body optional; only {success:false}|{error} fails)
+  //   Live hook set 2026-10-09. Rollout: worksheet-v2/config.js view_3505
+  //   sowAddModal.previewEmails — while set, only the listed users see the
+  //   "(new)" button (the native Knack add link stays for everyone); delete the
+  //   list to make the modal THE add button (requireWebhook still applies).
+  MAKE_SURVEY_ADD_ITEMS_WEBHOOK: "https://hook.us1.make.com/3uiy5gytfxz8u12ffpenyt9824psxtlq",
   // Change-order sub-pricing loop (co-stage-strip.js). One scenario, the
   // payload's `mode` branches it:
   //   mode:'send'     → store payload.snapshot verbatim in the CO header's
@@ -302,6 +363,118 @@ window.SCW.CONFIG = window.SCW.CONFIG || {
   // included), so the record-creation modules are common and the branch
   // point is after them.
   MAKE_CO_ISSUE_WEBHOOK: "https://hook.us1.make.com/fwpbnldo3fkrywggxwu18qsh6ghgrg7w",
+  // ── Quote expiration extensions: AE / Ops → SVS direct (2026-11-05, ClickUp 86ba5wg3f)
+  // ONE scenario, router on payload.stepId. Posted by src/features/quote-extension.js
+  // from the sales SOW page (scene_1116), the reconcile page (scene_1155) and the
+  // Preview Proposal page (scene_1096). Make is the ONLY writer; the pages only
+  // post and read the Builder fields below.
+  //   SHARED STATE (Builder, created 2026-11-05): SOW header `STATUS_expiration extension`
+  //   field_3314 (blank / Requested / Re-Pricing / Re-Price Requested) + `INPUT_requested quote expiration date`
+  //   field_3315; bid package `FLAG_expiration extension requested` field_3316 (Yes/No) +
+  //   `INPUT_requested expiration date` field_3317. Make writes all four at every turn.
+  //   'request-extension'  (the AE's or Ops's ask):
+  //       { stepId, sowId, proposalRecordId, requestedDate: 'M/D/YYYY', reason,
+  //         currentQuoteExpiration: 'M/D/YYYY' | '', triggeredBy: { name, email },
+  //         requestedBy: 'sales' | 'ops',
+  //         requestText, requestHtml,            // the fixed record for the CU comments
+  //         discontinuedProducts?: [{ id, name, count }], riskAcknowledged?: true }
+  //         // the last two only when Ops requested over discontinued products
+  //         // (sales is blocked client-side in that case — no Make-side check)
+  //       Make: resolve the SOW's basis bid (field_2942) → its tech group
+  //       (field_2954) → bid expiration (field_2635) and the deal's CU tasks
+  //       (project field_1199 = the Install Work task; its SVS twin).
+  //         no basis bid            → comment on the internal task, notify Ops,
+  //                                   respond routedTo: 'ops' (nothing written)
+  //         requested ≤ bid expiry  → extend at once: proposal field_2659 + SOW
+  //                                   field_2135 = requestedDate; CU comment;
+  //                                   notify the requester; respond routedTo: 'auto'
+  //         requested > bid expiry  → SOW status = Requested + requested date; bid
+  //         (or bid expiry blank)     flag = Yes + requested quote date; BOTH CU tasks
+  //                                   Final Bid Submitted → Waiting on Bid (ONLY when the
+  //                                   internal task is in Final Bid Submitted — any other
+  //                                   status: comment, move nothing); request comment on
+  //                                   both tasks (requestText / requestHtml verbatim, the
+  //                                   discontinued warning included); custom notification
+  //                                   to the sub with ONE link to their bid page; respond
+  //                                   routedTo: 'svs'
+  //   'confirm-extension'  (sub bid page, scene_1149 — the sub's answer):
+  //       { stepId, bidPackageId, sowId, outcome: 'extend' | 'reprice' | 'decline',
+  //         bidExpiration: 'M/D/YYYY' (extend only), note, triggeredBy }
+  //       extend  → bid field_2635 = bidExpiration; quote = min(requested, bid date)
+  //                 → proposal field_2659 AND SOW field_2135 in the same run; SOW status
+  //                 blank, bid flag No; both CU tasks → Final Bid Submitted; comment both
+  //       reprice → GATED on the quote's expiration (SOW field_2135, the proposal's
+  //                 mirror; decided 2026-11-05 — "a sub saying they need to re-price
+  //                 shouldn't automatically unlock it IF the associated proposal hasn't
+  //                 actually expired yet"):
+  //                 · quote already expired → bid status → Draft + unlock lines; SOW
+  //                   status = Re-Pricing; bid flag No; both CU tasks (stay / go) → Waiting on
+  //                   Bid — re-pricing is the sub's work (2026-11-05); one SVS-task comment
+  //                   + Slack to the AE.
+  //                 · quote still runs (or no date) → the bid stays LOCKED; bid flag No;
+  //                   SOW status = Re-Price Requested; one SVS-task comment ("SCW decides")
+  //                   + Slack to the AE: "Reopen bid for re-pricing" or "Keep quote as is".
+  //   EVERY CU comment goes on the SVS task only (2026-11-05): an existing mirror automation
+  //   copies SVS comments to the deal task ("New Coms with SVS, … says:"), so a comment on
+  //   both doubled every line. One comment per click, worded for both readers.
+  //                 The PUBLISH of the re-priced proposal (the publish scenario) sets the
+  //                 SOW status back to blank.
+  //   'reopen-reprice' (Ops, the held request goes ahead; also fired by the reconcile page's
+  //                     native Reopen Bid when the SOW reads Re-Price Requested): the
+  //                     expired-quote re-price sequence on the SOW's basis bid.
+  //   'keep-quote'     (Ops, no re-price): SOW status blank, bid flag No, both CU tasks →
+  //                     Final Bid Submitted; the sub is told the bid stays as submitted.
+  //                     Both: { stepId, sowId, triggeredBy }.
+  //       decline → quote unchanged; SOW status blank, bid flag No; both CU tasks →
+  //                 Final Bid Submitted; comment both; notify the requester + Ops
+  //   'nudge-extension'  → re-send the sub's notification; comment.
+  //   'cancel-extension' → SOW status blank, bid flag No, both CU tasks → Final Bid
+  //                        Submitted; comment both.  Both: { stepId, sowId, triggeredBy }.
+  //   No CU status is stashed: an extension is only ever requested from Final Bid
+  //   Submitted, so every close returns there; a re-price keeps the tasks in Waiting on Bid
+  //   (the sub's resubmission moves them on as any bid submission does).
+  //   Response: { success: true, routedTo: 'svs' | 'ops' | 'auto', message }
+  //          or { success: false, error }. A bare 200 / CORS-opaque reply counts
+  //          as delivered (routedTo unknown → the card says "awaiting a reply").
+  // Notification content (Make): project number FIRST, client, SOW number, bid
+  // BD-n + friendly name, current bid expiration, requested quote date, the
+  // requester's reason (and the discontinued warning when present), the one link
+  // to the bid page.
+  // PLACEHOLDER = the request buttons are hidden (localStorage.scwQuoteExtPreview =
+  // '1' shows them for QA) and the sub card still renders but reports an
+  // unconfigured hook on send.
+  MAKE_QUOTE_EXTENSION_WEBHOOK: "https://hook.us1.make.com/axjcf4kfmwvsqc8wjqfpuf6lg6gjzp0m",
+  // ── MDF/IDFs at the SITE (docs/locations.md, 2026-11-10) ─────────────────
+  // Used only on the site route (mdf-site-route.js / mdf-site-tools.js), which is in preview.
+  // 22.02 | MDF-IDF | MDF/IDF create, ensure default, list (webhook) — POST
+  //   { action: 'create' | 'ensure-default' | 'list', projectId, surveyRequestId?, type: 'HEADEND' |
+  //     'IDF', number? (IDF; blank = next free at the site), name?, notes?, lifecycle? ('approved'
+  //     default; 'proposed' for a sub), triggeredBy?, source? }
+  //   Make reads the project's Site (field_1259) and answers JSON: create → { ok, created, id,
+  //   number, type } | 409 { ok:false, error:'number-taken', message } | 422 { ok:false,
+  //   error:'no-site' }; ensure-default → { ok, created, id, ids: 'a,b' } (the site's live HEADENDs,
+  //   one created only when there is none); list → { ok, siteId, closets: [{ id, type, number, name,
+  //   label, display, lifecycle, projectId, projectName, photos, surveyRequests, seq, notes }] }.
+  //   The sub's survey page (mdf-site-tools survey mode, 2026-11-12) sends surveyRequestId (Make reads
+  //   the project off the request — projectId may be blank there; 422 no-project when it has none),
+  //   surveyRequest (label), numberScope: 'project' (## numbered / checked on the project, not the
+  //   site), surveyNotes (a stamped "[MM/DD/YYYY · SR1145] text" entry → field_2457) and lifecycle
+  //   'proposed'; the patched 22.02 answers surveyNotesSaved: true (absent = the page appends it).
+  //   v4 "no-site create" (2026-11-19): a create on a project with NO Site is no longer refused —
+  //   the MDF/IDF is made on the project alone (no field_2848), numbered and checked on the project,
+  //   and the reply adds siteMissing: true. Every call for a project that HAS a Site first gives
+  //   that Site to the project's MDF/IDFs that have none. list / ensure-default still answer 422
+  //   no-site; a 22.02 older than v4 answers it for a create too (the window then follows the
+  //   page's native add form when one is there).
+  MAKE_MDF_IDF_WEBHOOK: "https://hook.us1.make.com/16im79b6xkk64bf4tmzu3orj6vkv9udk",
+  // 22.03 | MDF-IDF | MDF/IDF merge -> move connected records to keeper — POST
+  //   { runId, keeperId, loserIds: [ids], keeperLabel?, loserLabels?, projectId?, triggeredBy?, source? }
+  //   v2 (2026-11-11): merges at different sites run in parallel; one per site (CORE_site
+  //   "SYS_merge lock"). Answers at once: 200 { ok, started, runId, losers, siteId } |
+  //   409 { ok:false, error:'busy', runId, since (epoch s), by, keeperId } (another merge holds the
+  //   site) | 409 { error:'keeper-merged' } | 422 { error:'no-site' }. Progress on the keeper's
+  //   "SYS_merge progress" (step 8 = done). v1 (sequential, no reply) is still understood.
+  MAKE_MDF_MERGE_WEBHOOK: "https://hook.us1.make.com/nun7zdr15ewlmmxryd74h6ujy3aeb1qe",
   // ── The two NO-E-SIGNATURE accepted paths (2026-10-01) ─────────────────
   // Both are stepId routes on the Issue scenario (13.03). Where the truth
   // lives: the SOW's CO Status is the STAGE only — every accepted path
@@ -666,6 +839,107 @@ window.SCW.CONFIG = window.SCW.CONFIG || {
   PHOTO_ADD_BULK_MODAL: true,
 
   // ─────────────────────────────────────────────────────────────
+  // v2 bulk photo ASSIGN modal (worksheet-v2/photo-assign.js) — preview
+  // ─────────────────────────────────────────────────────────────
+  // The browser uploads each photo STRAIGHT to Knack's asset store with the
+  // user's session token (no API key) and then, per target device, either
+  // FILLS an open slot itself (view-based PUT of the asset id onto the
+  // existing DOC_photos record — no Make involved) or posts ONE small
+  // manifest here so Make CREATES a new DOC_photos record. No file bytes
+  // ever ride this hook. Request body (application/json), one per target:
+  //   {
+  //     uploadKind:  'photo_assign',            // branch on this
+  //     batchId:     <uuid>,  uploadId: <uuid:targetId>,   // idempotency key
+  //     asset:       { id: <knack asset id>, filename, mimeType, sizeBytes },
+  //     target:      { kind: 'installLineItemID' | 'sowLineItemID' | 'surveyLineItemID'
+  //                          | 'none'           // 'none' = the rail's "not tied to a
+  //                                             //   device" row: connect the photo to
+  //                                             //   the page's scope (links) only
+  //                          | 'mdfIdfID',      // 2026-10-30: the rail's MDF / IDF
+  //                                             //   location rows — recordId is the
+  //                                             //   LOCATION record (object_96); Make
+  //                                             //   appends the photo to the location's
+  //                                             //   REL_photos field_1652 + the page links
+  //                    recordId: <24-hex line item | location> | '', label: 'E-004 · Vista Dome' },
+  //     slot:        null,                       // fills never reach Make
+  //     photoType:   { id: <CONFIG_photo type id>, label } | null,
+  //     required:    false,
+  //     scope:       { linkField: 'deploymentID' | 'projectID' | 'sowID' | 'surveyID',
+  //                    recordId: <24-hex> } | null,   // the parent the v1 upload ships
+  //     links:       {                           // EVERYTHING else the page knows —
+  //       page:          'deploy' | 'project' | 'sow' | 'survey',   // connect what fits:
+  //       projectId:     <24-hex> | '',   // deploy + project pages: the route; survey:
+  //                                       //   the request's project (field_2346); the
+  //                                       //   sales SOW page: '' — read it off the SOW
+  //       deploymentId:  <24-hex> | '',   // deploy pages (the route)
+  //       sowId:         <24-hex> | '',   // sales SOW page: the page's SOW; project
+  //                                       //   page: the item's SOW when it has one;
+  //                                       //   a 'none' target from a "<page> photo ·
+  //                                       //   SOW n" rail row (2026-10-30): the SOW the
+  //                                       //   user CHOSE — connect it on the project /
+  //                                       //   deploy / reconcile pages too (sowIds =
+  //                                       //   [that SOW])
+  //       sowIds:        [<24-hex>…],     // every SOW header the line item is on
+  //                                       //   (field_2154) — project + sales pages
+  //       surveyId:      <24-hex> | '',   // survey page (the route)
+  //       sowLineItemId: <24-hex> | '',   // the MATCHING SOW line item: a survey
+  //       sowLineItemIds:[<24-hex>…]      //   item's field_2404 (multi), an install
+  //                                       //   item's source line field_2819
+  //     },
+  //     sourceViewId: 'view_4093',
+  //     triggeredBy: { id, name, email }
+  //   }
+  // Make (scenario "20.04 … (v2 Modal)", reworked 2026-10-15 from the v1
+  // 20.04 blueprint — the v1 bulk / filename-matching branches are gone from
+  // that copy; the original 20.04 still serves the v1 uploader's hook):
+  //   [301] search DOC_photos where field_2865 (QA_history) contains
+  //         uploadId → [302] aggregate {id, field_2865} → the router [303]
+  //         runs only when NO aggregated history text contains the uploadId
+  //         (`contains(join(map(302.array; "field_2865"); ""); 1.uploadId)`
+  //         — never the bundle COUNT: Knack's search can emit an empty
+  //         bundle, and an ignored filter returns an arbitrary record; both
+  //         read as "found" by count and blocked every create on 2026-10-15).
+  //         The create stamps "… UPLOADED PHOTO: bulk assign (<file>) ·
+  //         upload <uploadId>" into field_2865 — that line IS the resend
+  //         guard; keep writing it.
+  //   [303] router on target.kind (case-insensitive; the short aliases
+  //         install / sow / survey are accepted too):
+  //     installLineItemID → get object_128 → create: project field_2815,
+  //                         install item field_2849 (SOW line NOT linked).
+  //     sowLineItemID     → get object_105 → survey items whose field_2404
+  //                         names it → create: project field_1948, SOW(s)
+  //                         field_2154, SOW line, matching survey items.
+  //     surveyLineItemID  → get object_114 → its request object_113 → create:
+  //                         project field_2346, SOWs field_2348, the matching
+  //                         SOW line(s) field_2404, survey item, bids
+  //                         field_2415, request field_2360.
+  //     none              → by links.page: sow → get object_106 (project
+  //                         field_2119) + the page's SOW; survey → get the
+  //                         request (project + SOWs) + request; project /
+  //                         deploy → links.projectId (no deployment field
+  //                         exists on DOC_photos) + links.sowId when the
+  //                         photo was aimed at ONE SOW (the rail's "<page>
+  //                         photo · SOW n" rows, 2026-10-30).
+  //     mdfIdfID          → get the OPS_MDF-IDF location (object_96,
+  //                         target.recordId); create the photo on
+  //                         links.projectId (else the location's project
+  //                         field_1648) + links.sowId / links.surveyId when
+  //                         the page names one; then UPDATE the location's
+  //                         REL_photos field_1652 = its photos + the new id.
+  //                         DOC_photos has no field pointing at a location
+  //                         (field_1801 "Installed Location" is the
+  //                         historical drops object) — the link lives on the
+  //                         location, and that read-modify-write is why the
+  //                         scenario runs with Sequential processing ON
+  //                         (blueprint "(locations + SOW)", 2026-10-30).
+  //   Every create: field_771 = asset.id, field_2445 = photoType.id (empty
+  //   array when null), field_2446 No, field_2447 Yes. Copy mode sends the
+  //   SAME asset.id in every manifest of the batch. Response is ignored
+  //   (optimistic send). Blank / PLACEHOLDER = the modal refuses batches
+  //   that need a create and says so; slot fills work without it.
+  MAKE_PHOTO_ASSIGN_WEBHOOK: "https://hook.us1.make.com/hwu1gj1d7u1obbq5fo6bx98y2nxghiqd",
+
+  // ─────────────────────────────────────────────────────────────
   // Bulk Add Mounting Box (device-worksheet → Add Mount Box button)
   // ─────────────────────────────────────────────────────────────
   // Fires when the user checks N rows on a device worksheet, clicks
@@ -674,7 +948,23 @@ window.SCW.CONFIG = window.SCW.CONFIG || {
   // camera/reader (field_1958 = product, field_2464 = parent record
   // id, field_1946 = parent's MDF/IDF, field_2154 = sowId).
   // Payload shape: { sowId, productId, productName, parentRecordIds, parentLabels, sourceViewId, triggeredBy }
-  MAKE_BULK_ADD_MOUNTING_BOX_WEBHOOK: "https://hook.us1.make.com/g43gvnp10lyo4xrcjkrdsv7fvmwmdb2b"
+  MAKE_BULK_ADD_MOUNTING_BOX_WEBHOOK: "https://hook.us1.make.com/g43gvnp10lyo4xrcjkrdsv7fvmwmdb2b",
+
+  // ─────────────────────────────────────────────────────────────
+  // Bid lines whose SOW line is gone (bid-orphan-cleanup.js)
+  // ─────────────────────────────────────────────────────────────
+  // Make 06.09 "BID RECONCILIATION | Clean up bid lines whose SOW line is
+  // gone" (scenario 5083566). Payload: { reason: 'sow-line-deleted' |
+  // 'reconcile-take-off-bid', packageId ('' = every bid), bidName?,
+  // surveyItemIds, sowLineIds?, sowId?, viewKey?, triggeredBy }. Per survey
+  // item (object_114) with NO SOW line (field_2404 empty), Make:
+  //   nothing on it (no sub bid $ field_2400, no survey note field_2412, no
+  //   SCW note field_2418, no photo with an image) → DELETES the item;
+  //   a note or a photo → field_2415 minus packageId (or empty), field_2416
+  //   REL_parent cleared, a dated SCW note prepended to field_2418;
+  //   a sub bid $ → the SCW note only.
+  // An item that still has a SOW line is left alone. Response ignored.
+  MAKE_BID_ORPHAN_CLEANUP_WEBHOOK: "https://hook.us1.make.com/wosom1u6tv3vstj8rljlza8en49s1tiq"
 };
 
 // ─────────────────────────────────────────────────────────────

@@ -403,6 +403,14 @@
     '.scw-bid-review-v2__cell-action.scw-bid-review__cell-action--add {',
     '  color: #15803d; border-color: #bbe6c9;',
     '}',
+    /* Link bid item… — violet like v1's Re-link: both are field_2404 pointer
+       edits done right here, never a change request to the sub. */
+    '.scw-bid-review-v2__cell-action.scw-bid-review__cell-action--link {',
+    '  color: #6d28d9; border-color: #ddd6fe;',
+    '}',
+    '.scw-bid-review-v2__cell-action.scw-bid-review__cell-action--link:hover {',
+    '  background: #f5f3ff;',
+    '}',
     /* Cell flagged with a pending change request. */
     '.scw-bid-review-v2__cell--has-cr {',
     '  background: #fffbeb; box-shadow: inset 3px 0 0 #f59e0b;',
@@ -880,7 +888,7 @@
     '  color: #0e7490; background: #ecfeff; border-color: #a5f3fc;',
     '}',
     '.scw-bid-review-v2__warn-chip[data-issue-type="surveyAdded"] {',
-    '  color: #a21caf; background: #fdf4ff; border-color: #f0abfc;',
+    '  color: #b45309; background: #fffbeb; border-color: #fcd34d;',
     '}',
     /* Bid-column identity: small "Subcontractor Bid" eyebrow above the
        sub/bid name that pkgTitleCell renders as the big title. */
@@ -1109,6 +1117,13 @@
     '  margin-bottom: 10px; line-height: 1.35;',
     '  overflow-wrap: anywhere; word-break: break-word;',
     '}',
+    /* Product's catalog description under a SERVICE row's product name
+       (productized services, 2026-10-23) — quiet, tucked up under the name. */
+    '.scw-bid-review-v2__sow-proddesc {',
+    '  margin: -6px 0 10px; font-size: 11.5px; line-height: 1.45; color: #475569;',
+    '  overflow-wrap: anywhere; word-break: break-word;',
+    '}',
+    '.scw-bid-review-v2__sow-proddesc p { margin: 0 0 3px; }',
     /* When warning chips are pinned top-right, keep the product name clear
        of them so a long name never slides under the chip cluster.
        (card.js stamps --has-warns when it renders chips — was :has().) */
@@ -1255,6 +1270,55 @@
     '.scw-bid-review-v2__no-bid-badge--removed {',
     '  background: #fee2e2; color: #991b1b;',
     '}',
+    /* Bid line whose line item is not on THIS SOW (on another SOW, or on
+       none) — rose, one badge for both kinds; the SOW cell says which. */
+    '.scw-bid-review-v2__no-bid-badge--not-on-sow {',
+    '  background: #ffe4e6; color: #9f1239;',
+    '}',
+    /* Orphaned SCW-provided accessory lines folded under their device
+       (transform.js foldOrphanAccessories): amber, a warning, never red. */
+    '.scw-bid-review-v2__orphan-acc {',
+    '  margin-top: 8px; padding: 6px 8px; border: 1px dashed #f59e0b;',
+    '  border-radius: 6px; background: #fffbeb; font-size: 11px; color: #78350f;',
+    '}',
+    '.scw-bid-review-v2__orphan-acc-head { font-weight: 700; margin-bottom: 2px; }',
+    '.scw-bid-review-v2__orphan-acc-list { margin: 2px 0 6px 16px; padding: 0; }',
+    '.scw-bid-review-v2__orphan-acc-list li { margin: 0; overflow-wrap: anywhere; }',
+    '.scw-bid-review-v2__orphan-acc-kept {',
+    '  font-size: 10px; font-weight: 600; color: #1d4ed8; background: #eff6ff;',
+    '  border: 1px solid #bfdbfe; border-radius: 9px; padding: 0 6px; margin-left: 4px; white-space: nowrap;',
+    '}',
+    '.scw-bid-review-v2__orphan-acc-btn {',
+    '  font: inherit; font-size: 11px; font-weight: 600; cursor: pointer;',
+    '  padding: 3px 10px; border-radius: 5px; border: 1px solid #b45309;',
+    '  background: #fff; color: #b45309;',
+    '}',
+    '.scw-bid-review-v2__orphan-acc-btn:hover { background: #fef3c7; }',
+    '.scw-bid-review-v2__orphan-acc-btn[disabled] { opacity: .6; cursor: default; }',
+    '.scw-bid-review-v2__orphan-bar {',
+    '  padding: 8px 12px !important; background: #fffbeb; border-bottom: 1px solid #fde68a;',
+    '  font-size: 12px; color: #78350f;',
+    '}',
+    '.scw-bid-review-v2__orphan-bar-line {',
+    '  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;',
+    '}',
+    '.scw-bid-review-v2__orphan-bar-line + .scw-bid-review-v2__orphan-bar-line { margin-top: 6px; }',
+    '.scw-bid-review-v2__orphan-bar-text { flex: 1 1 320px; line-height: 1.4; }',
+    '.scw-bid-review-v2__orphan-bar-list { margin: 4px 0 4px 18px; padding: 0; }',
+    '.scw-bid-review-v2__orphan-bar-list li { margin: 1px 0; overflow-wrap: anywhere; }',
+    '.scw-bid-review-v2__orphan-bar-devs { color: #92400e; font-size: 11px; }',
+    '.scw-bid-review-v2__orphan-bar-note, .scw-bid-review-v2__orphan-acc-note {',
+    '  font-size: 11px; color: #92400e; margin: 2px 0 6px;',
+    '}',
+    /* The SOW cell of such a row: empty shape + one context line
+       ("Not on this SOW. On 1684." / "Not on any SOW.") over the actions. */
+    '.scw-bid-review-v2__sow-not-on-sow {',
+    '  margin: 6px 0 8px; font-size: 11.5px; font-weight: 600; color: #334155;',
+    '  line-height: 1.35; overflow-wrap: anywhere;',
+    '}',
+    '.scw-bid-review-v2__sow-cell--not-on-sow .scw-bid-review-v2__cell-actions {',
+    '  justify-content: center;',
+    '}',
     /* Removed-items group: muted red header, pinned at the top. */
     '.scw-bid-review-v2__group-header--removed .scw-bid-review-v2__grp-inner {',
     '  background: #fef2f2; color: #991b1b;',
@@ -1331,22 +1395,25 @@
     '.scw-bid-review-v2__l1-detail-photo:hover {',
     '  transform: scale(1.03); box-shadow: 0 3px 12px rgba(0,0,0,.15);',
     '}',
-    /* Delete overlay — small trash chip, top-right of the thumb, revealed
-       on hover (same treatment as worksheet-v2's line-item photo delete). */
+    /* Delete chip — trash, top-right of the thumb, ALWAYS visible
+       (2026-10-13: it used to appear only on hover and nobody found it).
+       Pale pink at rest, dark red with a white glyph on hover / focus;
+       the click goes through the "Are you SURE!?!" confirm in
+       mdf-manage.js deleteMdfPhoto before the DELETE fires. */
     '.scw-bid-review-v2__l1-detail-photo-del {',
-    '  position: absolute; top: 3px; right: 3px; z-index: 3;',
+    '  position: absolute; top: 4px; right: 4px; z-index: 3;',
     '  display: inline-flex; align-items: center; justify-content: center;',
-    '  width: 20px; height: 20px; padding: 0;',
-    '  border: 0; border-radius: 50%;',
-    '  background: rgba(255,255,255,0.92); color: #64748b;',
+    '  width: 22px; height: 22px; padding: 0;',
+    '  border: 1px solid #fecdd3; border-radius: 50%;',
+    '  background: #ffe4e6; color: #9f1239;',
     '  box-shadow: 0 1px 3px rgba(2,6,23,0.35);',
-    '  cursor: pointer; opacity: 0;',
-    '  transition: opacity 100ms ease, background 100ms ease, color 100ms ease;',
+    '  cursor: pointer; opacity: 1;',
+    '  transition: background 100ms ease, color 100ms ease, border-color 100ms ease;',
     '}',
-    '.scw-bid-review-v2__l1-detail-photo:hover .scw-bid-review-v2__l1-detail-photo-del {',
-    '  opacity: 1;',
+    '.scw-bid-review-v2__l1-detail-photo-del:hover,',
+    '.scw-bid-review-v2__l1-detail-photo-del:focus-visible {',
+    '  background: #9f1239; border-color: #9f1239; color: #fff;',
     '}',
-    '.scw-bid-review-v2__l1-detail-photo-del:hover { background: #fee2e2; color: #b91c1c; }',
     '.scw-bid-review-v2__l1-detail-photo-del svg { display: block; }',
     /* Override Knack default ".kn-content img { max-width: 100% }". */
     '.scw-bid-review-v2__l1-detail-photo img,',
@@ -1360,16 +1427,35 @@
     '.scw-bid-review-v2__group-header--other .scw-bid-review-v2__grp-title {',
     '  font-style: italic; font-weight: 600;',
     '}',
+    /* "Licenses" group header — an indigo tint of the page's light group
+       headers (same hue family as the worksheet's Licenses L1, kept light so
+       it sits with the MDF/IDF headers around it). */
+    '.scw-bid-review-v2__group-header--license td {',
+    '  background: #eef2ff; color: #3730a3; border-left-color: #6366f1;',
+    '}',
+    '.scw-bid-review-v2__group-header--license:hover td { background: #e0e7ff; }',
+    '.scw-bid-review-v2__group-header--license .scw-bid-review-v2__grp-chevron { color: #6366f1; }',
+    '.scw-bid-review-v2__group-header--license .scw-bid-review-v2__grp-count {',
+    '  background: #c7d2fe; color: #3730a3;',
+    '}',
+    '.scw-bid-review-v2__grp-sub {',
+    '  display: block; font-size: 11px; font-weight: 500; letter-spacing: 0.04em;',
+    '  text-transform: none; opacity: .85; line-height: 1.3;',
+    '}',
+    /* License rows: indigo edge on the SOW cell; bid cells muted (nothing to price). */
+    '.scw-bid-review-v2__row--license .scw-bid-review-v2__sow-cell {',
+    '  box-shadow: inset 3px 0 0 #6366f1;',
+    '}',
+    '.scw-bid-review-v2__cell--license {',
+    '  background: #f5f3ff; color: #7c3aed; text-align: center; vertical-align: middle;',
+    '}',
+    '.scw-bid-review-v2__cell--license .scw-bid-review-v2__cell-empty-mark { color: #a78bfa; }',
     /* "Added to these bids — no SOW item yet" group header (needs action). */
     '.scw-bid-review-v2__group-header--bid-only .scw-bid-review-v2__grp-inner {',
     '  background: #fef9c3; color: #854d0e;',
     '}',
     '.scw-bid-review-v2__group-header--bid-only .scw-bid-review-v2__grp-title {',
     '  font-weight: 700;',
-    '}',
-    /* "on SW-####" note under a SOW item that lives on another SOW. */
-    '.scw-bid-review-v2__sow-elsewhere {',
-    '  margin-top: 6px; font-size: 11px; font-weight: 600; color: #2563eb;',
     '}',
     '.scw-bid-review-v2__cell-product {',
     '  font-weight: 600; font-size: 13px; color: #0f172a;',
@@ -1401,6 +1487,23 @@
     '  color: #64748b; font-size: 10px; font-weight: 700;',
     '  text-transform: uppercase; letter-spacing: .03em;',
     '}',
+    /* Designator line at the top of a bid cell ("LABEL E-001"). The value
+       wears __field-diff when it differs from the SOW item's designator, and
+       the SOW value then reads beside it; a bid line with none says so. */
+    '.scw-bid-review-v2__cell-label {',
+    '  margin: 0 0 3px; font-size: 11.5px; line-height: 1.4; color: #0f172a;',
+    '  overflow-wrap: anywhere; word-break: break-word;',
+    '}',
+    '.scw-bid-review-v2__cell-label label {',
+    '  display: inline-block; margin-right: 5px;',
+    '  color: #64748b; font-size: 10px; font-weight: 700;',
+    '  text-transform: uppercase; letter-spacing: .03em;',
+    '}',
+    '.scw-bid-review-v2__cell-label-val { font-weight: 700; }',
+    '.scw-bid-review-v2__cell-label-val--none {',
+    '  font-weight: 400; font-style: italic; color: #64748b;',
+    '}',
+    '.scw-bid-review-v2__cell-label-sow { margin-left: 6px; color: #64748b; font-size: 11px; }',
     /* Connected-devices membership groups (SOW column, connLineHtml). When
        any connected device is off this SOW the list breaks into one line per
        group — This SOW / SOW <n> / No SOW — each label naming only ITS

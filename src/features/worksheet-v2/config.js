@@ -112,6 +112,20 @@
       {
         // Build-SOW page (internal). The canonical deployment.
         sourceViewKey:    'view_3962',
+        // SOW context (worksheet-v2/sow-context.js): the project's SOWs share
+        // this worksheet, so a sticky bar names the scope being worked on and a
+        // project with 2+ SOWs gates the body behind a chooser until one is
+        // picked (RCA 2026-10-06: mixed-SOW counts, invisible alternate).
+        // hideChangeOrders (2026-10-13): change-order SOWs are not served on
+        // this page at all — no scope tab / chooser entry / pill, and a line
+        // item connected only to change orders is dropped (sow-filter.js
+        // visibleRecords). COs live on their own scene (view_4079).
+        sowContext:       { requireChoice: true, hideChangeOrders: true },
+        // A line item on a base SOW AND a change order still renders (it is
+        // base scope) but is VIEW-ONLY here (card.js isCoLocked): an edit
+        // from the project worksheet would change a document the sub priced
+        // or the client signed.
+        coItemsReadOnly:  true,
         // Service lines may be attached to a parent line item (field_2464)
         // — same opt-in as the CO worksheet (see the view_4079 entry).
         serviceParent:    true,
@@ -125,13 +139,18 @@
         // check, worksheet refetch). ⚠️ Builder: field_2479 must be an
         // inline-editable column on view_3962 or the PUT is dropped.
         requireSubBidControl: true,
-        // Mount directly after view_3369 so the panel lands as the last child
-        // of its layout group (group 7), where end users expect the worksheet.
+        // Mount as the last child of layout group 7, where end users expect
+        // the worksheet: after the (retired, 2026-10-13) Licenses grid
+        // view_3369 while Builder still has it, else after the Site Maps &
+        // Other Files accordion (its KTL wrapper first, the bare view if the
+        // accordion hasn't wrapped yet) — the group's last surviving member.
+        // Ordered candidates: the first selector that matches wins (init.js).
         // (view_3610, the retired v1 grid, has been removed from the scene.)
-        mountAfterSelector: '#view_3369',
+        mountAfterSelector: ['#view_3369', '.scw-acc-for-view_3949', '#view_3949'],
         // Fallback so a missing/renamed anchor can't orphan the panel — it then
-        // mounts after the (hidden) v2 source view, both SOW Line Items grids in
-        // the same scene region.
+        // mounts after the (hidden) v2 source view. ⚠️ That view sits in the
+        // region scene-tweaks.js hides after view_3898, so this is a last
+        // resort, not a home: keep a candidate above it alive in Builder.
         mountAfterFallback: '#view_3962',
         label:            'SOW Line Items',
         mdfSourceViewKey: 'view_3577',
@@ -346,12 +365,20 @@
                               title: 'This SOW already has a ClickUp task — ' +
                                 'locations can’t be deleted once work is initiated.'
                             } },
-        // "+ Add MDF/IDF" toolbar CTA — clicks the (hidden) view_3654 menu
-        // link (accordion-menu-inject hoisted it into the now-hidden
-        // standalone section), replacing the button that lived there.
+        // "+ Add MDF/IDF" toolbar CTA — the custom closet modal in PROJECT mode
+        // (mdf-site-tools.js, 2026-11-17): Make 22.02 creates the closet on the
+        // SOW's project (read off view_3491's REL_project) and its site. The
+        // native form it replaces (view_3656 on new-add-mdfidf2) set no site.
+        // view_3654's menu link (accordion-menu-inject hoisted it into the
+        // now-hidden standalone section) is only the fallback when the modal
+        // cannot run (no hook); the menu + page can be deleted in Builder.
+        mdfAddModal:      'project',
         addMdfMenuView:   'view_3654',
         moneyMode:        'sales',
         hideSow:          true,          // no SOW column / pills / sort on this page
+        // SOW context bar (sow-context.js): THIS SOW (view_3827 detail) and its
+        // siblings on the project (view_3869) with Original / Alternate badges.
+        sowContext:       { page: 'sow', detailView: 'view_3827', siblingsView: 'view_3869' },
         // "+ Add to SOW" toolbar button clicks the add link inside this
         // Knack menu view (same link v1 used). Without it the button
         // falls back to a page-wide link-text scan.
@@ -391,17 +418,25 @@
       //    Qty (field_2399), and the line's bid membership is a connection
       //    (field_2415). card.js branches on this (see isSurveyMoney).
       //
-      // ⚠️ PARENT/CHILD: Survey Line Items have NO accessory parent/child
-      //    denormalization yet (no analogue of the SOW's field_1957↔2197
-      //    cascade or field_2464 accessory→parent). connectedDevices
-      //    (field_2380, on NVR/switch) and connectedDevice (field_2381,
-      //    "Connected To" on a cam/reader) exist as PLAIN Knack
-      //    connections — they are NOT backed by mirror-connection-sync.
-      //    `accessories`/`children`/`parent`/`accessoryMatch` are
-      //    intentionally UNMAPPED here and the survey card path renders no
-      //    mounting-hardware/accessory UI. When that relationship is added
-      //    to the survey object (see CLAUDE.md), it maps into these same
-      //    logical slots — config-only at that point.
+      // ⚠️ PARENT/CHILD (2026-10-28): field_2416 is REL_parent — each
+      //    Survey Line Item names ONE parent, the survey twin of the SOW's
+      //    field_2464. Make writes it (04.04 / K2 / 04.01a at create, 06.04
+      //    on Request Alt Bid / Update) from the SOW line's parent; the
+      //    card's Parent picker re-links it (2026-10-28 — orphans had no
+      //    way back; the picker also carries the parent's Bid + MDF/IDF onto
+      //    the accessory per accessoryFollow), and there is no forward
+      //    children list to keep in sync (`children` stays unmapped — the
+      //    generic parent branch in init.js then writes nothing on the
+      //    parents). Mapped as `parent`, so
+      //    groups.js folds a Require Sub Bid = No accessory under its parent
+      //    card (the parent's read-only "Mounting Hardware" line, field_2463,
+      //    already names it), a priced one sits next to its parent, and one
+      //    whose parent is not loaded lands in "Orphaned Accessories". The
+      //    survey card still renders no accessory chips or add/remove UI
+      //    (noAccessories below). ⚠️ Builder: field_2416 must be a COLUMN on
+      //    view_3505 — without it every bracket reads as an orphan.
+      //    connectedDevices (field_2380) / connectedDevice (field_2381) are
+      //    the network pair, kept aligned by mirror-connection-sync.
       ,{
         // Survey card path lives in card.js (moneyMode:'survey' branch +
         // buildRow_survey/buildDetail_survey + bucket resolution via
@@ -423,6 +458,28 @@
         // bulk-upload VIEWS[] menuViewId for this scene (survey → view_3532,
         // linkField surveyID, hash /site-survey-request-details/).
         addItemLabel:      'Add Survey/Bid Item',
+        // "+ Add Survey/Bid Item" → the custom add-item modal in SURVEY mode
+        // (sow-add-item-form.js SURVEY_BUCKETS = view_3627's per-bucket rules;
+        // bids from view_3507; MDF/IDFs from mdfSourceViewKey; the page's
+        // survey request as the target). POSTs to
+        // SCW.CONFIG.MAKE_SURVEY_ADD_ITEMS_WEBHOOK (Make 05.01 "SURVEY ITEM |
+        // Create from DTO (DUPE USING CUSTOM MODAL)"). requireWebhook: while
+        // that URL is a PLACEHOLDER the toolbar keeps the native Knack add
+        // link (view_3627), so the sub is never left with a modal that can't
+        // submit — fill the URL in src/config.js and the button flips.
+        // LIVE for everyone since 2026-10-09 (the native Knack add form
+        // view_3627 is retired from this page). To stage a future change,
+        // set previewEmails: ['…'] — the native button then returns for
+        // everyone and only the listed users get the modal as a second
+        // amber "(new)" button.
+        // subCanAddView (Builder TBD): a hidden all-records Products grid on
+        // scene_1140 carrying field_2433 "FLAG_subcontractor can add" — the
+        // modal offers ONLY flagged products and hides buckets with none
+        // (product-less Services stays). Until it exists the flag is read
+        // from SCW.productMap[id].subCanAdd (add field_2433_raw to the
+        // productMap Builder snippet); with neither source the modal shows
+        // every product and says so in an amber note.
+        sowAddModal:       { mode: 'survey', bidViews: ['view_3507'], requireWebhook: true, subCanAddView: '' },
         photoUploadView:   'view_3532',
         independentFields: true,            // Survey object — no SOW fallback
         moneyMode:         'survey',
@@ -452,10 +509,41 @@
                              // Append the friendly bid name (field_2636) to each
                              // pill, resolved from the BIDs grid (view_3507).
                              nameViews: ['view_3507'], nameField: 'field_2636',
-                             appendName: true },
-        noAccessories:     true,            // Survey Line Items have no accessory
-                                            // relationship yet (CLAUDE.md #16) — hide
-                                            // the bulk Add/Remove accessories buttons
+                             appendName: true,
+                             // Every bid on the BIDs grid is listed (pill / context
+                             // tab / chooser option) even before it has an item — a
+                             // freshly created variant bid is otherwise invisible.
+                             // labelField = the grid's bid identifier column.
+                             labelField: 'field_2414', listAll: true },
+        // Bid context (sow-context.js kind:'bid', 2026-10-16): the build-SOW
+        // page's "which scope am I on?" bar, for this request's BIDS. A sticky
+        // bar names the bid being worked on (BD-n · friendly name · Base /
+        // Variant by BD number · the BIDs grid's status text, or "Submitted"
+        // when the grid shows a bid PDF), carries the bid tabs with counts,
+        // "(no bid)" for items taken off every bid, "All · mixed" (amber), and
+        // gates the body behind "Which bid are you working on?" when the
+        // request has 2+ bids and nothing is stored. The choice IS the Bid
+        // filter's selection (per survey request). listView = the BIDs grid
+        // the names / status / PDF come from; statusField is read only when
+        // view_3507 serves that column.
+        sowContext:        { kind: 'bid', requireChoice: true, listView: 'view_3507',
+                             idField: 'field_2414', nameField: 'field_2636',
+                             statusField: 'field_2550', pdfField: 'field_2626' },
+        noAccessories:     true,            // the sub never adds / removes accessories
+        // …but can RE-PARENT one (2026-10-28): the card's Parent picker
+        // (buildDetail_survey) re-links an orphan, and the parent's read-only
+        // Mounting Hardware chips carry an unlink (detailMountingHardwareRO)
+        // that clears the accessory's field_2416 — it becomes an orphan card
+        // again, nothing deleted, nothing written on the parent.
+        accessoryRelink:   true,
+                                            // (Make copies them from the SOW): hide the
+                                            // bulk Add/Remove accessories buttons and
+                                            // the catalog's wrong-accessory warning
+        accessoryFollow:   ['bid', 'mdfIdf'], // a Bid or MDF/IDF edit on a parent (bulk or
+                                            // the card's pickers) carries its accessories
+                                            // along (bulk.js followParent), so a bracket
+                                            // never stays on a bid or in an IDF its
+                                            // camera left
         // When a bulk edit CLEARS this connection, require a note ONCE and
         // write it into every clearing row's PUT (so the rows carry the note
         // and survey-bid-validate's bid-gate doesn't re-prompt). Logical names.
@@ -486,11 +574,22 @@
         // editable band field and ops' Notes (field_1643) shows read-only in
         // the callout — matching which columns view_3617 inline-edits
         // (field_1643 has no cell-edit there, so a PUT would be dropped).
+        // Survey notes are a stamped LOG (mdf-edit-core.js, 2026-11-02): the
+        // band's box adds an entry "[11/02/2026 · SR1145] …" on top — never
+        // overwrites another survey's — and surveyLog 'own' shows this sub
+        // only this survey's entries (plus unstamped text written before the
+        // log existed). The stamp names the survey record, never the person.
+        // noDelete: subs cannot delete MDF/IDFs (no Delete in the closet panel).
         mdfManage: { viewKey: 'view_3617',
                      notesField: 'field_2457',  notesLabel: 'Survey Notes',
-                     calloutField: 'field_1643', calloutLabel: 'SCW Notes' },
-        // "+ Add MDF/IDF" toolbar CTA — clicks the (hidden) view_3509 menu
-        // link (#new-add-mdfidf/<requestId>), replacing the standalone menu.
+                     calloutField: 'field_1643', calloutLabel: 'SCW Notes',
+                     surveyLog: 'own', noDelete: true },
+        // "+ Add MDF/IDF" toolbar CTA — opens the closet modal in survey mode
+        // (mdf-site-tools.js, Make 22.02: the request's project + site, linked to
+        // the survey request, lifecycle proposed). view_3509's link
+        // (#new-add-mdfidf/<requestId>, the native form) is the fallback when the
+        // modal cannot run (no hook, no survey id in the route).
+        mdfAddModal:       'survey',
         addMdfMenuView:    'view_3509',
         fields: {
           // identity / grouping
@@ -521,9 +620,10 @@
           qtyOne:         'field_2373',     // FLAG_limit to quantity one
           locked:         'field_2551',     // FLAG_locked
           warningCount:   'field_2454',     // SYS_incomplete photos
-          // connections (plain — NO mirror-sync cascade; see note above)
+          // connections (network pair — mirror-connection-sync view_3505 instance)
           connectedDevices: 'field_2380',   // on NVR/switch (multi)
           connectedDevice:  'field_2381',   // "Connected To" on cam/reader (single)
+          parent:           'field_2416',   // REL_parent (child → parent, single; Make-owned)
           // detail
           dropLength:     'field_2367',
           conduit:        'field_2368',
@@ -668,6 +768,15 @@
         // The same logical keys feed edit.js RECALC_DEPS (a discount edit
         // refetches the record so the CALC cells refresh).
         pricingDetail:      true,
+        // Accessory edit modal (worksheet-v2/accessory-edit.js, 2026-10-30):
+        // a mounting-hardware chip opens a modal for the accessory's Custom
+        // Disc % / Disc $ each / reason (+ qty) instead of the Knack edit page,
+        // and the bulk bar's "Edit accessories (N)" edits every accessory under
+        // the selected cards at once. Same Builder dependency as the card's
+        // own discount inputs (field_2261 / field_2262 / field_2263
+        // inline-editable on view_4079) — the modal reports a 200 that kept
+        // the old value as "not applied".
+        accessoryEdit:      true,
         // Service lines can be attached to a parent line item (field_2464)
         // — e.g. a restocking fee attached to the Remove line it applies
         // to. The service keeps its own card (never folds into the
@@ -771,7 +880,21 @@
     // NOTE: view_4060 must have inline editing enabled in Builder on
     // field_1641/field_2458/field_1943/field_1643 (saves PUT through
     // it) and a Delete link for location delete to authorize.
-    clone.mdfManage          = { viewKey: 'view_4060', notesField: 'field_1643' };
+    // surveyLog 'own': the survey-notes callout shows the sub no stamped
+    // entry (this page is about no survey) — only unstamped earlier text.
+    // One group never reads another group's survey notes; SCW Notes is the
+    // shared channel.
+    // noDelete: subs cannot delete MDF/IDFs — view_4060 carries a Delete link
+    // in Builder, but the sub's closet panel offers no Delete.
+    clone.mdfManage          = { viewKey: 'view_4060', notesField: 'field_1643',
+                                 surveyLog: 'own', noDelete: true };
+    // "+ Add MDF/IDF" = the custom closet modal in PROJECT mode (mdf-site-tools.js,
+    // 2026-11-17): the page record is the project; Make 22.02 creates the closet on
+    // it and its site, lifecycle approved (view_4060 hides `proposed`, so a proposed
+    // closet would vanish from the page that just added it). The native form it
+    // replaces (view_4137 on add-mdfidf3) set no site; the inherited menu view_4136
+    // is only the fallback when the modal cannot run (no hook) and can be deleted.
+    clone.mdfAddModal        = 'project';
     // Designator editing is an SCW-ops gesture (deploy page only) — the sub
     // never re-labels installed items.
     delete clone.designatorEdit;
@@ -836,7 +959,9 @@
     //                    post-fire flip until the field_2966 reciprocal is
     //                    exposed on view_4086 — see docs/change-orders.md #7.)
     clone.remove = {
-      label:          'Remove from Change Order',
+      // Copy lives in co-remove.js (the click ADDS a Remove line to the CO;
+      // it removes nothing from it). Kept here as the gesture's name only.
+      label:          'Add Removal to CO',
       targetField:    'field_2966',
       removedByField: 'field_2967'
     };

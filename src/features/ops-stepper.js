@@ -746,6 +746,22 @@
       '  border: 1px solid #d1d5db; border-radius: 6px;' +
       '  font-family: inherit; font-size: 13px; background: #fff; color: #1f2937;' +
       '}' +
+      /* Recipient phone that can't go on a signature request (amber = warning) */
+      '.scw-ops-modal-rcp-row input.is-invalid {' +
+      '  border-color: #f59e0b; box-shadow: 0 0 0 2px rgba(245,158,11,0.18);' +
+      '}' +
+      '.scw-ops-modal-rcp-warn {' +
+      '  margin: 6px 0 0 54px; padding: 7px 9px; border-radius: 6px;' +
+      '  font-size: 12px; line-height: 1.45; color: #b45309;' +
+      '  background: rgba(245,158,11,0.10); border: 1px solid rgba(245,158,11,0.35);' +
+      '}' +
+      '.scw-ops-modal-rcp-fix {' +
+      '  display: inline-block; margin: 6px 0 0; padding: 4px 10px; cursor: pointer;' +
+      '  font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1.3;' +
+      '  color: #92400e; background: #fff;' +
+      '  border: 1px solid rgba(180,83,9,0.45); border-radius: 6px;' +
+      '}' +
+      '.scw-ops-modal-rcp-fix:hover { background: #fffbeb; }' +
       /* Pending survey-request editor (Mark Ready) */
       '.scw-ops-modal-req-ro { font-size: 12px; color: #475569; margin-top: 6px; }' +
       '.scw-ops-modal-req-row {' +
@@ -891,7 +907,10 @@
       '  font-size: 12.5px; color: #334155;' +
       '}' +
       '.scw-ops-subbid__note b { color: #0f172a; }' +
-      '.scw-ops-subbid__empty { padding: 12px; color: #94a3b8; font-size: 12.5px; }';
+      '.scw-ops-subbid__empty { padding: 12px; color: #94a3b8; font-size: 12.5px; }' +
+      '.scw-ops-subbid__recheck { margin-left: 8px; padding: 2px 9px; border-radius: 6px; border: 1px solid #fde68a;' +
+      '  background: #fff; color: #92400e; font: 600 11px/1.3 system-ui, sans-serif; cursor: pointer; vertical-align: middle; }' +
+      '.scw-ops-subbid__recheck[disabled] { opacity: .6; cursor: default; }';
 
     var s = document.createElement('style');
     s.id = STYLE_ID;
@@ -978,11 +997,41 @@
         'connection (field_2329 blank) — not arming Mark Ready. Backfill ' +
         'the request’s REL_scope of work to attribute it.');
     }
+    // The flag fallback arms ONLY when the requests grid is not on the
+    // page at all. With the grid there and no PENDING row linked to this
+    // SOW there is nothing to send: field_2706 = Yes is written by the
+    // send itself (04.04 module 347), so 2706 = Yes / 2723 = No with an
+    // empty grid means the survey already went out (SW2083, 2026-11-04:
+    // SR438 on the project, the grid empty, the send posted with
+    // surveyRequestId '' and 04.04 stopped at its first module).
+    if (requestGridOnPage()) return 0;
     if (conditionMet({ field: 'field_2706', value: 'Yes' }) &&
         conditionMet({ field: 'field_2723', value: 'No' })) {
       return 1;
     }
     return 0;
+  }
+
+  function requestGridOnPage() {
+    return !!(PENDING_REQ_VIEW && document.getElementById(PENDING_REQ_VIEW));
+  }
+
+  // Surveys already on the project (view_3897, SITE SURVEY_requests): the
+  // REQ_ID cell of each row, "SR438". [] when the grid is not on the page.
+  var PROJECT_SURVEYS_VIEW = 'view_3897';
+  function projectSurveyIds() {
+    var el = document.getElementById(PROJECT_SURVEYS_VIEW);
+    if (!el) return [];
+    var out = [];
+    var rows = el.querySelectorAll('tbody tr[id]');
+    for (var i = 0; i < rows.length; i++) {
+      if (!/^[a-f0-9]{24}$/i.test(rows[i].id || '')) continue;
+      var td = rows[i].querySelector('td.field_2345');
+      var t = td ? (td.textContent || '').replace(/\s+/g, ' ').trim() : '';
+      var m = t.match(/SR\s*-?\s*\d+/i);
+      out.push(m ? m[0].replace(/[\s-]/g, '').toUpperCase() : (t.replace(/^[-\s]+/, '') || rows[i].id));
+    }
+    return out;
   }
 
   /** { id, label } options for the branch / tech-group picker.
@@ -1126,6 +1175,80 @@
     return rows[0] || null;
   }
 
+  // ── Fresh re-read of the SOW record (view-scoped GET) ─────────────
+  // The gate reads view_3861's DOM once per render. A basis picked on the
+  // Bid Review page seconds earlier (its PUT still landing, or retried)
+  // reads as "no basis" here until something re-renders the view — and the
+  // banner said "select the basis bid" over a choice that WAS made
+  // (2026-10-22). One automatic re-read a few seconds after a blocked
+  // render, plus a Re-check link on the banner; the fresh record outranks
+  // the DOM wherever the gate reads the basis / the snapshot.
+  var RECHECK_DELAY_MS = 2500;
+  var _fresh = null;           // record from the last re-read
+  var _freshFor = '';          // …and the record id it belongs to
+  var _autoRechecked = '';     // record id already auto re-read this load
+  var _rechecking = false;
+  function freshRecord() {
+    var id = getSourceRecordId();
+    return (_fresh && id && _freshFor === id) ? _fresh : null;
+  }
+  function freshHas(key) {
+    var rec = freshRecord();
+    return !!(rec && ((key in rec) || ((key + '_raw') in rec)));
+  }
+  /** { id, label } of the basis connection on the fresh record, or null. */
+  function freshBasis() {
+    var rec = freshRecord();
+    var raw = rec && rec.field_2942_raw;
+    if (Array.isArray(raw) && raw[0] && raw[0].id) {
+      return { id: String(raw[0].id), label: String(raw[0].identifier || '') };
+    }
+    return null;
+  }
+  /** Is a basis connection (field_2942) on the record? The fresh re-read
+   *  outranks the DOM; else the rendered detail text. */
+  function basisPresent() {
+    if (freshHas('field_2942')) return !!freshBasis();
+    return fieldPresent('field_2942') && String(readField('field_2942') || '').trim() !== '';
+  }
+  function basisLabel() {
+    var fb = freshBasis();
+    return (fb && fb.label) || String(readField('field_2942') || '').trim() || 'selected bid';
+  }
+  function recheckSource(done) {
+    var id = getSourceRecordId();
+    var can = !!(id && window.SCW && typeof SCW.knackAjax === 'function' &&
+                 typeof SCW.knackRecordUrl === 'function');
+    if (!can || _rechecking) { if (done) done(false); return; }
+    _rechecking = true;
+    SCW.knackAjax({
+      url: SCW.knackRecordUrl(SOURCE_VIEW, id),
+      type: 'GET',
+      success: function (res) {
+        var rec = (res && res.record) || res;
+        if (rec && typeof rec === 'object') { _fresh = rec; _freshFor = id; }
+        _rechecking = false;
+        render();
+        if (done) done(true);
+      },
+      error: function () {
+        _rechecking = false;
+        render();
+        if (done) done(false);
+      }
+    });
+  }
+  /** One automatic re-read per SOW per page load, only while the gate is
+   *  blocked: the record on this page can trail a basis saved on the Bid
+   *  Review page by a few seconds. */
+  function scheduleAutoRecheck() {
+    var id = getSourceRecordId();
+    if (!id || _autoRechecked === id) return;
+    if (!publishFinalBlockReason()) return;
+    _autoRechecked = id;
+    setTimeout(function () { recheckSource(); }, RECHECK_DELAY_MS);
+  }
+
   /** Record id of the SOW's basis-bid connection (field_2942) as rendered on
    *  view_3861 — the 24-hex class on the connection-value span. '' when the
    *  field isn't on the view or is blank. Used to cross-check the field_2941
@@ -1133,6 +1256,7 @@
    *  actual basis connection has since moved to a different bid the snapshot
    *  is stale and must not be trusted (or published from). */
   function basisConnectionId() {
+    if (freshHas('field_2942')) { var fb = freshBasis(); return fb ? fb.id : ''; }
     var view = document.getElementById(SOURCE_VIEW);
     if (!view) return '';
     var els = view.querySelectorAll('.kn-detail.field_2942 span[data-kn="connection-value"]');
@@ -1149,6 +1273,11 @@
    *  strips the tags and corrupts the JSON. The model holds the value exactly
    *  as it was PUT, so it parses cleanly. DOM is the last-resort fallback. */
   function rawSubBidJson() {
+    if (freshHas('field_2941')) {
+      var fr = freshRecord();
+      var fv = fr.field_2941_raw != null ? fr.field_2941_raw : fr.field_2941;
+      return fv == null ? '' : String(fv);
+    }
     try {
       var v = window.Knack && Knack.views && Knack.views[SOURCE_VIEW];
       var a = v && v.model && v.model.attributes;
@@ -1214,8 +1343,7 @@
     // persisted basis so a reviewed bid (especially a zero-difference one)
     // isn't falsely blocked. When the snapshot IS present we still use it to
     // require a reviewer note on a differing bid.
-    var hasBasis = !!(snap && snap.basisBidId) ||
-      (fieldPresent('field_2942') && String(readField('field_2942') || '').trim() !== '');
+    var hasBasis = !!(snap && snap.basisBidId) || basisPresent();
 
     if (!hasBasis) {
       if (snap === null) return '';                     // field not on the view → fail open
@@ -1239,6 +1367,99 @@
              'the Bid Review page explaining why, then publish.';
     }
     return '';
+  }
+
+  // ── Project address zip (2026-11-04) ─────────────────────
+  // A FINAL proposal is the one the client can accept, and acceptance now
+  // refuses a project address with no zip (accept-proposal-guard.js). So
+  // Publish Final refuses it first: the client never receives a proposal they
+  // cannot accept. The address is CORE_project field_22 on view_3349 "Project
+  // Address" (SCW.projectZip reads any view on the page that shows it). No such
+  // view → '' (fail open), like the sub-bid gate.
+  var PROJECT_ADDRESS_VIEW = 'view_3349';
+
+  function projectZip() {
+    var z = window.SCW && SCW.projectZip;
+    return z && typeof z.read === 'function' ? z.read() : { state: 'unknown' };
+  }
+
+  function projectZipBlockReason() {
+    var r = projectZip();
+    if (r.state !== 'missing') return '';
+    return r.blank
+      ? 'The project has no address. Add the project address with its zip code, then publish — ' +
+        'the client can’t accept a proposal without it.'
+      : 'The project address has no zip code (' + r.address + '). Add the zip code to the ' +
+        'project’s address, then publish — the client can’t accept a proposal without it.';
+  }
+
+  /** Everything that locks "Post and/or Publish Final": the zip first, then
+   *  the sub-bid review. */
+  function finalGateReason() {
+    return projectZipBlockReason() || publishFinalBlockReason();
+  }
+
+  // ── Change orders need a deployment (2026-11-29) ─────────────────────
+  // A CO changes the project's deployment records; a project accepted on
+  // Knack 1 and not converted yet has none (co-deployment-guard.js reads the
+  // CO page's install-items grid through that page's address — this page has
+  // no such grid). ONLY a definite "none" locks Issue / Approve without
+  // signature; an unread or unknown answer leaves them as they were.
+  var CO_DEPLOY_STEPS = { 'issue-change-order': true, 'approve-without-signature': true };
+  var _coDeployChecking = '';
+  function coDeploymentBlockReason() {
+    var g = window.SCW && SCW.coDeployment;
+    if (!g || typeof g.cached !== 'function') return '';
+    var id = getSourceRecordId();
+    var r = id ? g.cached(id) : null;
+    return (r && r.state === 'none') ? g.reason() : '';
+  }
+  function scheduleCoDeploymentCheck() {
+    var g = window.SCW && SCW.coDeployment;
+    if (!g || typeof g.check !== 'function') return;
+    var id = getSourceRecordId();
+    if (!id || g.cached(id) || _coDeployChecking === id) return;
+    _coDeployChecking = id;
+    g.check(id, function (res) {
+      _coDeployChecking = '';
+      if (res && res.state === 'none') render();
+    });
+  }
+  function buildCoDeployNotice() {
+    var reason = coDeploymentBlockReason();
+    if (!reason) return null;
+    var el = document.createElement('div');
+    el.className = 'scw-ops-zip-warn';
+    el.setAttribute('data-scw-ops-co-nodeploy', '');
+    el.setAttribute('style', 'display:flex;gap:8px;align-items:flex-start;margin:6px 0 10px;' +
+      'padding:8px 10px;border:1px solid #fcd34d;border-radius:8px;background:#fffbeb;' +
+      'color:#78350f;font-size:12.5px;line-height:1.4;');
+    el.innerHTML =
+      '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#b45309" stroke-width="2" ' +
+      'stroke-linecap="round" stroke-linejoin="round" style="flex:0 0 auto;margin-top:2px" aria-hidden="true">' +
+      '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>' +
+      '<line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>' +
+      '<span><b style="color:#92400e">Issue is locked.</b> ' + escHtml(reason) + '</span>';
+    return el;
+  }
+
+  /** The amber line under the stepper title while the zip is missing. */
+  function buildZipNotice() {
+    var reason = projectZipBlockReason();
+    if (!reason) return null;
+    var el = document.createElement('div');
+    el.className = 'scw-ops-zip-warn';
+    el.setAttribute('data-scw-ops-zip', '');
+    el.setAttribute('style', 'display:flex;gap:8px;align-items:flex-start;margin:6px 0 10px;' +
+      'padding:8px 10px;border:1px solid #fcd34d;border-radius:8px;background:#fffbeb;' +
+      'color:#78350f;font-size:12.5px;line-height:1.4;');
+    el.innerHTML =
+      '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#b45309" stroke-width="2" ' +
+      'stroke-linecap="round" stroke-linejoin="round" style="flex:0 0 auto;margin-top:2px" aria-hidden="true">' +
+      '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>' +
+      '<line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>' +
+      '<span><b style="color:#92400e">Publish Final is locked.</b> ' + escHtml(reason) + '</span>';
+    return el;
   }
 
   function escHtml(s) {
@@ -1281,8 +1502,7 @@
     var noBids = !conditionMet({ field: 'field_2728', gt: 0 });
     // Basis chosen even when the snapshot didn't persist onto this view (see
     // publishFinalBlockReason) — read the basis connection (field_2942) too.
-    var hasBasis = !!(snap && snap.basisBidId) ||
-      (fieldPresent('field_2942') && String(readField('field_2942') || '').trim() !== '');
+    var hasBasis = !!(snap && snap.basisBidId) || basisPresent();
 
     var wrap = document.createElement('div');
     wrap.className = 'scw-ops-subbid';
@@ -1295,10 +1515,10 @@
     var snapStale = !!(snap && snap.basisBidId && basisId && snap.basisBidId !== basisId);
 
     var basis = snapStale
-      ? (String(readField('field_2942') || '').trim() || 'selected bid')
+      ? basisLabel()
       : ((snap && snap.basisBidId)
           ? (snap.basisBidName || 'selected bid')
-          : (hasBasis ? (String(readField('field_2942') || '').trim() || 'selected bid') : ''));
+          : (hasBasis ? basisLabel() : ''));
     var readyCls = reason ? 'warn' : 'ok';
     var readyTxt = reason ? 'Review needed' : (noBids ? 'Not required' : '✓ Reviewed');
     html += '<div class="scw-ops-subbid__bar">' +
@@ -1311,7 +1531,11 @@
     // Why-blocked banner (the missing "communication about why").
     if (reason) {
       html += '<div class="scw-ops-subbid__block">⚠ Publish as Final is blocked — ' +
-              escHtml(reason) + '</div>';
+              escHtml(reason) +
+              ' <button type="button" class="scw-ops-subbid__recheck" data-scw-ops-recheck' +
+              (_rechecking ? ' disabled' : '') +
+              ' title="Re-read this SOW from Knack — a basis saved on the Bid Review page moments ago may not have reached this page yet">' +
+              (_rechecking ? 'Re-checking…' : 'Re-check') + '</button></div>';
     } else if (snap && snap.basisBidId) {
       html += '<div class="scw-ops-subbid__ok">✓ Ready to publish as final.</div>';
     }
@@ -1927,6 +2151,57 @@
     return String(v).replace(/<[^>]*>/g, '').trim();
   }
 
+  // ── Recipient phone check (Issue CO, 2026-11-02) ────────────────
+  // The chosen contact's Cell Phone (field_195) becomes the signer
+  // "mobile" on the eSignatures contract. A contact whose phone field
+  // holds a data fragment instead of a number — seen live:
+  //   (845) 406-1685 xt":null,"full":"8454061685","country":null,…
+  // (a phone OBJECT's text written into the field; Knack read the "ex" of
+  // "ext" as the extension marker and kept the rest as the extension) —
+  // made the contract body invalid JSON, and no text message could reach
+  // it anyway. phoneProblem() says what is wrong ('' = usable, or blank:
+  // whether a contract may go out without a mobile is the Make template's
+  // call, not this check's). phoneSuggestion() recovers the clean US
+  // number when the stored value still carries one.
+  var PHONE_EXT_RE = /^(.*?)\s*(?:x|ext\.?|extension)\s*\d{1,6}\s*$/i;
+  function phoneProblem(v) {
+    var s = String(v == null ? '' : v).replace(/\u00a0/g, ' ').trim();
+    if (!s) return '';
+    if (/["{}\[\]\\]|\bnull\b|\bundefined\b/i.test(s)) {
+      return 'it holds stray data, not just a number';
+    }
+    var m = s.match(PHONE_EXT_RE);
+    var main = (m ? m[1] : s).trim();
+    if (!/^\+?[\d\s().\-]+$/.test(main)) {
+      return 'it has text a phone number can’t carry';
+    }
+    var digits = main.replace(/\D/g, '');
+    if (main.charAt(0) === '+') {
+      return (digits.length >= 8 && digits.length <= 15) ? ''
+        : 'an international number needs 8 to 15 digits after the +';
+    }
+    if (digits.length === 10 || (digits.length === 11 && digits.charAt(0) === '1')) return '';
+    return 'it has ' + digits.length + ' digit' + (digits.length === 1 ? '' : 's') +
+      ' — a US number needs 10, with the area code';
+  }
+  function usPhoneDigits(s) {
+    var d = String(s == null ? '' : s).replace(/\D/g, '');
+    if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
+    return d.length === 10 ? d : '';
+  }
+  function phoneSuggestion(raw, text) {
+    var d = '';
+    if (raw && typeof raw === 'object') {
+      d = usPhoneDigits(raw.full) ||
+          usPhoneDigits(String(raw.area || '') + String(raw.number || ''));
+    }
+    if (!d) {
+      var lead = String(text == null ? '' : text).match(/^[\s\d().+\-]+/);
+      d = lead ? usPhoneDigits(lead[0]) : '';
+    }
+    return d ? '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6) : '';
+  }
+
   function openNotesPromptModal(opts, onSubmit) {
     opts = opts || {};
     var overlay = document.createElement('div');
@@ -2071,6 +2346,7 @@
             id: a.id, name: name, phone: phone, email: email,
             nameIsObj: nameIsObj, first: first, last: last,
             nameRawObj: nameIsObj ? nameRaw : null,
+            phoneRawObj: (phoneRaw && typeof phoneRaw === 'object') ? phoneRaw : null,
             label: [name, phone, email].filter(Boolean).join(' — ').slice(0, 140) || a.id
           });
         }
@@ -2091,7 +2367,7 @@
           if (!nm && !ph2 && !em) continue;
           options.push({
             id: r.id, name: nm, phone: ph2, email: em,
-            nameIsObj: false, first: '', last: '', nameRawObj: null,
+            nameIsObj: false, first: '', last: '', nameRawObj: null, phoneRawObj: null,
             label: [nm, ph2, em].filter(Boolean).join(' — ').slice(0, 140)
           });
         }
@@ -2115,7 +2391,11 @@
       options.forEach(function (o) {
         var opt = document.createElement('option');
         opt.value = o.id;
-        opt.textContent = o.label;
+        // A garbled phone is named, not shown: its text is a data fragment.
+        opt.textContent = phoneProblem(o.phone)
+          ? ([o.name, '⚠ phone needs fixing', o.email].filter(Boolean)
+              .join(' — ').slice(0, 140) || o.id)
+          : o.label;
         sel.appendChild(opt);
       });
       wrap.appendChild(sel);
@@ -2142,6 +2422,12 @@
           inputs[def[0]] = inp;
           rowEls[def[0]] = row;
         });
+      // Amber note under Phone while the number can't go on a signature
+      // request; offers the clean number when the stored value carries one.
+      var phoneWarn = document.createElement('div');
+      phoneWarn.className = 'scw-ops-modal-rcp-warn';
+      phoneWarn.style.display = 'none';
+      fieldsWrap.appendChild(phoneWarn);
       var hint = document.createElement('div');
       hint.className = 'scw-ops-modal-rcp-hint';
       hint.textContent = 'Edits here update the contact record when you submit.';
@@ -2149,6 +2435,34 @@
       wrap.appendChild(fieldsWrap);
 
       var current = null; // the chosen option (original values for diffing)
+      function paintPhoneWarn() {
+        var val = inputs.phone.value || '';
+        var why = current ? phoneProblem(val) : '';
+        inputs.phone.classList.toggle('is-invalid', !!why);
+        phoneWarn.innerHTML = '';
+        if (!why) { phoneWarn.style.display = 'none'; return; }
+        var msg = document.createElement('span');
+        msg.textContent = 'This phone number can’t go on the signature request — ' +
+          why + '. Fix it here; the contact record is updated when you submit.';
+        phoneWarn.appendChild(msg);
+        // The stored number's own digits only while the input still shows
+        // the stored value; once edited, only what was typed.
+        var sugg = phoneSuggestion(val === current.phone ? current.phoneRawObj : null, val);
+        if (sugg) {
+          var use = document.createElement('button');
+          use.type = 'button';
+          use.className = 'scw-ops-modal-rcp-fix';
+          use.textContent = 'Use ' + sugg;
+          use.addEventListener('click', function () {
+            inputs.phone.value = sugg;
+            paintPhoneWarn();
+            inputs.phone.focus();
+          });
+          phoneWarn.appendChild(use);
+        }
+        phoneWarn.style.display = 'block';
+      }
+      inputs.phone.addEventListener('input', paintPhoneWarn);
       sel.addEventListener('change', function () {
         current = null;
         for (var i = 0; i < options.length; i++) {
@@ -2167,6 +2481,7 @@
         } else {
           fieldsWrap.style.display = 'none';
         }
+        paintPhoneWarn();
       });
 
       return {
@@ -2177,20 +2492,33 @@
           var name = current.nameIsObj
             ? ((inputs.first.value || '').trim() + ' ' + (inputs.last.value || '').trim()).trim()
             : (inputs.name.value || '').trim();
+          var email = (inputs.email.value || '').trim();
+          var phone = (inputs.phone.value || '').trim();
           return {
             id:    current.id,
             name:  name,
-            email: (inputs.email.value || '').trim(),
-            phone: (inputs.phone.value || '').trim(),
-            label: current.label
+            email: email,
+            phone: phone,
+            // Built from what is SENT, so a stored value that was fixed in
+            // the modal (a garbled phone) never rides the payload's label.
+            label: [name, phone, email].filter(Boolean).join(' — ').slice(0, 140) || current.id
           };
         },
+        // What is wrong with the phone as it stands in the input ('' = fine).
+        phoneProblem: function () { return current ? phoneProblem(inputs.phone.value) : ''; },
+        // The contact RECORD's own phone is unusable — the fix typed here
+        // must land in Knack before the CO goes out (Make reads the contact).
+        storedPhoneBad: function () { return !!(current && phoneProblem(current.phone)); },
+        focusPhone: function () { try { inputs.phone.focus(); } catch (e) { /* ignore */ } },
         // Write edited Name/Email/Phone back to the contact record via the
-        // grid view (inline edit must be enabled on it). Fire-and-forget —
-        // the webhook payload already carries the edited values, so a
-        // failed sync never blocks the CO. One record → one PUT, no queue.
+        // grid view (inline edit must be enabled on it). One record → one
+        // PUT, no queue. Returns a promise that always resolves — { ok,
+        // skipped } / { ok:false, status } — so the caller can wait for the
+        // write. A 200 whose record still carries an unusable phone counts
+        // as not saved (the column is not editable on the view). Never
+        // rejects; capped at 12 s.
         saveEdits: function () {
-          if (!current || !window.SCW || !SCW.knackAjax) return;
+          if (!current || !window.SCW || !SCW.knackAjax) return Promise.resolve({ ok: true, skipped: true });
           var data = {};
           var em = (inputs.email.value || '').trim();
           var pn = (inputs.phone.value || '').trim();
@@ -2211,19 +2539,44 @@
           }
           if (em !== current.email) data[F.email] = em;
           if (pn !== current.phone) data[F.phone] = pn;
-          if (!Object.keys(data).length) return;
+          if (!Object.keys(data).length) return Promise.resolve({ ok: true, skipped: true });
           var rid = current.id;
-          SCW.knackAjax({
-            url: SCW.knackRecordUrl(config.view, rid),
-            type: 'PUT',
-            data: JSON.stringify(data),
-            success: function () {
-              SCW.debug('[scw-ops-stepper] contact record updated:', rid, data);
-            },
-            error: function (xhr) {
-              console.warn('[scw-ops-stepper] contact update failed (' +
-                (xhr && xhr.status) + ') — the webhook payload still ' +
-                'carries the edited values.', rid, data);
+          return new Promise(function (resolve) {
+            var settled = false;
+            function done(res) { if (!settled) { settled = true; resolve(res); } }
+            setTimeout(function () { done({ ok: false, status: 'timeout' }); }, 12000);
+            try {
+              SCW.knackAjax({
+                url: SCW.knackRecordUrl(config.view, rid),
+                type: 'PUT',
+                data: JSON.stringify(data),
+                success: function (resp) {
+                  if (F.phone in data && resp && typeof resp === 'object' &&
+                      (resp[F.phone + '_raw'] != null || resp[F.phone] != null)) {
+                    var back = resp[F.phone + '_raw'];
+                    var backText = (back && typeof back === 'object')
+                      ? String(back.formatted || back.full || '')
+                      : stripHtml(back != null ? back : resp[F.phone]);
+                    if (phoneProblem(backText)) {
+                      console.warn('[scw-ops-stepper] contact phone PUT returned 200 but ' +
+                        'the record still reads "' + backText + '" — is ' + F.phone +
+                        ' inline-editable on ' + config.view + '?', rid);
+                      done({ ok: false, status: 'not applied' });
+                      return;
+                    }
+                  }
+                  SCW.debug('[scw-ops-stepper] contact record updated:', rid, data);
+                  done({ ok: true });
+                },
+                error: function (xhr) {
+                  console.warn('[scw-ops-stepper] contact update failed (' +
+                    (xhr && xhr.status) + ') — the webhook payload still ' +
+                    'carries the edited values.', rid, data);
+                  done({ ok: false, status: (xhr && xhr.status) || 0 });
+                }
+              });
+            } catch (eAjax) {
+              done({ ok: false, status: 0 });
             }
           });
         }
@@ -2537,9 +2890,9 @@
     setTimeout(function () { ta.focus(); }, 30);
 
     function close() { if (overlay.parentNode) overlay.parentNode.removeChild(overlay); }
-    function setSubmitting(on) {
+    function setSubmitting(on, label) {
       submitBtn.disabled = !!on;
-      submitBtn.textContent = on ? 'Submitting…' : (opts.submitLabel || 'Submit');
+      submitBtn.textContent = on ? (label || 'Submitting…') : (opts.submitLabel || 'Submit');
       cancelBtn.disabled = !!on;
       if (secondaryBtn) secondaryBtn.disabled = !!on;
     }
@@ -2564,9 +2917,39 @@
         showError("Add an email for this contact — the CO can't go out for signature without one.");
         return { blocked: true };
       }
-      // Sync any Name/Email/Phone edits back to the contact record.
-      if (recipientPicker && rec && recipientPicker.saveEdits) recipientPicker.saveEdits();
+      // A phone that is not a phone number (a data fragment in the
+      // contact's Cell Phone) breaks the e-signature contract: never send it.
+      var phoneWhy = (recipientPicker && rec && recipientPicker.phoneProblem)
+        ? recipientPicker.phoneProblem() : '';
+      if (phoneWhy) {
+        showError('Fix the phone number before you submit — ' + phoneWhy + '.');
+        if (recipientPicker.focusPhone) recipientPicker.focusPhone();
+        return { blocked: true };
+      }
       return { blocked: false, recipient: rec };
+    }
+
+    // Sync any Name/Email/Phone edits back to the contact record, THEN
+    // submit: the write is awaited so the contact reads right by the time
+    // the CO goes out. When the record's own phone was unusable, the
+    // corrected number must land, or nothing is sent.
+    function afterContactSave(rec, go) {
+      if (!recipientPicker || !rec || !recipientPicker.saveEdits) { go(); return; }
+      var mustLand = !!(recipientPicker.storedPhoneBad && recipientPicker.storedPhoneBad());
+      var p = recipientPicker.saveEdits();
+      if (!p || typeof p.then !== 'function') { go(); return; }
+      setSubmitting(true, 'Saving contact…');
+      p.then(function (res) {
+        setSubmitting(false);
+        if (mustLand && !(res && res.ok)) {
+          var st = res && res.status;
+          showError('Couldn’t save the corrected phone number to the contact' +
+            (st ? ' (' + (typeof st === 'number' ? 'HTTP ' + st : st) + ')' : '') +
+            '. Fix the Cell Phone on the contact record in Knack, then submit again.');
+          return;
+        }
+        go();
+      });
     }
 
     // Required-branch gate (Mark Ready with an armed survey). At least
@@ -2593,15 +2976,17 @@
         showError((opts.notesLabel || 'A note') + ' is required.');
         return;
       }
-      onSubmit(notes, {
-        setSubmitting: setSubmitting, showError: showError, close: close,
-        mode: opts.primaryMode || null,
-        submission:    submissionGroup ? submissionGroup.getValue() : null,
-        clickupStatus: clickupGroup    ? clickupGroup.getValue()    : null,
-        recipient:     gate.recipient || null,
-        branches:      bGate.branches || [],
-        surveyRequest: requestEditor ? requestEditor.getValue() : null,
-        po:            poInput ? (poInput.value || '').trim() : null
+      afterContactSave(gate.recipient, function () {
+        onSubmit(notes, {
+          setSubmitting: setSubmitting, showError: showError, close: close,
+          mode: opts.primaryMode || null,
+          submission:    submissionGroup ? submissionGroup.getValue() : null,
+          clickupStatus: clickupGroup    ? clickupGroup.getValue()    : null,
+          recipient:     gate.recipient || null,
+          branches:      bGate.branches || [],
+          surveyRequest: requestEditor ? requestEditor.getValue() : null,
+          po:            poInput ? (poInput.value || '').trim() : null
+        });
       });
     });
     if (secondaryBtn) {
@@ -2613,15 +2998,17 @@
         if (bGate.blocked) return;
         if (requestEditor) requestEditor.saveEdits();
         var notes = (ta.value || '').trim();
-        onSubmit(notes, {
-          setSubmitting: setSubmitting, showError: showError, close: close,
-          mode: opts.secondaryMode || null,
-          submission:    submissionGroup ? submissionGroup.getValue() : null,
-          clickupStatus: clickupGroup    ? clickupGroup.getValue()    : null,
-          recipient:     gate.recipient || null,
-          branches:      bGate.branches || [],
-          surveyRequest: requestEditor ? requestEditor.getValue() : null,
-          po:            poInput ? (poInput.value || '').trim() : null
+        afterContactSave(gate.recipient, function () {
+          onSubmit(notes, {
+            setSubmitting: setSubmitting, showError: showError, close: close,
+            mode: opts.secondaryMode || null,
+            submission:    submissionGroup ? submissionGroup.getValue() : null,
+            clickupStatus: clickupGroup    ? clickupGroup.getValue()    : null,
+            recipient:     gate.recipient || null,
+            branches:      bGate.branches || [],
+            surveyRequest: requestEditor ? requestEditor.getValue() : null,
+            po:            poInput ? (poInput.value || '').trim() : null
+          });
         });
       });
     }
@@ -2864,8 +3251,14 @@
     // being present + saved. Fail open: if field_2941 isn't projected onto
     // view_3861 yet, the gate stays inactive (add the field to activate).
     if (step.id === 'publish-final') {
-      var gateReason = publishFinalBlockReason();
+      var gateReason = finalGateReason();
       if (gateReason) { alert('Can’t publish as final yet.\n\n' + gateReason); return; }
+    }
+    // A change order needs a deployment to change (never a client-side
+    // guess: only a read that found zero deployment records refuses).
+    if (CO_DEPLOY_STEPS[step.id]) {
+      var coReason = coDeploymentBlockReason();
+      if (coReason) { alert('Can’t issue this change order yet.\n\n' + coReason); return; }
     }
 
     // Mark Ready: say WHICH gesture this is. When a survey request is
@@ -2901,6 +3294,19 @@
             options: branchOpts
           };
         }
+      } else if (conditionMet({ field: 'field_2706', value: 'Yes' })) {
+        // Survey requested on this SOW, but no PENDING request linked to
+        // it: the send already happened (or the request is not linked to
+        // this SOW). Say so — never offer a send with no request to send.
+        var srs = projectSurveyIds();
+        overrides.banner = {
+          tone: 'info',
+          text: 'Validation only. A survey is already requested on this SOW' +
+                (srs.length ? ' (' + srs.join(', ') + ' on this project)' : '') +
+                ' and no PENDING survey request is linked to it, so nothing ' +
+                'will be sent. If a request still needs to go out, set its ' +
+                'FLAG_status to PENDING and its REL_scope of work to this SOW first.'
+        };
       } else {
         overrides.banner = {
           tone: 'info',
@@ -3043,7 +3449,18 @@
             var pr = readPendingRequest();
             reqId = (pr && pr.id) || '';
           }
-          if (actUrl && !/PLACEHOLDER/.test(actUrl)) {
+          if (!reqId) {
+            // 04.04 reads the request by this id (module 326) and stops
+            // without it — a send with no id does nothing but look sent.
+            console.warn('[scw-ops-stepper] no pending survey request id for SOW ' +
+              getSourceRecordId() + ' — survey send skipped.');
+            secondFire = Promise.resolve().then(function () {
+              alert('The SOW was marked ready, but no survey was sent: no ' +
+                    'PENDING survey request is linked to this SOW.\n\nIf one ' +
+                    'should go out, set the request’s FLAG_status to PENDING ' +
+                    'and its REL_scope of work to this SOW, then send it from Make.');
+            });
+          } else if (actUrl && !/PLACEHOLDER/.test(actUrl)) {
             secondFire = postWebhook(actUrl, {
               surveyRequestId: reqId,
               branchIds: (ctx.branches || []).map(function (b) { return b.id; }),
@@ -3139,8 +3556,16 @@
     // Not applicable to a CO — its sub pricing is reconciled on the CO
     // drafting page (co-stage-strip), not via the base-scope bid review.
     if (!coMode) {
+      var zipNotice = buildZipNotice();
+      if (zipNotice) block.appendChild(zipNotice);
       var subBidPanel = buildSubBidPanel();
       if (subBidPanel) block.appendChild(subBidPanel);
+      scheduleAutoRecheck();
+    } else {
+      // A CO on a project with no deployment records cannot be issued.
+      var coNotice = buildCoDeployNotice();
+      if (coNotice) block.appendChild(coNotice);
+      scheduleCoDeploymentCheck();
     }
 
     // Render every step in fixed order. Three possible states per step:
@@ -3159,7 +3584,11 @@
       // Final-publish is additionally gated on the sub-bid review snapshot.
       var gateReason = '';
       if (!completed && available && step.id === 'publish-final') {
-        gateReason = publishFinalBlockReason();
+        gateReason = finalGateReason();
+        if (gateReason) available = false;
+      }
+      if (!completed && available && coMode && CO_DEPLOY_STEPS[step.id]) {
+        gateReason = coDeploymentBlockReason();
         if (gateReason) available = false;
       }
       var locked    = !completed && !available;
@@ -3211,6 +3640,20 @@
 
   // ── Bindings ─────────────────────────────────────────────
   function bind() {
+    // The banner's Re-check — delegated once; the panel is rebuilt per render.
+    if (document.documentElement && !document.documentElement.hasAttribute('data-scw-ops-recheck-bound')) {
+      document.documentElement.setAttribute('data-scw-ops-recheck-bound', '1');
+      document.addEventListener('click', function (e) {
+        var b = e.target && e.target.closest && e.target.closest('[data-scw-ops-recheck]');
+        if (!b) return;
+        e.preventDefault();
+        b.disabled = true; b.textContent = 'Re-checking…';
+        recheckSource(function (ok) {
+          var nb = document.querySelector('[data-scw-ops-recheck]');
+          if (nb && !ok) { nb.disabled = false; nb.textContent = 'Re-check failed — try again'; }
+        });
+      });
+    }
     $(document)
       .off('knack-view-render.' + HOST_VIEW + NS)
       .on('knack-view-render.' + HOST_VIEW + NS, function () { setTimeout(render, 200); });
@@ -3220,9 +3663,32 @@
       .on('knack-view-render.' + SOURCE_VIEW + NS, function () { setTimeout(render, 200); });
 
     $(document)
+      .off('knack-view-render.' + PROJECT_ADDRESS_VIEW + NS)
+      .on('knack-view-render.' + PROJECT_ADDRESS_VIEW + NS, function () { setTimeout(render, 200); });
+
+    $(document)
       .off('knack-scene-render.any' + NS)
       .on('knack-scene-render.any' + NS, function () { setTimeout(render, 600); });
   }
+
+  window.SCW = window.SCW || {};
+  window.SCW.opsStepper = {
+    // Re-read the SOW record this page's publish gate reads (tooling, tests).
+    recheck: recheckSource,
+    // The project-address zip lock on Publish Final ('' = not locked).
+    zipBlockReason: projectZipBlockReason,
+    // The no-deployment lock on Issue CO / Approve without signature
+    // ('' = not locked; reads the last SCW.coDeployment.check result).
+    coDeploymentBlockReason: coDeploymentBlockReason,
+    // Pending survey requests Mark Ready would send (tooling, tests).
+    armedSurveyCount: armedSurveyCount,
+    setRecheckDelay: function (ms) { RECHECK_DELAY_MS = Number(ms) || RECHECK_DELAY_MS; },
+    // The Issue CO recipient-phone check (tooling, tests).
+    phoneProblem: phoneProblem,
+    phoneSuggestion: phoneSuggestion,
+    // Open the notes modal directly (tests drive the recipient picker).
+    _openModal: openNotesPromptModal
+  };
 
   injectStyles();
   bind();

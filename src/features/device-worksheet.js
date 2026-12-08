@@ -2903,6 +2903,8 @@ ${WORKSHEET_CONFIG.views.map(function (v) {
     var s = (ph.qaStatus || '').toLowerCase();
     if (s === 'fail') return 'fail';
     if (s === 'pass') {
+      // Client sign-off is off app-wide (SCW.CONFIG.PHOTO_CLIENT_SIGNOFF) → SCW's Pass is done.
+      if (!(window.SCW && window.SCW.CONFIG && window.SCW.CONFIG.PHOTO_CLIENT_SIGNOFF)) return 'done';
       var c = (ph.qaClient || '').toLowerCase();
       // No client gate OR client gate already cleared → fully signed off
       if (c === '' || c === 'n/a' || c === 'approved' || c === 'bypassed') return 'done';
@@ -2926,6 +2928,24 @@ ${WORKSHEET_CONFIG.views.map(function (v) {
 
     var rule = viewCfg.bucketRules[bucketId];
     if (!rule) return;
+
+    // Productized services (2026-10-23): a bucket rule that hides the
+    // product (Services) applies only to a row WITHOUT one — a service line
+    // that carries a product keeps its product cell, the bucket chit beside
+    // it, and the field's own "Labor description" label.
+    if (rule.hideProduct && viewCfg.fields && viewCfg.fields.product) {
+      var pKey = viewCfg.fields.product.key;
+      var pTd  = tr.querySelector('td.' + pKey) || card.querySelector('td[data-field-key="' + pKey + '"]');
+      var pTxt = pTd ? (pTd.textContent || '').replace(/\u00a0/g, ' ').trim() : '';
+      if (pTxt) {
+        var kept = {};
+        Object.keys(rule).forEach(function (k) { kept[k] = rule[k]; });
+        kept.hideProduct = false;
+        kept.descLabel = null;
+        kept.hideFields = (rule.hideFields || []).filter(function (f) { return f !== pKey; });
+        rule = kept;
+      }
+    }
 
     // ── Hide summary groups containing fields in hideFields ──
     var hideSet = new Set(rule.hideFields || []);
@@ -3330,6 +3350,24 @@ ${WORKSHEET_CONFIG.views.map(function (v) {
     '<line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line></svg>';
 
   function isDiscontinuedRow(tr) {
+    // The catalog first (product-catalog.js, 2026-10-13): the row's product
+    // id is the connection-value span's class in the product cell. null =
+    // the catalog cannot say → the stored flag below, as before.
+    try {
+      var cat = window.SCW && window.SCW.catalog;
+      if (cat && typeof cat.isDisabled === 'function') {
+        var keys = ['field_1949', 'field_2627', 'field_2846'], pid = '';
+        for (var k = 0; k < keys.length && !pid; k++) {
+          var pc = findCell(tr, keys[k]);
+          var sp = pc && pc.querySelector('span[data-kn="connection-value"]');
+          var cls = sp ? (sp.className || '').trim() : '';
+          if (/^[a-f0-9]{24}$/i.test(cls)) pid = cls;
+        }
+        var d = pid ? cat.isDisabled(pid) : null;
+        if (d === true) return true;
+        if (d === false) return false;
+      }
+    } catch (e) { /* fall through to the stored flag */ }
     var cell = findCell(tr, 'field_2912');
     if (!cell) return false;
     var s = (cell.textContent || '')

@@ -1392,15 +1392,71 @@
   // its update-record event (or after a 3s timeout fallback).
   var MARGIN_FORM_VIEW = 'view_3923';
 
+  /** Refetch the next-step SOW grid (view_3918). Its re-render is what the
+   *  page listens for: v1's onViewRender hook asks v2 to repaint, and v2's
+   *  section signature now carries this row (margin.js rowSignature), so
+   *  the SOW header rebuilds with the fresh margin / survey costs. */
+  function refetchNextStepView() {
+    try {
+      var v = Knack && Knack.views && Knack.views[CFG.nextStepViewKey];
+      if (v && v.model && typeof v.model.fetch === 'function') v.model.fetch();
+    } catch (e) { /* ignore */ }
+  }
+
   function handleSetProjectMargin(button) {
+    var sowId     = button.getAttribute('data-sow-id') || '';
     var marginVal = parseFloat(button.getAttribute('data-margin-value'));
     var marginPct = button.getAttribute('data-margin-pct') || '';
+    if (!isFinite(marginVal)) marginVal = parseFloat(marginPct) / 100;
     if (!isFinite(marginVal)) return;
 
     if (!window.confirm(
       'Bump project margin to ' + marginPct + '% on this SOW?'
     )) return;
 
+    var decNum = Math.round(marginVal * 10000) / 10000;
+    if (!ns.margin || typeof ns.margin.save !== 'function') {
+      legacyMarginFormSubmit(button, decNum, marginPct);
+      return;
+    }
+    // Direct view-based PUT (margin.js save): the record the write form
+    // addresses, verified from the response record. No form submit, no page
+    // reload — the SOW header repaints from the refetched row instead.
+    setBusy(button, true);
+    ns.margin.save({ sowId: sowId, decimal: decNum, writeView: CFG.marginWriteView || MARGIN_FORM_VIEW },
+      function (res) {
+        if (res.ok) {
+          ns.renderToast('Project margin set to ' + marginPct + '%' +
+            (res.scope === 'form' ? ' (the project-level margin — every SOW on it)' : '') +
+            ' — recalculating…', 'success');
+          setBusy(button, false);
+          button.disabled = true;      // the rebuilt header brings the right buttons back
+          refetchNextStepView();
+          return;
+        }
+        setBusy(button, false);
+        if (res.reason === 'ignored') {
+          ns.renderToast('Knack didn’t keep the margin — ' + (CFG.projectMarginField || 'field_2158') +
+            ' isn’t editable on ' + res.view + '. Add it to that form in Builder.', 'error');
+          return;
+        }
+        if (res.reason === 'unavailable' || res.reason === 'no-record' ||
+            (res.reason === 'http' && res.status >= 400 && res.status < 500)) {
+          // The view-based write can't reach the record from here — the old
+          // form-submit flow edits whatever record the form is bound to.
+          console.warn('[BidReview] set_project_margin: view-based PUT ' + res.reason +
+            (res.status ? ' (HTTP ' + res.status + ')' : '') + ' — falling back to the form submit', res);
+          legacyMarginFormSubmit(button, decNum, marginPct);
+          return;
+        }
+        ns.renderToast('Margin update failed' + (res.status ? ' (HTTP ' + res.status + ')' : '') +
+          ' — please try again', 'error');
+      });
+  }
+
+  // The pre-2026-10-16 path, kept as the fallback: set the hidden form's
+  // input, submit the form, reload once Knack confirms the update.
+  function legacyMarginFormSubmit(button, marginVal, marginPct) {
     setBusy(button, true);
 
     // Knack inconsistently prefixes form-input ids with the view key.
@@ -1597,6 +1653,9 @@
       } else {
         refreshSilently();
       }
+      // The new line item moves the SOW's totals + margin on labor: refetch
+      // the next-step grid too so the header's margin / warning repaint.
+      refetchNextStepView();
     }).always(function () {
       setBusy(button, false);
     });
@@ -2061,6 +2120,13 @@
         } else if (statusRes.ok && failedItems === 0) {
           ns.renderToast('Bid reopened — status set to Draft and ' +
             unlocked + ' item' + (unlocked === 1 ? '' : 's') + ' unlocked', 'success');
+          // A sub's held re-price request (quote-extension: SOW status "Re-Price Requested"):
+          // this reopen IS the decision — tell Make so the status, the deal tasks and the
+          // sub's comment follow. No-op on any other SOW.
+          try {
+            var qx = window.SCW && SCW.quoteExtension;
+            if (qx && typeof qx.afterReopenBid === 'function') qx.afterReopenBid(sowId);
+          } catch (eQx) { /* never blocks the reopen */ }
         } else {
           var parts = [];
           parts.push(statusRes.ok ? 'status set to Draft' : 'status NOT updated');
@@ -2181,13 +2247,45 @@
     setTimeout(function () { if (toast.parentNode) toast.remove(); }, 350);
   }
 
-  function startCopyPoll() {
+  // Poll while a copy-to-SOW sync runs in Make. Each tick re-reads the grid
+  // (the v2 data layer's refetchAll — every source view from the server, one
+  // rebuild — else v1's silent refresh). With `opts` naming the SOW + bid
+  // being synced, the poll also watches the v2 grid's remaining differences
+  // for that bid's cells on that SOW and stops on its own: none left for two
+  // ticks → done; the same count for COPY_STABLE_TICKS ticks in a row → Make
+  // is done and what is left is not something the sync writes (the toast
+  // says how many lines still differ). Neither is judged before COPY_GRACE_MS
+  // (Make has not necessarily started). Otherwise it runs to COPY_TIMEOUT_MS.
+  var COPY_STABLE_TICKS = 4;       // 4 × COPY_POLL_MS with no change → settled
+  var COPY_GRACE_MS     = 15000;   // no verdict before Make had this long
+  function startCopyPoll(opts) {
     stopCopyPoll();
-    var elapsed = 0;
+    var elapsed = 0, lastCount = null, stable = 0, zeros = 0;
 
     _copyPollTimer = setInterval(function () {
       elapsed += COPY_POLL_MS;
-      refreshSilently();
+      // What the grid shows NOW — the previous tick's re-read has landed.
+      var remaining = opts ? copySyncRemaining(opts.sowId, opts.pkgId) : null;
+      if (remaining != null && elapsed >= COPY_GRACE_MS) {
+        zeros  = (remaining === 0) ? zeros + 1 : 0;
+        stable = (remaining === lastCount) ? stable + 1 : 0;
+        if (zeros >= 2) {
+          stopCopyPoll();
+          hideCopyToast();
+          ns.renderToast(opts.sowName + ' now matches ' + opts.pkgName, 'success');
+          return;
+        }
+        if (stable >= COPY_STABLE_TICKS) {
+          stopCopyPoll();
+          hideCopyToast();
+          ns.renderToast('Sync applied \u2014 ' + remaining + ' line' + (remaining === 1 ? '' : 's') +
+            ' on ' + opts.sowName + ' still differ' + (remaining === 1 ? 's' : '') + ' from ' +
+            opts.pkgName + ' (see the flagged cells)', 'info');
+          return;
+        }
+      }
+      lastCount = remaining;
+      copyPollTick();
 
       if (elapsed >= COPY_TIMEOUT_MS) {
         stopCopyPoll();
@@ -2196,6 +2294,49 @@
       }
     }, COPY_POLL_MS);
   }
+  // One re-read of the grid: the v2 data layer refetches every source view
+  // from the server and rebuilds once; v1's silent refresh otherwise.
+  function copyPollTick() {
+    try {
+      var v2d = window.SCW.bidReviewV2 && window.SCW.bidReviewV2.data;
+      if (v2d && typeof v2d.refetchAll === 'function') { v2d.refetchAll(); return; }
+    } catch (e) {}
+    refreshSilently();
+  }
+  // Differences the v2 grid still shows between this bid's cells and the SOW
+  // items on this SOW (getMismatches .any per matched row, over every group
+  // and subgroup of that SOW's grid) — null when the v2 state is not there.
+  function copySyncRemaining(sowId, pkgId) {
+    var v2 = window.SCW.bidReviewV2;
+    var st = v2 && v2.lastState, T = v2 && v2.transform;
+    if (!st || !st.sowGrids || !T || typeof T.getMismatches !== 'function') return null;
+    for (var g = 0; g < st.sowGrids.length; g++) {
+      var grid = st.sowGrids[g];
+      if (!grid || grid.sowId !== sowId) continue;
+      var lists = [grid.rows || []], groups = grid.groups || [];
+      for (var i = 0; i < groups.length; i++) {
+        lists.push(groups[i].rows || []);
+        var subs = groups[i].subgroups || [];
+        for (var j = 0; j < subs.length; j++) lists.push(subs[j].rows || []);
+      }
+      var n = 0, seen = {};
+      for (var l = 0; l < lists.length; l++) {
+        for (var r = 0; r < lists[l].length; r++) {
+          var row = lists[l][r];
+          if (!row || !row.sowItem || seen[row.id]) continue;
+          seen[row.id] = true;
+          var cell = row.cellsByPackage && row.cellsByPackage[pkgId];
+          if (!cell) continue;
+          var m = null;
+          try { m = T.getMismatches(row, cell); } catch (e) {}
+          if (m && m.any) n++;
+        }
+      }
+      return n;
+    }
+    return null;   // that SOW's grid is not in the state (yet)
+  }
+  ns.copySyncRemaining = copySyncRemaining;   // test seam
 
   function stopCopyPoll() {
     if (_copyPollTimer) {
@@ -2569,21 +2710,23 @@
         if (disc2) summary.push(disc2 + ' duplicate bid item(s) disconnected');
 
         showCopyToast('Updating ' + grid.sowName + ' to match ' + pkgName + ': ' + summary.join(', ') + '\u2026');
-        startCopyPoll();
+        startCopyPoll({ sowId: grid.sowId, pkgId: pkgId, sowName: grid.sowName, pkgName: pkgName });
 
         setBusy(button, true);
 
         ns.submitAction(payload)
           .done(function () {
-        // Webhook responded 200 — Make scenario is complete. Reload the
-        // whole page so every view (grid, totals, SOW tables) re-fetches
-        // from scratch rather than relying on a silent partial refresh.
-        if (CFG.debug) SCW.debug('[BidReview] Copy to SOW webhook completed — reloading page');
-        stopCopyPoll();
-        // Persist the open/closed accordion state so it survives the
-        // reload instead of coming back all-collapsed.
-        if (ns.persistAccordionState) ns.persistAccordionState();
-        window.location.reload();
+        // The 200 means RECEIVED, not done: 06.02's Webhook Response module
+        // sits right after its trigger, so Make answers before a single SOW
+        // write, and the sync itself runs for tens of seconds on a real bid.
+        // Reloading here (the behaviour until 2026-10-28) put the PRE-sync
+        // grid back on screen — "the scenario does not appear to be syncing
+        // the labels". The poll started above keeps re-reading the grid in
+        // place until this bid's cells on this SOW stop differing from the
+        // SOW items (see startCopyPoll); only the toast changes here.
+        if (CFG.debug) SCW.debug('[BidReview] Copy to SOW webhook accepted — polling until the sync lands');
+        updateCopyToastMessage('Updating ' + grid.sowName + ' to match ' + pkgName +
+          ' \u2014 Make is applying the changes; the grid re-reads every few seconds\u2026');
       })
       .fail(function (xhr) {
         // Timeout or error — keep polling; Make may still be processing
@@ -3193,6 +3336,293 @@
           ns.renderToast(ids && ids.length
             ? 'Bid item re-linked to the selected SOW item'
             : 'Bid item disconnected from its SOW item', 'success');
+        }
+        // Server-truth reload → v1 _state rebuild; the model fetches it
+        // fires re-render v2 too (knack-view-render → notifyDebounced).
+        refreshSilently();
+      }
+    });
+  }
+
+  // ── Link EXISTING bid item(s) to a SOW line item ──────────────────
+  // Re-link, entered from the SOW item's side. A "Not surveyed" cell means
+  // no bid record points at this SOW line item through field_2404 — but
+  // the bid item usually EXISTS and is just pointing somewhere else:
+  //   • a revised / copied SOW got fresh line items while the sub's bid
+  //     records still point at the ORIGINAL SOW's items. The bid item is
+  //     then not even a row in this SOW's grid (transform.js sends it to
+  //     the "Items not on this SOW" tray), so nothing here could reach it;
+  //   • the bid item was taken off the bid (no package) and sits in the
+  //     collapsed Removed subgroup, where Re-link never rendered.
+  // Re-link only renders inside a POPULATED bid cell, so from this grid
+  // those records had no handle at all.
+  //
+  // Opens the worksheet-v2 picker over EVERY bid record loaded on the
+  // scene (view_3680) — on this bid, on another bid, or on no bid — and
+  // writes this SOW item into each chosen record's field_2404. The write
+  // is a UNION: the record keeps any line item it already points at (a
+  // bid item legitimately serves line items on two SOWs — groupBySow
+  // buckets it into both grids); to MOVE it instead, Re-link from the now-
+  // populated cell normalizes the pointer to one item. Unchecking a pre-
+  // selected record drops this SOW item from its pointer (the same write
+  // "Unlink from this SOW item" does). Bid membership (field_2415) is
+  // never touched here — a linked item that is not on this bid renders
+  // "Removed from bid + Reinstate", the existing change-request path for
+  // putting it on the sub's bid.
+  //
+  // Picker groups (rank asc): same product on this bid → same product
+  // elsewhere → the rest of this bid → each other bid → not on any bid.
+  // The Bid membership line, filter pills and the "different Bid" flag are
+  // the picker's own (sowFilter / anchorSowIds keyed on field_2415). The
+  // candidates are BID records (view_3680), not SOW line items, so the
+  // MDF/IDF record-picker convention (CLAUDE.md) does not apply — they
+  // carry no field_1946, and the question being answered is "which bid
+  // item", i.e. bid membership + product; items within a group still use
+  // the picker's canonical sort (field_2218, then label).
+  function handleLinkBidItems(button) {
+    var sowItemId = button.getAttribute('data-sow-item-id');
+    if (!sowItemId) return;
+    var pkgId = button.getAttribute('data-package-id') || '';
+
+    var FK     = CFG.fieldKeys || {};
+    var SFK    = CFG.sowItemFieldKeys || {};
+    var FKsow  = FK.relatedSowItem || 'field_2404';
+    var FKpkg  = FK.bidPackage     || 'field_2415';
+    var FKprod = FK.field2627      || 'field_2627';   // product connection on the bid record
+    var FKlbl  = FK.displayLabel   || 'field_2365';
+    var FKname = FK.productName    || 'field_2379';
+    var FKdesc = FK.laborDesc      || 'field_2409';
+    var SFKlbl = SFK.displayLabel  || 'field_1950';
+    var SFKprd = SFK.product       || 'field_1949';
+    var SFKsow = SFK.sow           || 'field_2154';
+    var picker = window.SCW && SCW.worksheetV2 && SCW.worksheetV2.picker;
+    if (!picker || typeof picker.open !== 'function') {
+      if (ns.renderToast) ns.renderToast('Link unavailable — picker module not loaded', 'error');
+      return;
+    }
+
+    function modelAttrs(viewKey) {
+      var out = [];
+      try {
+        var v = Knack.views && Knack.views[viewKey];
+        var ms = (v && v.model && v.model.data && v.model.data.models) || [];
+        for (var i = 0; i < ms.length; i++) {
+          if (ms[i] && ms[i].attributes && ms[i].attributes.id) out.push(ms[i].attributes);
+        }
+      } catch (e) { /* fall through */ }
+      return out;
+    }
+    function plain(v) {
+      return String(v == null ? '' : v).replace(/<[^>]*>/g, ' ')
+        .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+    }
+    function connRaw(rec, fk) {
+      var raw = rec && rec[fk + '_raw'];
+      if (Array.isArray(raw)) return raw;
+      return (raw && raw.id) ? [raw] : [];
+    }
+    function connIds(rec, fk) {
+      var raw = connRaw(rec, fk), out = [];
+      for (var i = 0; i < raw.length; i++) if (raw[i] && raw[i].id) out.push(raw[i].id);
+      return out;
+    }
+    var HEX_RE = /^[a-f0-9]{24}(\s|\b|$)/i;
+
+    var bids = modelAttrs(CFG.viewKey);
+    if (!bids.length) {
+      if (ns.renderToast) ns.renderToast('Bid items not loaded yet — try again in a moment', 'error');
+      return;
+    }
+
+    // SOW line items (view_3921): the target's product for the same-product
+    // partition, and every item's name for the candidates' "Linked to" line.
+    // sowNameById = plain name (used as the connection identifier when the
+    // local model is patched); sowLabelById = name + its SOW(s), for display.
+    var sowRec = null;
+    var sowNameById  = Object.create(null);
+    var sowLabelById = Object.create(null);
+    var items = modelAttrs(CFG.sowItemsViewKey);
+    for (var si = 0; si < items.length; si++) {
+      var it = items[si];
+      var l1 = plain(it[SFKlbl]), p1 = plain(it[SFKprd]);
+      if (HEX_RE.test(l1)) l1 = '';
+      if (HEX_RE.test(p1)) p1 = '';
+      var nm = (l1 && p1) ? (l1 + ' · ' + p1) : (p1 || l1 || it.id);
+      var sws = [];
+      var swRaw = connRaw(it, SFKsow);
+      for (var sw = 0; sw < swRaw.length; sw++) {
+        var swl = plain(swRaw[sw] && swRaw[sw].identifier);
+        if (swl) sws.push(swl);
+      }
+      sowNameById[it.id]  = nm;
+      sowLabelById[it.id] = sws.length ? (nm + ' (SOW ' + sws.join(', ') + ')') : nm;
+      if (it.id === sowItemId) sowRec = it;
+    }
+    var productId  = sowRec ? (connIds(sowRec, SFKprd)[0] || '') : '';
+    var targetName = (sowRec && sowLabelById[sowItemId]) ||
+      plain(button.getAttribute('data-display-label')) ||
+      plain(button.getAttribute('data-product-name')) || 'this SOW line item';
+
+    // Bid package id → label, read off the bid records' own connections.
+    var pkgLabel = Object.create(null);
+    // Pre-selected: every bid record already pointing at this SOW item.
+    var selected = [];
+    var candidates = [];
+    var bidById = Object.create(null);
+    for (var b = 0; b < bids.length; b++) {
+      var br = bids[b];
+      if (!br || !br.id) continue;
+      bidById[br.id] = br;
+      var pr = connRaw(br, FKpkg);
+      for (var p = 0; p < pr.length; p++) {
+        if (pr[p] && pr[p].id && !pkgLabel[pr[p].id]) {
+          pkgLabel[pr[p].id] = plain(pr[p].identifier) || pr[p].id;
+        }
+      }
+      var linkedRaw = connRaw(br, FKsow);
+      if (connIds(br, FKsow).indexOf(sowItemId) !== -1) selected.push(br.id);
+      // Shallow copy: the picker's secondary line (`sub`) must never land on
+      // Knack's live model attributes.
+      var cand = {};
+      for (var k in br) if (Object.prototype.hasOwnProperty.call(br, k)) cand[k] = br[k];
+      var linkedNames = [];
+      for (var li = 0; li < linkedRaw.length; li++) {
+        var lr = linkedRaw[li];
+        if (!lr || !lr.id) continue;
+        linkedNames.push(sowLabelById[lr.id] || plain(lr.identifier) || 'another line item');
+      }
+      cand.sub = linkedNames.length
+        ? 'Linked to: ' + linkedNames.join(' · ')
+        : 'Not linked to any SOW line item';
+      candidates.push(cand);
+    }
+    var thisBidLabel = pkgId ? (pkgLabel[pkgId] || 'this bid') : '';
+
+    function onThisBid(rec)   { return !!pkgId && connIds(rec, FKpkg).indexOf(pkgId) !== -1; }
+    function sameProduct(rec) { return !!productId && connIds(rec, FKprod)[0] === productId; }
+    function groupBy(rec) {
+      var pk = connIds(rec, FKpkg);
+      var same = sameProduct(rec);
+      if (same && onThisBid(rec)) {
+        return { id: 'same-this', label: 'Same product · on bid ' + thisBidLabel, rank: -2 };
+      }
+      if (same) {
+        return { id: 'same-other', rank: -1,
+                 label: 'Same product · ' + (pk.length ? 'on other bids' : 'not on any bid') };
+      }
+      if (onThisBid(rec)) return { id: 'bid::' + pkgId, label: 'On bid ' + thisBidLabel, rank: 0 };
+      if (pk.length) {
+        var names = [];
+        for (var pn = 0; pn < pk.length; pn++) names.push(pkgLabel[pk[pn]] || pk[pn]);
+        return { id: 'bid::' + pk.join('+'), label: 'On bid ' + names.join(' + '), rank: 1 };
+      }
+      return { id: 'nobid', label: 'Not on any bid (removed from bid)', rank: 2 };
+    }
+    function itemLabel(rec) {
+      var lbl = plain(rec[FKlbl]), prod = plain(rec[FKname]);
+      if (HEX_RE.test(lbl)) lbl = '';
+      if (HEX_RE.test(prod)) prod = '';
+      // field_2365 falls back to the product name when the drop label is
+      // empty (the NanoBeam kits) — don't print "X · X".
+      if (lbl && prod && lbl !== prod) return lbl + ' · ' + prod;
+      if (prod || lbl) return prod || lbl;
+      var desc = plain(rec[FKdesc]);
+      if (desc.length > 90) desc = desc.slice(0, 89) + '…';
+      return desc || rec.id;
+    }
+
+    // One field_2404 PUT per CHANGED record, run one at a time (a handful at
+    // most — nowhere near Knack's rate limit — and every result is tallied,
+    // never thrown). Resolves with the tally; rejects only when a record
+    // failed, which keeps the picker open so the user can retry.
+    function save(ids) {
+      var d = $.Deferred();
+      var queue = [];
+      for (var a = 0; a < ids.length; a++) {
+        if (selected.indexOf(ids[a]) === -1) queue.push({ id: ids[a], add: true });
+      }
+      for (var r = 0; r < selected.length; r++) {
+        if (ids.indexOf(selected[r]) === -1) queue.push({ id: selected[r], add: false });
+      }
+      var tally = { added: 0, removed: 0, failed: 0 };
+      if (!queue.length) { d.resolve(tally); return d.promise(); }
+      function next() {
+        var job = queue.shift();
+        if (!job) {
+          if (tally.failed) {
+            d.reject(new Error(tally.failed + ' bid item' + (tally.failed === 1 ? '' : 's') +
+              ' could not be saved — try again'));
+          } else {
+            d.resolve(tally);
+          }
+          return;
+        }
+        var rec = bidById[job.id];
+        var cur = rec ? connIds(rec, FKsow) : [];
+        var nextIds = job.add
+          ? (cur.indexOf(sowItemId) === -1 ? cur.concat([sowItemId]) : cur)
+          : cur.filter(function (x) { return x !== sowItemId; });
+        var body = {};
+        body[FKsow] = nextIds;
+        try {
+          SCW.knackAjax({
+            url:  SCW.knackRecordUrl(CFG.viewKey, job.id),
+            type: 'PUT',
+            data: JSON.stringify(body),
+            success: function (resp) {
+              try {
+                if (typeof SCW.syncKnackModel === 'function') {
+                  var rawObjs = [];
+                  for (var n = 0; n < nextIds.length; n++) {
+                    rawObjs.push({ id: nextIds[n], identifier: sowNameById[nextIds[n]] || nextIds[n] });
+                  }
+                  SCW.syncKnackModel(CFG.viewKey, job.id, resp, FKsow, rawObjs);
+                }
+              } catch (eSync) { /* the refetch re-reads server truth anyway */ }
+              if (job.add) tally.added++; else tally.removed++;
+              next();
+            },
+            error: function (xhr) {
+              tally.failed++;
+              console.warn('[scw-bid-review] link bid item: PUT failed', job.id, xhr && xhr.status);
+              next();
+            }
+          });
+        } catch (ePut) {
+          tally.failed++;
+          next();
+        }
+      }
+      next();
+      return d.promise();
+    }
+
+    picker.open({
+      // Nominal — the save hook writes each chosen BID record itself.
+      sourceViewKey: CFG.viewKey,
+      recordId:      sowItemId,
+      fieldKey:      FKsow,
+      label:         'Link bid items → ' + targetName,
+      selectedIds:   selected,
+      candidates:    candidates,
+      groupBy:       groupBy,
+      itemLabel:     itemLabel,
+      multi:         true,
+      sowFilter:     { fieldKey: FKpkg, label: 'Bid', nameById: pkgLabel },
+      anchorSowIds:  pkgId ? [pkgId] : [],
+      save:          save,
+      onSaved:       function (ids, tally) {
+        if (ns.renderToast) {
+          var t = tally || {};
+          var msg;
+          if (!t.added && !t.removed) {
+            msg = 'No changes to bid item links';
+          } else {
+            msg = (t.added ? t.added + ' bid item' + (t.added === 1 ? '' : 's') + ' linked' : '') +
+                  (t.added && t.removed ? ', ' : '') +
+                  (t.removed ? t.removed + ' unlinked' : '');
+          }
+          ns.renderToast(msg, 'success');
         }
         // Server-truth reload → v1 _state rebuild; the model fetches it
         // fires re-render v2 too (knack-view-render → notifyDebounced).
@@ -3921,23 +4351,44 @@
   // keyed by the BID RECORD id (cell.id), not the grid row's meta id, so an
   // off-SOW row shared across bids targets the right bid record. Returns
   // { applied, skipped }. Driven by bid-review-v2's bulk-CR modal.
-  ns.addBulkRemoveFromBid = function (pkgId, sowItemIds, changeNotes) {
+  ns.addBulkRemoveFromBid = function (pkgId, sowItemIds, changeNotes, opts) {
     if (!_state || !_state.sowGrids || !ns.changeRequests) return { applied: 0, skipped: 0 };
 
     var want = Object.create(null);
     for (var i = 0; i < (sowItemIds || []).length; i++) want[sowItemIds[i]] = true;
 
-    var applied = 0, skipped = 0, seenRows = Object.create(null);
-    for (var g = 0; g < _state.sowGrids.length; g++) {
-      var grid = _state.sowGrids[g];
+    // The grid the user selected the rows in comes first (`opts.sowId`, the
+    // section's SOW): a SOW item the page shows on two SOW tabs (matched on its
+    // own, "Not on this SOW" on the other) is queued ONCE, for that section —
+    // its "Also remove from SOW" then names the SOW being reviewed, not
+    // whichever tab v1's state lists first (2026-10-29).
+    var grids = _state.sowGrids.slice();
+    var preferred = (opts && opts.sowId) ? findSowGrid(opts.sowId) : null;
+    if (preferred) { grids.splice(grids.indexOf(preferred), 1); grids.unshift(preferred); }
+
+    var applied = 0, skipped = 0, seenRows = Object.create(null), seenItems = Object.create(null);
+    for (var g = 0; g < grids.length; g++) {
+      var grid = grids[g];
       var pkgName  = findPackageName(grid, pkgId);
       var surveyId = findPackageSurveyId(grid, pkgId);
       for (var r = 0; r < grid.rows.length; r++) {
         var row = grid.rows[r];
-        if (!row || !row.sowItem || !want[row.sowItem] || seenRows[row.id]) continue;
+        if (!row || !row.sowItem || !want[row.sowItem] || seenRows[row.id] || seenItems[row.sowItem]) continue;
         var cell = row.cellsByPackage && row.cellsByPackage[pkgId];
         if (!cell || !cell.id) { skipped++; continue; }   // no bid on this package
         seenRows[row.id] = true;
+        seenItems[row.sowItem] = true;
+
+        // Where "Also remove from SOW" writes for THIS item: the grid's SOW, or —
+        // a "Not on this SOW" row — the SOW(s) the item is on (change-requests.js
+        // unlinkTarget). null = the item is on no SOW, nothing to unlink.
+        var also = !!(opts && opts.removeFromSow);
+        var target = null;
+        if (also) {
+          target = ns.changeRequests.unlinkTarget
+            ? ns.changeRequests.unlinkTarget(row.sowItem, grid.sowId, grid.sowName)
+            : { ids: [grid.sowId || ''], names: [grid.sowName || ''], onThis: true };
+        }
 
         ns.changeRequests.addSilent(pkgId, pkgName, grid.sowId, grid.sowName, {
           rowId:            cell.id,
@@ -3948,6 +4399,14 @@
           proposalBucket:   row.proposalBucket || '',
           proposalBucketId: row.proposalBucketId || '',
           removeFromBid:    true,
+          // Opt-in SOW unlink on submit (change-requests.js "Remove from the
+          // SOW on submit") — the bulk modal's second box. The SOW is the
+          // grid's own, stamped on the item (the package may span SOW tabs).
+          removeFromSow:      also && !!target,
+          removeFromSowId:    target ? target.ids[0] : (grid.sowId || ''),
+          removeFromSowName:  target ? target.names.join(', ') : (grid.sowName || ''),
+          removeFromSowIds:   target ? target.ids.slice() : [],
+          removeFromSowNames: target ? target.names.slice() : [],
           current:          {},
           requested:        {},
           changeNotes:      (changeNotes || '').trim()
@@ -3969,6 +4428,7 @@
     if (action === 'cell_reinstate')                { handleReinstate(button); return true; }
     if (action === 'cell_create_sow_from_bid')      { handleCreateSowFromBid(button); return true; }
     if (action === 'cell_relink_bid')               { handleRelinkBid(button); return true; }
+    if (action === 'cell_link_bid_item')            { handleLinkBidItems(button); return true; }
     if (action === 'cell_unlink_bid_sowitem')       { handleUnlinkBidSowItem(button); return true; }
     if (action === 'cr_submit') {
       var pkgId = button.getAttribute('data-pkg-id');
@@ -4519,13 +4979,24 @@
    * had 1000 selected (ready to proceed); false if we just changed it
    * (Knack will re-render the view with full data).
    */
+  // Bounded (2026-10-20): ONE push to 1000 per view instance, and only when
+  // the dropdown actually offers 1000. Unbounded, a dropdown that could not
+  // take the value (no such option, or Knack re-rendering it back to the
+  // Builder default) re-triggered `change` on EVERY render → Knack refetched
+  // and re-rendered the 1000-row grid every couple of seconds, and its
+  // deferred post-render scroll jumped the reconcile page to the top each
+  // time — a silent fetch loop (paired 'message' / 'setTimeout' violations
+  // in the console, nothing else). change-record-limit.js already runs the
+  // same push once per view instance; this is only the belt-and-braces copy.
   function ensureFullPage(viewKey) {
-    var $select = $('#' + viewKey + ' select[name="limit"]');
-    if ($select.length && $select.val() !== '1000') {
-      $select.val('1000').trigger('change');
-      return false; // Knack will re-render — not ready yet
-    }
-    return true; // already at 1000 (or no dropdown found)
+    var $view = $('#' + viewKey);
+    var $select = $view.find('select[name="limit"]');
+    if (!$select.length || $select.val() === '1000') return true;
+    if ($view.data('scwBrFullPage')) return true;                  // one push per view instance
+    if (!$select.find('option[value="1000"]').length) return true;  // Knack cannot take it
+    $view.data('scwBrFullPage', true);
+    $select.val('1000').trigger('change');
+    return false; // Knack will re-render — not ready yet
   }
 
   // ── multi-view readiness tracking ────────────────────────────

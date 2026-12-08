@@ -14,6 +14,7 @@ trap 'rm -f "$TMP_BUNDLE"' EXIT
 cat \
   src/config.js \
   src/util.js \
+  src/features/product-catalog.js \
   src/features/patch-jquery-delegate-matching.js \
   src/features/session-timeout.js \
   src/features/_design-tokens.js \
@@ -22,6 +23,7 @@ cat \
   src/features/_render-totals-guard.js \
   src/features/_toolbar-registry.js \
   src/features/_v2-scroll-anchor.js \
+  src/features/_scroll-spy.js \
   src/features/disable-scroll-restoration.js \
   src/features/preserve-scroll-on-refresh.js \
   src/features/modal-refresh-redirect.js \
@@ -56,15 +58,18 @@ cat \
   src/features/ratking/scene-776-stub.js \
   src/features/modal-form-connection-sync.js \
   src/features/proposal-grid-v2.js \
+  src/features/sub-bid-document.js \
   src/features/survey-review-grid.js \
   src/features/proposal-pdf-export.js \
   src/features/proposal-preview-images.js \
   src/features/proposal-preview-expiration.js \
+  src/features/project-address-zip.js \
+  src/features/co-deployment-guard.js \
   src/features/published-proposal-render.js \
   src/features/accept-proposal-guard.js \
   src/features/secure-proposal-link.js \
-  src/features/bid-items-grid.js \
   src/features/bid-review/config.js \
+  src/features/bid-review/margin.js \
   src/features/bid-review/styles.js \
   src/features/bid-review/adapters.js \
   src/features/bid-review/transform.js \
@@ -72,6 +77,7 @@ cat \
   src/features/bid-review/actions.js \
   src/features/bid-review/change-requests.js \
   src/features/bid-review/init.js \
+  src/features/bid-orphan-cleanup.js \
   src/features/bid-review-v2/config.js \
   src/features/bid-review-v2/styles.js \
   src/features/bid-review-v2/state.js \
@@ -84,11 +90,13 @@ cat \
   src/features/bid-review-v2/search.js \
   src/features/bid-review-v2/edit.js \
   src/features/bid-review-v2/card.js \
+  src/features/bid-review-v2/header.js \
   src/features/mdf-edit-core.js \
   src/features/bid-review-v2/mdf-manage.js \
   src/features/bid-review-v2/bulk-cr.js \
   src/features/bid-review-v2/render.js \
   src/features/bid-review-v2/init.js \
+  src/features/bid-review-v2/sow-drop-audit.js \
   src/features/sub-bid-diff/config.js \
   src/features/sub-bid-diff/styles.js \
   src/features/sub-bid-diff/render.js \
@@ -166,10 +174,12 @@ cat \
   src/features/revision-accept-reject.js \
   src/features/proposal-type-chip.js \
   src/features/published-quote-info.js \
+  src/features/quote-extension.js \
   src/features/proposal-expiration-mirror.js \
   src/features/ops-review-pill.js \
   src/features/pq-expiration-edit.js \
   src/features/sow-grid-cards.js \
+  src/features/sow-delete-confirm.js \
   src/features/mdf-idf-cards.js \
   src/features/files-gallery.js \
   src/features/photo-grid-manager.js \
@@ -219,9 +229,9 @@ cat \
   src/features/worksheet-v2/card.js \
   src/features/worksheet-v2/photos.js \
   src/features/worksheet-v2/warnings.js \
+  src/features/worksheet-v2/discontinued-bar.js \
   src/features/worksheet-v2/summary.js \
   src/features/worksheet-v2/picker.js \
-  src/features/worksheet-v2/product-enabled-flag.js \
   src/features/worksheet-v2/edit.js \
   src/features/worksheet-v2/audit-log.js \
   src/features/worksheet-v2/mdf-notes.js \
@@ -229,9 +239,11 @@ cat \
   src/features/worksheet-v2/toolbar.js \
   src/features/worksheet-v2/sort.js \
   src/features/worksheet-v2/sow-filter.js \
+  src/features/worksheet-v2/sow-context.js \
   src/features/worksheet-v2/search.js \
   src/features/worksheet-v2/native-filter.js \
   src/features/worksheet-v2/bulk.js \
+  src/features/worksheet-v2/accessory-edit.js \
   src/features/worksheet-v2/prefill-accessory-parent.js \
   src/features/worksheet-v2/change-requests.js \
   src/features/worksheet-v2/poll.js \
@@ -242,6 +254,10 @@ cat \
   src/features/worksheet-v2/co-remove.js \
   src/features/worksheet-v2/co-add-item-form.js \
   src/features/worksheet-v2/sow-add-item-form.js \
+  src/features/mdf-site-route.js \
+  src/features/mdf-site-tools.js \
+  src/features/mdf-site-remote.js \
+  src/features/worksheet-v2/photo-assign.js \
   src/features/worksheet-v2/co-scene-header.js \
   src/features/worksheet-v2/co-value.js \
   src/features/worksheet-v2/co-sub-lock.js \
@@ -255,6 +271,7 @@ cat \
   src/features/survey-report-photo-lightbox.js \
   src/features/sales-change-request/render-v2.js \
   src/features/deliverables-worksheet.js \
+  src/features/deploy-client-report.js \
   src/features/customer-questionnaire.js \
   src/features/customer-account-link.js \
   src/features/customer-questionnaire-scene.js \

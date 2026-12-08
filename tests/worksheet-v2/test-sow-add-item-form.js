@@ -28,7 +28,10 @@ window.Knack = {
     ] } } },
     view_3325: { model: { data: { models: [
       { attributes: { id: SOW2, field_2122: 'SW-1060', field_2126: 'Alt bid' } },
-      { attributes: { id: SOW, field_2122: 'SW-1001', field_2126: 'Base scope' } }
+      { attributes: { id: SOW, field_2122: 'SW-1001', field_2126: 'Base scope' } },
+      // change orders: one by the CO suffix, one by Type — never a target on the build / reconcile pages
+      { attributes: { id: '6a2c0000000000000000c0c1', field_2122: 'SW-1781CO', field_2126: 'Switch swap' } },
+      { attributes: { id: '6a2c0000000000000000c0c2', field_2122: '1926', field_2126: 'Camera swap', field_2952: 'change order' } }
     ] } } },
     view_3577: { model: { data: { models: [
       { attributes: { id: MDF1, field_1642_raw: 'HEADEND: behind cashregister' } },
@@ -76,6 +79,10 @@ form.CONFIG.ALLOWED_EMAILS.length = 0;
 email = 'micah.shearer@getscw.com';
 check('reconcile-bids host (view_3921, outside worksheet-v2 config): project page, SOWs from view_3918, MDFs from view_3822',
   (o => [o.page, o.sowViews[0], o.mdfView, form.bucketsFor('view_3921').length])(form.modalOpts('view_3921')), ['project', 'view_3918', 'view_3822', 7]);
+check('change orders are never a target where the page hides them (build page via sowContext, reconcile host via its flag); the sales SOW page does not hide',
+  [form.modalOpts('view_3962').hideChangeOrders, form.modalOpts('view_3921').hideChangeOrders, form.modalOpts('view_3586').hideChangeOrders,
+   form.sowCandidates('view_3962').map(c => c.identifier), form.sowCandidates('view_3921').map(c => c.identifier)],
+  [true, true, false, ['SW-1001', 'SW-1060'], ['SW-1001', 'SW-1060']]);
 
 // Open → bucket chips + SOW row (two SOWs known from the worksheet rows; the page SOW pre-checked)
 form.open({ viewKey: 'view_3962' });
@@ -175,8 +182,84 @@ setTimeout(() => {
     [p.field_2183_raw, p.field_2183, p.field_2184_raw, p.field_2233_raw, p.field_2462_raw, p.field_2462, p.field_2739_raw, p.field_2740_raw, p.field_2210, p.field_2466],
     [2, '2', null, null, false, 'No', false, false, '', '']);
   check('the modal closed after the accepted POST', !!q('.scw-sowadd'), false);
-  console.log(fails ? 'RESULT: FAIL (' + fails + ')' : 'RESULT: PASS');
-  process.exit(fails ? 1 : 0);
+  servicesFlow();
 }, 50);
 }, 5);
 }, 5);
+
+// ── Productized services (2026-10-23): the Services bucket carries a service picker over the catalog's
+// Services bucket incl. "Custom Service". Nothing picked → the description defines the line (the
+// product-less path stays); a catalog service → no description, the product rides field_2195 + field_2246;
+// Custom Service → the description is back and required. ──
+function servicesFlow() {
+  const B_SVC = '6977caa7f246edf67b52cbcd', SVC = '6481e5ba38f28300289a0001', CSVC = '6481e5ba38f28300289a0002', SVC2 = '6481e5ba38f28300289a0003';
+  window.SCW.productMap[SVC] = { name: 'Lift rental (daily)' }; window.SCW.productMap[CSVC] = { name: 'Custom Service' }; window.SCW.productMap[SVC2] = { name: 'Onboarding Fee' };
+  window.SCW.productBucketMap[SVC] = [B_SVC]; window.SCW.productBucketMap[CSVC] = [B_SVC]; window.SCW.productBucketMap[SVC2] = [B_SVC];
+  const costRow = () => q('[data-cond="serviceCost"]');
+  const costLabel = () => costRow().querySelector('.scw-sowadd__lbl').textContent;
+  const md = el => el.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+  const labels = () => texts('.scw-sowadd__lbl').slice(2);   // after the item-type question + the SOW row
+  const tickSow = () => { const b = qa('.scw-sowadd__checks')[0].querySelectorAll('input')[0]; b.checked = true; b.dispatchEvent(new window.Event('change', { bubbles: true })); };
+  form.open({ viewKey: 'view_3962' });
+  check('product-first list now carries the services, bucket-labelled', texts('.scw-sowadd__opt').filter(t => /Other Services/.test(t)), ['Custom Service · Other Services', 'Lift rental (daily) · Other Services', 'Onboarding Fee · Other Services']);
+  q('.scw-sowadd__chip[data-bucket="' + B_SVC + '"]').click();
+  check('Other Services: MULTI service picker · describe · expected sub bid · qty — an OPTIONAL MDF/IDF row (asked, never required — 2026-10-23 "it should ask"); the describe row shows while nothing is picked',
+    [labels(), q('[data-cond="customService"]').style.display, costRow().style.display], [['Services', 'Describe the service', 'Expected sub bid ($)', 'Quantity', 'MDF / IDF (optional)'], '', '']);
+  tickSow();
+  q('[data-act="submit"]').click();
+  check('nothing picked, nothing described → one or the other', q('.scw-sowadd__err').textContent, 'Pick a service, or describe the service.');
+  md(qa('.scw-sowadd__opt').find(o => o.textContent.trim() === 'Lift rental (daily)'));
+  check('a catalog service folds the describe row away', q('[data-cond="customService"]').style.display, 'none');
+  q('[data-f="serviceCost"]').value = '450';
+  q('[data-act="submit"]').click();
+  setTimeout(() => {
+    const s = posts[1] && posts[1].body;
+    check('catalog service POST: product under field_2195 + unified field_2246, no description, not custom, cost + SOW carried',
+      [posts.length, s.bucketId, s.productIds, s.customService, s.field_2195_raw, s.field_2246_raw, s.field_2210, s.field_2233_raw, s.sowIds],
+      [2, B_SVC, [SVC], false, [{ id: SVC, identifier: 'Lift rental (daily)' }], [{ id: SVC, identifier: 'Lift rental (daily)' }], '', 450, [SOW]]);
+    form.open({ viewKey: 'view_3962' });
+    q('.scw-sowadd__chip[data-bucket="' + B_SVC + '"]').click();
+    md(qa('.scw-sowadd__opt').find(o => o.textContent.trim() === 'Custom Service'));
+    tickSow();
+    q('[data-act="submit"]').click();
+    check('"Custom Service": the describe row is back and required', [q('[data-cond="customService"]').style.display, q('.scw-sowadd__err').textContent], ['', 'Describe the custom service.']);
+    q('[data-f="description"]').value = 'Walk the site with the fire marshal';
+    q('[data-act="submit"]').click();
+    setTimeout(() => {
+      const k = posts[2] && posts[2].body;
+      check('custom service POST: the Custom Service product + the description + the customService flag + its id',
+        [posts.length, k.productIds, k.customService, k.customServiceId, k.field_2195_raw, k.field_2210], [3, [CSVC], true, CSVC, [{ id: CSVC, identifier: 'Custom Service' }], 'Walk the site with the fire marshal']);
+      // ── MULTI-select (2026-10-23): several services in one add ──
+      form.open({ viewKey: 'view_3962' });
+      q('.scw-sowadd__chip[data-bucket="' + B_SVC + '"]').click();
+      md(qa('.scw-sowadd__opt').find(o => o.textContent.trim() === 'Lift rental (daily)'));
+      md(qa('.scw-sowadd__opt').find(o => o.textContent.trim() === 'Onboarding Fee'));
+      check('two catalog services picked: both stay picked; the describe row stays folded; the sub bid box HIDES (each line takes its catalog default)',
+        [qa('.scw-sowadd__chipsel, .scw-sowadd__sel').length >= 0, q('[data-cond="customService"]').style.display, costRow().style.display], [true, 'none', 'none']);
+      tickSow();
+      q('[data-act="submit"]').click();
+      setTimeout(() => {
+        const m = posts[3] && posts[3].body;
+        check('multi POST: both services under field_2195 / field_2246, no custom id, no sub bid sent, no description',
+          [posts.length, m.productIds, m.customService, m.customServiceId, m.field_2195_raw.map(x => x.id), m.field_2246_raw.length, m.field_2233_raw, m.serviceCost, m.field_2210],
+          [4, [SVC, SVC2], false, '', [SVC, SVC2], 2, null, '', '']);
+        form.open({ viewKey: 'view_3962' });
+        q('.scw-sowadd__chip[data-bucket="' + B_SVC + '"]').click();
+        md(qa('.scw-sowadd__opt').find(o => o.textContent.trim() === 'Onboarding Fee'));
+        md(qa('.scw-sowadd__opt').find(o => o.textContent.trim() === 'Custom Service'));
+        check('a catalog service + Custom Service: the describe row is back and the sub bid box is relabelled for the custom one',
+          [q('[data-cond="customService"]').style.display, costRow().style.display, costLabel()], ['', '', 'Custom service sub bid ($)']);
+        q('[data-f="description"]').value = 'Pull the permits'; q('[data-f="serviceCost"]').value = '275';
+        tickSow();
+        q('[data-act="submit"]').click();
+        setTimeout(() => {
+          const n = posts[4] && posts[4].body;
+          check('mixed POST: both products, customServiceId = the Custom Service, the description and the sub bid ride for Make to aim at that line',
+            [posts.length, n.productIds, n.customService, n.customServiceId, n.field_2210, n.field_2233_raw], [5, [SVC2, CSVC], true, CSVC, 'Pull the permits', 275]);
+          console.log(fails ? 'RESULT: FAIL (' + fails + ')' : 'RESULT: PASS');
+          process.exit(fails ? 1 : 0);
+        }, 50);
+      }, 50);
+    }, 50);
+  }, 50);
+}

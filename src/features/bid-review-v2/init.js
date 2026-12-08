@@ -236,6 +236,9 @@
     document.addEventListener('click', function (e) {
       var sowHead = e.target.closest && e.target.closest('.scw-bid-review-v2__sow-header');
       if (!sowHead) return;
+      // Header rework: the header is the status line and the tabs are the
+      // only fold — one SOW shows at a time (header.js).
+      if (document.documentElement.hasAttribute('data-scw-br-v2-tabs')) return;
       if (e.target.closest('input, button, select, textarea, a')) return;
       var section = sowHead.closest('.scw-bid-review-v2__sow');
       if (!section) return;
@@ -251,6 +254,7 @@
       if (e.key !== 'Enter' && e.key !== ' ') return;
       var sowHead = e.target.closest && e.target.closest('.scw-bid-review-v2__sow-header');
       if (!sowHead || e.target !== sowHead) return;
+      if (document.documentElement.hasAttribute('data-scw-br-v2-tabs')) return;
       e.preventDefault();
       sowHead.click();
     });
@@ -314,8 +318,11 @@
       var tr = f.closest('tr');
       if (!tr) return;
       var type = f.getAttribute('data-scw-diff-field');
+      // The SOW side of a field lives in the SOW cell — except the designator,
+      // whose SOW value is the row-label cell (E-001 column).
       var target = tr.querySelector(
-        '.scw-bid-review-v2__sow-cell [data-scw-sow-field="' + type + '"]');
+        '.scw-bid-review-v2__sow-cell [data-scw-sow-field="' + type + '"], ' +
+        '.scw-bid-review-v2__row-label-cell [data-scw-sow-field="' + type + '"]');
       if (target) target.classList.toggle('scw-bid-review-v2__sow-field-hl', on);
     }
     document.addEventListener('mouseover', function (e) { hoverField(e, true); });
@@ -377,7 +384,8 @@
     ns.bulkCr.open({
       pkgId:      button.getAttribute('data-pkg-id') || button.getAttribute('data-package-id'),
       pkgName:    button.getAttribute('data-pkg-name') || '',
-      sowItemIds: ids
+      sowItemIds: ids,
+      sowId:      button.getAttribute('data-sow-id') || sowIdOf(button)
     });
   }
 
@@ -452,6 +460,89 @@
         e.preventDefault(); e.stopPropagation();
         var handled = v1.dispatchHeaderAction && v1.dispatchHeaderAction(headBtn);
         if (!handled && v1.dispatchCRAction) v1.dispatchCRAction(headBtn);
+        return;
+      }
+
+      // "+ Add to this SOW (also)" on a row whose line item lives on ANOTHER
+      // SOW (transform.js addMode 'union'): the line item exists, so no CR and
+      // no new record — the tray's union PUT of field_2154 through view_3921
+      // (sow-item-tray.js addToSow) adds this SOW and keeps the item's others.
+      // Its success path refetches (data.refetchAll), and the row comes back
+      // as a matched row. Must run before the generic cell-action dispatch
+      // below, which would hand a row_* action to v1's CR handler.
+      // "Take off the bid" on orphaned SCW-provided accessory lines folded
+      // under their device (transform.js foldOrphanAccessories) — one Make
+      // call (bid-orphan-cleanup.js → 06.09), which re-reads each survey item
+      // and takes this bid off it only when it still has no SOW line and no
+      // sub bid amount. Then the grid re-reads twice (the run takes a few
+      // seconds per line).
+      var orphanBtn = e.target.closest('[data-action="orphan_acc_off_bid"]');
+      if (orphanBtn) {
+        e.preventDefault(); e.stopPropagation();
+        var orphans = window.SCW.bidOrphans;
+        var oIds = String(orphanBtn.getAttribute('data-ids') || '').split(',').filter(Boolean);
+        var oPkg = orphanBtn.getAttribute('data-pkg-id') || '';
+        if (!orphans || typeof orphans.takeOffBid !== 'function' || !oIds.length || !oPkg) {
+          if (typeof v1.renderToast === 'function') v1.renderToast('Could not remove those lines from the bid — refresh and retry', 'error');
+          return;
+        }
+        var oN = oIds.length;
+        var oBid = orphanBtn.getAttribute('data-bid-name') || 'the bid';
+        var oSow = orphanBtn.getAttribute('data-sow-id') || '';
+        // The named lines, off the state the grid was rendered from.
+        var oItems = [];
+        try {
+          var oGrids = (ns.lastState && ns.lastState.sowGrids) || [];
+          for (var og = 0; og < oGrids.length; og++) {
+            if (oGrids[og].sowId !== oSow) continue;
+            var oList = (oGrids[og].orphanAccessories || {})[oPkg] || [];
+            for (var ol = 0; ol < oList.length; ol++) {
+              if (oIds.indexOf(oList[ol].id) !== -1) oItems.push(oList[ol]);
+            }
+          }
+        } catch (eo) { /* the window still names the count */ }
+        var oLabel = orphanBtn.textContent;
+        var ask = typeof orphans.confirmTakeOff === 'function'
+          ? orphans.confirmTakeOff({ bidName: oBid, items: oItems, count: oN })
+          : Promise.resolve(window.confirm('Remove ' + oN + ' line(s) from ' + oBid + '? A line with nothing on it is deleted from the survey; one with a note or a photo is kept, off the bid, with an SCW note.'));
+        ask.then(function (yes) {
+          if (!yes) return;
+          orphanBtn.disabled = true;
+          orphanBtn.textContent = 'Removing…';
+          orphans.takeOffBid(oPkg, oIds, { sowId: oSow, bidName: oBid }).then(function (res) {
+            if (res && res.ok) {
+              if (typeof v1.renderToast === 'function') {
+                v1.renderToast('Removing ' + oN + ' line' + (oN === 1 ? '' : 's') + ' from ' + oBid +
+                  ' — the grid refreshes in a few seconds', 'success');
+              }
+              var refetch = function () {
+                if (ns.data && typeof ns.data.refetchAll === 'function') ns.data.refetchAll();
+              };
+              setTimeout(refetch, 4000 + oN * 400);
+              setTimeout(refetch, 12000 + oN * 800);
+            } else {
+              orphanBtn.disabled = false;
+              orphanBtn.textContent = oLabel;
+              if (typeof v1.renderToast === 'function') {
+                v1.renderToast('Could not reach Make (' + ((res && res.status) || 'no response') + ') — nothing changed', 'error');
+              }
+            }
+          });
+        });
+        return;
+      }
+
+      var unionBtn = e.target.closest('[data-action="row_add_item_to_sow"]');
+      if (unionBtn) {
+        e.preventDefault(); e.stopPropagation();
+        var tray     = window.SCW.sowItemTray;
+        var unionItem = unionBtn.getAttribute('data-sow-item-id');
+        var unionSow  = unionBtn.getAttribute('data-sow-id');
+        if (tray && typeof tray.addToSow === 'function' && unionItem && unionSow) {
+          tray.addToSow(unionItem, unionSow, unionBtn);
+        } else if (typeof v1.renderToast === 'function') {
+          v1.renderToast('Could not add that line item — refresh and retry', 'error');
+        }
         return;
       }
 
@@ -802,10 +893,13 @@
         stubs.push({
           label: lblTxt,
           badge: badgeEl ? (badgeEl.textContent || '').trim() : 'Not on this bid',
-          // The live button node, data attributes intact — the CR
-          // dispatch handlers are document-delegated, so it works from
-          // the strip exactly as it does from the cell.
-          btn: body.querySelector('.scw-bid-review-v2__cell-actions button')
+          // The live button nodes, data attributes intact — the CR
+          // dispatch handlers are document-delegated, so they work from
+          // the strip exactly as they do from the cell. ALL of them: a
+          // "Not surveyed" stub carries "+ Add to bid" AND "Link bid
+          // item…"; taking only the first silently dropped the link.
+          btns: Array.prototype.slice.call(
+            body.querySelectorAll('.scw-bid-review-v2__cell-actions button'))
         });
         continue;
       }
@@ -850,7 +944,7 @@
         nm.className = 'scw-bid-review-v2__stub-chip-name';
         nm.textContent = s.label;
         chip.appendChild(nm);
-        if (s.btn) chip.appendChild(s.btn);
+        for (var sb = 0; sb < (s.btns || []).length; sb++) chip.appendChild(s.btns[sb]);
         chips.appendChild(chip);
       });
       strip.appendChild(chips);

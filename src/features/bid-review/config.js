@@ -37,6 +37,11 @@
     marginField:          'field_2749',  // SOW margin % (read-only display)
     subBidTotalField:     'field_2162',  // SOW sub-bid total (project-wide)
     projectMarginField:   'field_2158',  // SOW project margin % (input)
+    // "Increase project margin to X%" (margin.js): the hidden update form the
+    // margin is written through (a view-based PUT — see margin.js save), and
+    // the margin on labor the suggested project margin aims for.
+    marginWriteView:      'view_3923',
+    marginRecoveryTarget: 0.12,
     sowNameField:         'field_2126',  // SOW Name (editable text)
     // Write-target view for the Survey Costs + SOW Name inputs. Knack
     // writes go through a view (not a raw object_id endpoint) so the
@@ -110,6 +115,11 @@
       bidSurvey:       'field_2386',   // REL_survey (connection on bid package, view_3573)
       bidStatus:       'field_2550',   // Bid status (text field on bid package, view_3573)
       bidName:         'field_2636',   // Bid friendly name (text field on bid package, view_3573)
+      bidExpiration:   'field_2635',   // INPUT_expiration date on the bid package (view_3573) —
+                                       // the sub card's "Bid expires" line (quote-extension, 2026-11-05)
+      bidExtensionFlag: 'field_3316',  // FLAG_expiration extension requested on the bid package (2026-11-05) →
+                                       // the sub card's "Extension pending" chip (needs the column on view_3573)
+      bidExtensionDate: 'field_3317',  // INPUT_requested expiration date on the bid package (column on view_3573 too)
       bidSub:          '',             // REL_subcontractor on the bid package — TBD: expose
                                        // the sub connection as a column on view_3573 and put
                                        // its field key here; the comparison-grid column
@@ -159,6 +169,11 @@
       product:         'field_1949',   // product connection (display label)
       productName:     'field_1958',   // stored product name
       laborDesc:       'field_2020',   // labor description
+      productDesc:     'field_1962',   // STORED copy of the product's catalog description
+                                       // (02.01 writes it at create) — shown under the
+                                       // product name on SERVICE rows when populated
+                                       // (productized services, 2026-10-23). Builder:
+                                       // view_3921 must carry the column.
       qty:             'field_1964',   // quantity
       fee:             'field_2151',   // sub bid total / install fee
       installFee:      'field_2028',   // INSTALL FEE CALC_installation price extended
@@ -167,6 +182,8 @@
       proposalBucket:  'field_2219',   // proposal bucket (NOTE: differs from bid field_2366)
       sortOrder:       'field_2218',   // sort order (same key)
       displayLabel:    'field_1950',   // display label
+      dropPrefix:      'field_2240',   // LABEL_drop prefix (connection) — the designator's
+      dropNumber:      'field_1951',   // inputs; field_1950 is computed from them server-side
       existCabling:    'field_2461',   // existing cabling (same as SOW side)
       connDevice:      'field_1957',   // Connected Devices (SOW side)
       connTo:          'field_2197',   // Connected To (SOW side — camera/reader)

@@ -4,9 +4,12 @@
  * view_4086 deployment in config.js, flagged `remove`). Sibling of
  * co-adopt.js: the project's ACTIVE install line items are shown in the
  * familiar device-worksheet card style — same grouping + warnings the team
- * knows — each with a "− Remove" control (+ multi-select bulk).
+ * knows — each with an "Add Removal" control (+ multi-select bulk "Add
+ * Removal to CO"). The verb is ADD on purpose (2026-10-20): the click puts a
+ * Remove LINE on the change order; it does not remove anything from the CO —
+ * "Remove from change order" is the UNLINK of an adopted row (init.js).
  *
- *   [☐] chevron · label · product · flags · notes · warn · [− Remove]
+ *   [☐] chevron · label · product · flags · notes · warn · [Add Removal]
  *
  * Removal is NOT a delete. Flagging an install item creates a Remove LINE on
  * the change order — a SOW Line Item with CO Action = Remove and a
@@ -61,7 +64,7 @@
  * ⚠️ SHIP STATE (2026-07-07): the panel UI is live, but the write path is
  * gated on Builder fields that don't exist yet (SOW Line Item `CO Action` +
  * `Target install item`; install object `Removed by CO`) AND a Make scenario.
- * Until MAKE_CO_REMOVE_ITEMS_WEBHOOK is a real URL, "− Remove" reports "not
+ * Until MAKE_CO_REMOVE_ITEMS_WEBHOOK is a real URL, "Add Removal" reports "not
  * configured" (same graceful stub adoption shipped with). Once the target
  * field exists, set config `remove.targetField` so already-flagged items can
  * be detected across reloads instead of flipping optimistically.
@@ -106,7 +109,7 @@
   // true. field_2967 (Removed by CO) is what durably marks an item as slated
   // for removal, but Make writes it a beat after the webhook returns — so a
   // worksheet rebuild in that gap would read field_2967 still-blank and revert
-  // the just-removed item to a live "− Remove" button (the double-remove
+  // the just-removed item to a live "Add Removal" button (the double-remove
   // window). decorate() ORs this set with isFlagged() so the red flagged state
   // sticks from the moment of removal. Cleared only on full reload; once
   // field_2967 lands it's redundant. (A future Restore-via-CO flow would need
@@ -188,7 +191,7 @@
       '    minmax(0px, auto)     /* flag chits (RO, only-if-true) */',
       '    minmax(0px, 1.2fr)    /* SCW Notes (read-only here) */',
       '    28px                  /* warning */',
-      '    215px                 /* actions ("− Remove ⇄ Swap Product" / pills) */ !important;',
+      '    240px                 /* actions ("Add Removal ⇄ Swap Product" / pills) */ !important;',
       '}',
 
       // Non-cam install rows hide the (blank) label + flag cells and pin the
@@ -399,6 +402,15 @@
       '  border: 1px solid #c7d2fe; border-radius: 5px;',
       '  font: 600 11px/1.3 system-ui, -apple-system, sans-serif;',
       '}',
+      // Green "being added back" — a line on this change order re-adds an
+      // item an earlier one removed (co-adopt.js). Same slot, non-interactive.
+      '.scw-co-readd-flagged {',
+      '  display: inline-flex; align-items: center; gap: 4px;',
+      '  padding: 4px 9px; white-space: nowrap;',
+      '  background: #ecfdf5; color: #047857;',
+      '  border: 1px solid #a7f3d0; border-radius: 5px;',
+      '  font: 600 11px/1.3 system-ui, -apple-system, sans-serif;',
+      '}',
       // Whole-card indigo state for a drafted swap — the item stays visible
       // (it isn\'t leaving install scope; only its model is changing).
       '.scw-ws-v2-card.scw-co-swap-card--drafted {',
@@ -459,6 +471,23 @@
       '.scw-co-remove-toolbar .scw-co-swap-bulk[disabled] {',
       '  opacity: 0.55; cursor: default;',
       '}',
+      // CO worksheet: a Remove line's Mounting Hardware block lists the
+      // removed item's INSTALLED accessories (decorateCoView) under a muted
+      // caption, each with "Add Removal" or its removal state. The chips are
+      // the worksheet's own Mounting Hardware chips.
+      '.scw-co-tacc-row {',
+      '  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;',
+      '  margin-top: 6px;',
+      '}',
+      '.scw-co-tacc-lbl {',
+      '  flex: 0 0 100%; font: 600 10.5px/1.3 system-ui, -apple-system, sans-serif;',
+      '  color: #64748b;',
+      '}',
+      // A locked CO (co-ops-lock / co-sub-lock stamp the worksheet read-only)
+      // drafts nothing: the states stay, the button goes. The removal panel
+      // is read-only by design and has no .scw-co-tacc chips, so its own
+      // per-accessory buttons are untouched.
+      '.scw-ws-v2--readonly .scw-co-tacc .scw-co-remove-acc-x { display: none !important; }',
       // Both floating toolbars (this one + the CO worksheet's bulk bar) pin
       // to the same bottom-center spot — when both are active, lift this one
       // above the other so neither set of actions is buried.
@@ -503,6 +532,29 @@
     return sawField ? counts : null;
   }
 
+  // Install ids that an ADD line on the CO worksheet targets and no Remove
+  // line there does (so never a swap pair). With the install record already
+  // removed by an earlier change order, that Add is an ADD-BACK: co-adopt.js
+  // re-adds the earlier removal line, and 13.06b [219] puts the install
+  // record back in scope at signature.
+  function coAddBackTargets(viewKey) {
+    var add = Object.create(null), rem = Object.create(null), out = Object.create(null);
+    var recs = (ns.data && typeof ns.data.readRecords === 'function')
+      ? ns.data.readRecords(coViewFor(viewKey)) : [];
+    for (var i = 0; i < recs.length; i++) {
+      var r = recs[i];
+      if (!r) continue;
+      var raw = r[TARGET_FIELD + '_raw'];
+      var id = Array.isArray(raw) ? (raw[0] && raw[0].id) : (raw && raw.id);
+      if (!id) continue;
+      var act = String(r['field_2965'] || '').replace(/<[^>]*>/g, '').trim();
+      if (/remove/i.test(act)) rem[id] = true;
+      else if (/add/i.test(act)) add[id] = true;
+    }
+    for (var k in add) { if (!rem[k]) out[k] = true; }
+    return out;
+  }
+
   // Accessory children of an install item — install-object parent pointer is
   // field_2853 (the field_2464 analogue; see bulk.js accParentKeyFor).
   var INSTALL_ACC_PARENT = 'field_2853';
@@ -540,6 +592,140 @@
     if (_flaggedOptimistic[aRec.id] || _swappedOptimistic[aRec.id]) return true;
     if (tc && tc[aRec.id] >= 1) return true;
     return isFlagged(aRec, vcfgFor(viewKey));
+  }
+
+  // ── CO worksheet: a Remove line's installed accessories ──────────────
+  // 2026-10-30: "on a remove item you shouldn't be able to add an accessory —
+  // the only thing you should be able to do is identify that you want to
+  // remove one of the accessories attached to the deployment item you're
+  // removing." card.js drops the "+ Add" from a Remove line's Mounting
+  // Hardware block and names the line and its target install item on the
+  // block (data-scw-co-rm-line / -target). This lists that install item's
+  // accessories (install field_2853 back-pointers on the removal view) in the
+  // block — skipping any a credit line under the Remove line already takes
+  // out (data-scw-co-line-target) — each in one state:
+  //   live    → "Add Removal": a Remove line for JUST that accessory, through
+  //             the single-accessory path (confirmRemoveAccessory)
+  //   pending → the button disabled while the webhook runs
+  //   co      → struck rose + "on this CO" (a line on this CO targets it, the
+  //             session flag, or field_2967 names this CO or one of its lines)
+  //   removed → "removed" (field_2967 names another change order)
+  // Repainted on every render of the CO worksheet AND of the removal panel
+  // (the state lives on the removal view's records), and right after a
+  // removal ACKs: the Remove line's own card is not rebuilt when only an
+  // accessory's state changes.
+  var _pendingAcc = {};
+  function removalViewForCo(coViewKey) {
+    var vs = removeViews();
+    for (var i = 0; i < vs.length; i++) {
+      if (coViewFor(vs[i].sourceViewKey) === coViewKey) return vs[i];
+    }
+    return null;
+  }
+  function coAccState(aRec, vcfg, tc, coLineIds, coId) {
+    if (_pendingAcc[aRec.id]) return 'pending';
+    if (_flaggedOptimistic[aRec.id] || _swappedOptimistic[aRec.id]) return 'co';
+    if (tc && tc[aRec.id] >= 1) return 'co';
+    var rb = vcfg && vcfg.remove && vcfg.remove.removedByField;
+    var raw = rb ? aRec[rb + '_raw'] : null;
+    var one = Array.isArray(raw) ? raw[0] : raw;
+    if (one && one.id) return (coLineIds[one.id] || one.id === coId) ? 'co' : 'removed';
+    return isFlagged(aRec, vcfg) ? 'removed' : 'live';
+  }
+  function decorateCoView(coViewKey) {
+    var panel = document.getElementById('scw-ws-v2-' + coViewKey);
+    if (!panel) return;
+    var blocks = panel.querySelectorAll('[data-scw-co-rm-line]');
+    if (!blocks.length) return;
+    var vcfg = removalViewForCo(coViewKey);
+    if (!vcfg) return;
+    injectStyles();
+    var rk = vcfg.sourceViewKey;
+    var tc = coTargetCounts(rk);
+    var coLineIds = {};
+    var coRecs = (ns.data && typeof ns.data.readRecords === 'function')
+      ? ns.data.readRecords(coViewKey) : [];
+    for (var c = 0; c < coRecs.length; c++) {
+      if (coRecs[c] && coRecs[c].id) coLineIds[coRecs[c].id] = true;
+    }
+    var coId = getCoSowId();
+    var Fv = (ns.cfg && typeof ns.cfg.fields === 'function')
+      ? (ns.cfg.fields(rk) || {}) : {};
+    for (var b = 0; b < blocks.length; b++) {
+      var block = blocks[b];
+      var old = block.querySelector('.scw-co-tacc-row');
+      if (old) old.parentNode.removeChild(old);
+      var lineId = block.getAttribute('data-scw-co-rm-line') || '';
+      var target = block.getAttribute('data-scw-co-rm-target') || '';
+      var taken = {};
+      var credits = block.querySelectorAll('[data-scw-co-line-target]');
+      for (var t = 0; t < credits.length; t++) {
+        taken[credits[t].getAttribute('data-scw-co-line-target')] = true;
+      }
+      var accs = target ? accessoryChildren(rk, target) : [];
+      var html = '';
+      for (var a = 0; a < accs.length; a++) {
+        var aRec = accs[a];
+        if (!aRec || !aRec.id || taken[aRec.id]) continue;
+        var lbl = accessoryLabel(aRec, rk);
+        var q = parseFloat(readTxt(aRec, Fv.qty));
+        var shown = lbl + ((isFinite(q) && q > 1) ? ' \u00d7' + q : '');
+        var st = coAccState(aRec, vcfg, tc, coLineIds, coId);
+        var tip = st === 'co' ? ' \u2014 slated for removal on this change order'
+          : st === 'removed' ? ' \u2014 already removed by another change order'
+          : ' \u2014 installed with this item';
+        var tail;
+        if (st === 'co') {
+          tail = '<span class="scw-co-remove-acc-tag">on this CO</span>';
+        } else if (st === 'removed') {
+          tail = '<span class="scw-ws-v2-mh-removed">removed</span>';
+        } else {
+          tail = '<button type="button" class="scw-co-remove-acc-x scw-co-remove-acc-x--detail" ' +
+              'data-scw-co-remove-acc="' + escHtml(aRec.id) + '" ' +
+              'data-scw-co-remove-acc-label="' + escHtml(lbl) + '" ' +
+              'data-scw-co-remove-view="' + escHtml(rk) + '" ' +
+              'data-scw-co-remove-ctx="co-line" ' +
+              'data-scw-co-remove-line="' + escHtml(lineId) + '"' +
+              (st === 'pending' ? ' disabled' : '') + ' ' +
+              'title="Add a removal for this accessory \u2014 it gets its own Remove line on this change order" ' +
+              'aria-label="Add removal for accessory ' + escHtml(lbl) + '">' +
+              (st === 'pending' ? 'Adding\u2026' : 'Add Removal') +
+            '</button>';
+        }
+        html += '<span class="scw-ws-v2-mh-chip-wrap scw-co-tacc' +
+            (st === 'co' ? ' scw-co-remove-acc-chip--flagged' : '') +
+            (st === 'removed' ? ' scw-ws-v2-mh-chip-wrap--removed' : '') + '" ' +
+            'data-scw-co-tacc="' + escHtml(aRec.id) + '" ' +
+            'data-scw-co-tacc-state="' + st + '" ' +
+            'title="' + escHtml(shown + tip) + '">' +
+          '<span class="scw-ws-v2-mh-chip scw-ws-v2-mh-chip--inert">' + escHtml(shown) + '</span>' +
+          tail +
+        '</span>';
+      }
+      // The "—" under an empty chip list would contradict the row below.
+      var empty = block.querySelector('.scw-ws-v2-mh-list > .scw-ws-v2-mh-empty');
+      if (empty) empty.style.display = html ? 'none' : '';
+      if (!html) continue;
+      var row = document.createElement('div');
+      row.className = 'scw-co-tacc-row';
+      row.innerHTML = '<span class="scw-co-tacc-lbl">Installed with this item</span>' + html;
+      var list = block.querySelector('.scw-ws-v2-mh-list');
+      if (list && list.parentNode === block) block.insertBefore(row, list.nextSibling);
+      else block.appendChild(row);
+    }
+  }
+  // Busy state for an "Add Removal" on a Remove line's card: the chip is
+  // rebuilt on every repaint, so the state lives in _pendingAcc.
+  function coLineUi(accId, removalKey) {
+    var coKey = coViewFor(removalKey);
+    function repaint() {
+      try { decorateCoView(coKey); } catch (e) { /* the next render repaints */ }
+    }
+    return {
+      busy: function () { _pendingAcc[accId] = true; repaint(); },
+      done: function () { delete _pendingAcc[accId]; repaint(); },
+      fail: function () { delete _pendingAcc[accId]; repaint(); }
+    };
   }
 
   // ── TEMPORARY DIAGNOSTIC ─────────────────────────────────────────────
@@ -679,8 +865,8 @@
             'data-scw-co-remove-acc="' + aRec.id + '" ' +
             'data-scw-co-remove-acc-label="' + escHtml(lbl) + '" ' +
             'data-scw-co-remove-view="' + viewKey + '" ' +
-            'title="Remove just this accessory on the change order — the device stays" ' +
-            'aria-label="Remove accessory ' + escHtml(lbl) + '">&times;</button>' +
+            'title="Add a removal for just this accessory — the device stays installed" ' +
+            'aria-label="Add removal for accessory ' + escHtml(lbl) + '">&times;</button>' +
           '</span>';
       }
     }
@@ -727,9 +913,9 @@
       btn.setAttribute('data-scw-co-remove-acc', accId);
       btn.setAttribute('data-scw-co-remove-acc-label', lbl);
       btn.setAttribute('data-scw-co-remove-view', viewKey);
-      btn.title = 'Remove just this accessory on the change order \u2014 the device stays';
-      btn.setAttribute('aria-label', 'Remove accessory ' + lbl);
-      btn.textContent = 'Remove';
+      btn.title = 'Add a removal for just this accessory \u2014 the device stays installed';
+      btn.setAttribute('aria-label', 'Add removal for accessory ' + lbl);
+      btn.textContent = 'Add Removal';
       wrap.appendChild(btn);
     }
   }
@@ -807,6 +993,17 @@
         card.classList.add('scw-co-remove-card--flagged');
         card.classList.remove('scw-co-swap-card--drafted');
       }
+    } else if (state === 'readd') {
+      delete _sel[rid];
+      act.innerHTML = '<span class="scw-co-readd-flagged" ' +
+        'title="An earlier change order removed this item and a line on this ' +
+        'change order adds it back. It returns to active scope when this ' +
+        'change order is signed.">\u21ba Being added back</span>';
+      lockCheck();
+      if (card) {
+        card.classList.remove('scw-co-remove-card--flagged');
+        card.classList.remove('scw-co-swap-card--drafted');
+      }
     } else if (state === 'swapped') {
       delete _sel[rid];
       act.innerHTML = '<span class="scw-co-swap-flagged" ' +
@@ -826,7 +1023,8 @@
         act.innerHTML = '<button type="button" class="' + BTN_CLS + '" ' +
           'data-scw-co-remove="' + rid + '" ' +
           'data-scw-co-remove-view="' + viewKey + '" ' +
-          'title="Flag this install item for removal on the change order">− Remove</button>' +
+          'title="Add a Remove line to the change order for this install item — ' +
+          'it stays installed until the CO is signed">Add Removal</button>' +
           (canSwap
             ? '<button type="button" class="scw-co-swap-btn" ' +
               'data-scw-co-swap="' + rid + '" ' +
@@ -936,6 +1134,7 @@
     // install id = swap pair, 1 = plain remove. null until field_2966 is a
     // column on the CO view — then optimistic sets + field_2967 carry it.
     var tc = coTargetCounts(viewKey);
+    var addBack = coAddBackTargets(viewKey);
     var cards = container.querySelectorAll('.scw-ws-v2-card[data-scw-ws-v2-record]');
     for (var i = 0; i < cards.length; i++) {
       var card = cards[i];
@@ -950,6 +1149,10 @@
       var state = 'live';
       if (_swappedOptimistic[rid] || (tc && tc[rid] >= 2)) {
         state = 'swapped';
+      } else if (addBack[rid] && isFlagged(rec, vcfg)) {
+        // Removed by an earlier change order, and a line on THIS one adds it
+        // back: not "slated for removal".
+        state = 'readd';
       } else if (isFlagged(rec, vcfg) || _flaggedOptimistic[rid] ||
                  (tc && tc[rid] === 1)) {
         // field_2967 (durable, flips at signature) OR the session-optimistic
@@ -998,7 +1201,7 @@
     _toolbar.innerHTML =
       '<span class="scw-ws-v2-bulk-count">0 selected</span>' +
       '<button type="button" class="' + BULK_CLS + '" ' +
-        'data-scw-co-remove-bulk="' + viewKey + '">Remove from Change Order</button>' +
+        'data-scw-co-remove-bulk="' + viewKey + '">Add Removal to CO</button>' +
       '<button type="button" class="scw-co-swap-bulk" ' +
         'data-scw-co-swap-bulk="' + viewKey + '">⇄ Swap Product</button>' +
       '<button type="button" class="scw-co-remove-clear" ' +
@@ -1048,6 +1251,12 @@
     }
   }
 
+  /** Bulk button label: the verb is ADD — the click drafts Remove lines on
+   *  the CO, it removes nothing from it. Count-aware past one selection. */
+  function bulkRemoveLabel(n) {
+    return n > 1 ? 'Add ' + n + ' Removals to CO' : 'Add Removal to CO';
+  }
+
   function updateBulkToolbar(viewKey) {
     var n = selCount();
     var bar = ensureBulkToolbar(viewKey);
@@ -1056,6 +1265,13 @@
     // Swap applies to the swappable subset — show its count when it differs
     // from the selection, disable at 0. Skipped while a batch is drafting so
     // a mid-batch re-render can't clobber the progress label.
+    var rb = bar.querySelector('.' + BULK_CLS);
+    if (rb && !rb.hasAttribute('data-scw-co-remove-busy')) {
+      rb.textContent = bulkRemoveLabel(n);
+      rb.title = 'Add a Remove line to the change order for ' +
+        (n === 1 ? 'the selected item' : 'each selected item') +
+        ' — nothing leaves install scope until the CO is signed';
+    }
     var sw = bar.querySelector('.scw-co-swap-bulk');
     if (sw && !sw.hasAttribute('data-scw-co-swap-busy')) {
       var swN = n ? swappableSelection(viewKey).length : 0;
@@ -1175,6 +1391,9 @@
           var row = card && card.querySelector('.scw-ws-v2-row');
           if (row) setRowState(row, allIds[k], viewKey, 'removed');
         }
+        // A Remove line's card on the CO worksheet lists these accessories
+        // too (decorateCoView) — repaint it now, not at the next render.
+        try { decorateCoView(coViewFor(viewKey)); } catch (eCo) { /* next render */ }
         updateBulkToolbar(viewKey);
         // Repatch the install grid — the refetch repopulates field_2967 so the
         // just-removed item(s) render in the red "slated for removal" state
@@ -1185,7 +1404,7 @@
       }
       ui.fail();
       alert((data && (data.error || data.message)) ||
-        'Failed to flag the item' + (ids.length > 1 ? 's' : '') + ' for removal.');
+        'Failed to add the removal' + (ids.length > 1 ? 's' : '') + ' to the change order.');
     }).catch(function (err) {
       ui.fail();
       alert('Webhook error: ' + (err && err.message ? err.message : err));
@@ -1217,7 +1436,7 @@
   // top-level Remove line targeting the accessory's install record — there
   // is no device Remove line to parent it to.
   function confirmRemoveAccessory(accId, label, viewKey, ui) {
-    var parentLbl = '';
+    var parentLbl = '', parentId = '';
     var recs = (ns.data && typeof ns.data.readRecords === 'function')
       ? ns.data.readRecords(viewKey) : [];
     for (var i = 0; i < recs.length; i++) {
@@ -1225,18 +1444,33 @@
       var raw = recs[i][INSTALL_ACC_PARENT + '_raw'];
       var one = Array.isArray(raw) ? raw[0] : raw;
       parentLbl = one ? String(one.identifier || '').replace(/<[^>]*>/g, '').trim() : '';
+      parentId = (one && one.id) || '';
       break;
     }
-    var title = 'Remove this accessory?';
-    var lead = '<b>' + escHtml(label || 'This accessory') + '</b> gets its own ' +
-      '<b>Remove</b> line on the change order. ' +
-      (parentLbl ? 'Its device (<b>' + escHtml(parentLbl) + '</b>)' : 'Its device') +
-      ' stays installed. Nothing leaves install scope until the CO is signed.';
+    // "Its device stays installed" is only true while the device is live:
+    // on a device already slated for removal (or a swap) on this CO — the
+    // Remove line card's "Add Removal" (decorateCoView) is always that case —
+    // the copy just names the device the accessory came with.
+    var tcP = parentId ? coTargetCounts(viewKey) : null;
+    var pRec = parentId ? recordIndex(viewKey)[parentId] : null;
+    var parentGoing = !!parentId && !!(_flaggedOptimistic[parentId] ||
+      _swappedOptimistic[parentId] || (tcP && tcP[parentId] >= 1) ||
+      (pRec && isFlagged(pRec, vcfgFor(viewKey))));
+    var title = 'Add a removal for this accessory?';
+    var lead = parentGoing
+      ? '<b>' + escHtml(label || 'This accessory') + '</b>' +
+        (parentLbl ? ' (installed with <b>' + escHtml(parentLbl) + '</b>)' : '') +
+        ' gets its own <b>Remove</b> line on the change order. ' +
+        'Nothing leaves install scope until the CO is signed.'
+      : '<b>' + escHtml(label || 'This accessory') + '</b> gets its own ' +
+        '<b>Remove</b> line on the change order. ' +
+        (parentLbl ? 'Its device (<b>' + escHtml(parentLbl) + '</b>)' : 'Its device') +
+        ' stays installed. Nothing leaves install scope until the CO is signed.';
     function go() { fireRemove([accId], viewKey, ui, null); }
     if (ns.confirmModal && typeof ns.confirmModal === 'function') {
       ns.confirmModal({
         title: title, body: lead,
-        okLabel: 'Flag for removal', cancelLabel: 'Cancel'
+        okLabel: 'Add Removal to CO', cancelLabel: 'Cancel'
       }).then(function (ok) { if (ok) go(); });
       return;
     }
@@ -1270,11 +1504,13 @@
         !(ns.confirmModal && typeof ns.confirmModal === 'function')) {
       // No accessories involved (or no modal to host the choice — then
       // accessories ride along by default, stated in the prompt).
-      var msg = 'Flag ' + (one ? 'this install item' : n + ' selected install items') +
-        ' for removal on the change order?' +
+      var msg = 'Add ' + (one ? 'a removal' : n + ' removals') + ' to the change order for ' +
+        (one ? 'this install item' : 'the ' + n + ' selected install items') + '?' +
+        '\n\nThe installed item' + (one ? ' stays' : 's stay') +
+        ' in place until the CO is signed.' +
         (accIds.length
-          ? '\n\n(' + (one ? 'Its ' : 'Their ') + accIds.length +
-            ' associated accessor' + (accIds.length === 1 ? 'y is' : 'ies are') +
+          ? '\n\n(Removals for ' + (one ? 'its ' : 'their ') + accIds.length +
+            ' associated accessor' + (accIds.length === 1 ? 'y are' : 'ies are') +
             ' included.)'
           : '');
       if (!window.confirm(msg)) return;
@@ -1284,11 +1520,12 @@
     var includeAccs = true;   // default: the mounting goes with the device
     var accWord = 'accessor' + (accIds.length === 1 ? 'y' : 'ies');
     var body =
-      'This drafts a <b>Remove</b> line on the change order for each item — ' +
-      'nothing leaves install scope until the CO is signed.' +
+      'This adds a <b>Remove</b> line to the change order for ' +
+      (one ? 'this item' : 'each item') + ' and credits it back — the installed ' +
+      (one ? 'item stays' : 'items stay') + ' in place until the CO is signed.' +
       '<label class="scw-co-remove-accopt">' +
         '<input type="checkbox" id="scw-co-remove-incacc" checked>' +
-        '<span>Also remove ' + (one ? 'its' : 'their') + ' <b>' +
+        '<span>Also add removals for ' + (one ? 'its' : 'their') + ' <b>' +
           accIds.length + ' associated ' + accWord + '</b> ' +
           '(the mounting hardware is credited on the CO too)</span>' +
       '</label>' +
@@ -1296,10 +1533,10 @@
         accWord + ' installed — e.g. when the mount stays in place for a ' +
         'future device.</span>';
     ns.confirmModal({
-      title: one ? 'Flag this install item for removal?'
-                 : 'Flag ' + n + ' install items for removal?',
+      title: one ? 'Add a removal to the change order?'
+                 : 'Add ' + n + ' removals to the change order?',
       body: body,
-      okLabel: 'Flag for removal',
+      okLabel: bulkRemoveLabel(n),
       cancelLabel: 'Cancel'
     }).then(function (ok) {
       if (!ok) return;
@@ -1790,9 +2027,12 @@
       refetchAfterRemove(vk);
       decorateSoon(vs[i]);
     }
+    try { decorateCoView(coViewKey); } catch (e) { /* next render */ }
   }
   ns.coRemove = ns.coRemove || {};
   ns.coRemove.onCoLineDeleted = onCoLineDeleted;
+  ns.coRemove.decorateCoView   = decorateCoView;
+  ns.coRemove.removalViewForCo = removalViewForCo;
 
   // ── Wiring ────────────────────────────────────────────────────────────
   var views = removeViews();
@@ -1810,12 +2050,41 @@
     if (ns.data && typeof ns.data.subscribeRendered === 'function') {
       ns.data.subscribeRendered(vcfg.sourceViewKey, function () {
         try { decorate(vcfg); } catch (e) { decorateSoon(vcfg); }
+        // The CO worksheet's Remove-line cards list this panel's records
+        // (decorateCoView) — repaint them with the panel's fresh state.
+        try { decorateCoView(coViewFor(vcfg.sourceViewKey)); } catch (e2) { /* next render */ }
       });
     } else if (ns.data && typeof ns.data.subscribe === 'function') {
       ns.data.subscribe(vcfg.sourceViewKey, function () { decorateSoon(vcfg); });
     }
     $(document).on('knack-view-render.' + vcfg.sourceViewKey + '.scwCoRemove',
       function () { decorateSoon(vcfg); });
+  });
+
+  // The CO worksheet each panel feeds: re-list every Remove line's installed
+  // accessories after each render of the worksheet (the panel's own render
+  // repaints them too — see its subscriber above).
+  var _coWired = {};
+  views.forEach(function (vcfg) {
+    var coKey = coViewFor(vcfg.sourceViewKey);
+    if (_coWired[coKey]) return;
+    _coWired[coKey] = true;
+    function paint() {
+      try { decorateCoView(coKey); } catch (e) { /* the next render repaints */ }
+      // A panel row's state (live / slated / swap drafted / being added
+      // back) is read off the CO worksheet's lines, so it is stale the moment
+      // a line is added to or taken off the change order without this
+      // panel re-rendering. Repaint every panel that feeds this worksheet.
+      for (var pi = 0; pi < views.length; pi++) {
+        if (coViewFor(views[pi].sourceViewKey) !== coKey) continue;
+        try { decorate(views[pi]); } catch (e2) { /* its own render repaints */ }
+      }
+    }
+    if (ns.data && typeof ns.data.subscribeRendered === 'function') {
+      ns.data.subscribeRendered(coKey, paint);
+    }
+    $(document).on('knack-view-render.' + coKey + '.scwCoRemoveLines',
+      function () { setTimeout(paint, 0); });
   });
 
   // Shift-click range select — same anchor semantics as bulk.js: a plain
@@ -1955,17 +2224,26 @@
       e.preventDefault();
       e.stopPropagation();
       if (accBtn.disabled) return;
-      confirmRemoveAccessory(
-        accBtn.getAttribute('data-scw-co-remove-acc'),
-        accBtn.getAttribute('data-scw-co-remove-acc-label'),
-        accBtn.getAttribute('data-scw-co-remove-view'), {
-          busy: function () { accBtn.disabled = true; },
-          done: function () { /* chip flipped by fireRemove */ },
-          fail: function () { accBtn.disabled = false; }
-        });
+      // Locked CO worksheet (read-only panel): the CSS hides the button; this
+      // is the keyboard belt.
+      if (accBtn.getAttribute('data-scw-co-remove-ctx') === 'co-line' &&
+          accBtn.closest('.scw-ws-v2--readonly')) return;
+      var accId = accBtn.getAttribute('data-scw-co-remove-acc');
+      var accVk = accBtn.getAttribute('data-scw-co-remove-view');
+      // On a CO Remove line's card (decorateCoView) the chip is rebuilt on
+      // every repaint, so its busy state lives in _pendingAcc.
+      var accUi = accBtn.getAttribute('data-scw-co-remove-ctx') === 'co-line'
+        ? coLineUi(accId, accVk)
+        : {
+            busy: function () { accBtn.disabled = true; },
+            done: function () { /* chip flipped by fireRemove */ },
+            fail: function () { accBtn.disabled = false; }
+          };
+      confirmRemoveAccessory(accId, accBtn.getAttribute('data-scw-co-remove-acc-label'),
+        accVk, accUi);
       return;
     }
-    // Single-row "− Remove".
+    // Single-row "Add Removal".
     var btn = e.target && e.target.closest &&
       e.target.closest('.' + BTN_CLS + '[data-scw-co-remove]');
     if (btn && !btn.disabled) {
@@ -1976,10 +2254,10 @@
       confirmRemove([rid], vk, {
         busy: function () {
           btn.disabled = true;
-          btn.innerHTML = '<span class="scw-co-remove-spin"></span> Removing…';
+          btn.innerHTML = '<span class="scw-co-remove-spin"></span> Adding removal…';
         },
         done: function () { /* row flipped to Flagged by fireRemove */ },
-        fail: function () { btn.disabled = false; btn.textContent = '− Remove'; }
+        fail: function () { btn.disabled = false; btn.textContent = 'Add Removal'; }
       });
       return;
     }
@@ -2002,7 +2280,7 @@
       });
       return;
     }
-    // Bulk "Remove from Change Order" in the floating toolbar.
+    // Bulk "Add Removal to CO" in the floating toolbar.
     var bulk = e.target && e.target.closest &&
       e.target.closest('.' + BULK_CLS + '[data-scw-co-remove-bulk]');
     if (bulk && !bulk.disabled) {
@@ -2014,16 +2292,20 @@
       confirmRemove(ids, vkB, {
         busy: function () {
           bulk.disabled = true;
-          bulk.innerHTML = '<span class="scw-co-remove-spin"></span> Removing…';
+          bulk.setAttribute('data-scw-co-remove-busy', '1');   // keep the progress label through re-renders
+          bulk.innerHTML = '<span class="scw-co-remove-spin"></span> Adding removal' +
+            (ids.length > 1 ? 's' : '') + '…';
         },
         done: function () {
           bulk.disabled = false;
-          bulk.textContent = 'Remove from Change Order';
+          bulk.removeAttribute('data-scw-co-remove-busy');
+          bulk.textContent = bulkRemoveLabel(0);
           updateBulkToolbar(vkB);
         },
         fail: function () {
           bulk.disabled = false;
-          bulk.textContent = 'Remove from Change Order';
+          bulk.removeAttribute('data-scw-co-remove-busy');
+          bulk.textContent = bulkRemoveLabel(0);
           updateBulkToolbar(vkB);
         }
       });

@@ -714,6 +714,7 @@
                 padding: '8px 10px', border: '1px solid #cbd5e1', 'border-radius': '8px', background: '#fff',
                 font: '13.5px/1.5 system-ui, sans-serif', color: '#0f172a', margin: '0' });
     }
+    hideStampInputs(cfg, el);
     var formEl = el.querySelector('form');
     var knSubmit = formEl && formEl.querySelector('button[type="submit"], input[type="submit"], .kn-submit .kn-button');
     var row = knSubmit ? knSubmit.parentNode : formEl;
@@ -774,6 +775,46 @@
     }
     bindSave(cfg, form.viewKey);
   }
+  /** What a form element contributes to the POST. A connection input's
+   *  hidden carrier (<input class="connection">) holds URL-encoded JSON —
+   *  "%5B%5D" with nothing picked, '%5B%22<id>%22%5D' after a pick — never a
+   *  value to send as it stands: sent verbatim, Knack stores a BLANK
+   *  connection (2026-11-30: every note saved through the form after the
+   *  Account input was added to it landed with no author, and the push to
+   *  ClickUp / Slack stops on a note with no author). Decoded to the id(s);
+   *  '' when nothing is picked. */
+  function fieldValue(f) {
+    var s = String(f.value == null ? '' : f.value);
+    var carrier = (f.type === 'hidden') && (/\bconnection\b/.test(f.className || '') || /^\s*(%5B|%7B|\[|\{)/i.test(s));
+    if (!carrier) return s;
+    var t = s.trim();
+    if (/%5B|%7B|%22/i.test(t)) { try { t = decodeURIComponent(t); } catch (e) { /* not encoded */ } }
+    if (t.charAt(0) !== '[' && t.charAt(0) !== '{') return HEX24.test(t) ? t : '';
+    var ids = [];
+    try {
+      var j = JSON.parse(t), arr = Array.isArray(j) ? j : [j];
+      for (var i = 0; i < arr.length; i++) {
+        var id = arr[i] && typeof arr[i] === 'object' ? arr[i].id : arr[i];
+        if (HEX24.test(String(id || ''))) ids.push(String(id));
+      }
+    } catch (e) { /* not JSON: nothing usable */ }
+    return ids.length > 1 ? ids : (ids[0] || '');
+  }
+  /** The author and the note date are never asked: the note is written by
+   *  whoever is logged in, now. Their inputs (on the form so the POST can
+   *  carry them) stay out of sight. */
+  function hideStampInputs(cfg, el) {
+    var F = cfg.fields, keys = [F.author, F.date];
+    for (var i = 0; i < keys.length; i++) {
+      if (!keys[i]) continue;
+      var wraps = el.querySelectorAll('#kn-input-' + keys[i] + ', [data-input-id="' + keys[i] + '"]');
+      for (var w = 0; w < wraps.length; w++) wraps[w].style.setProperty('display', 'none', 'important');
+    }
+  }
+  function hasValue(got) {
+    if (Array.isArray(got)) return got.length > 0;
+    return !!(got && (got.id || got.date || String(got).replace(/<[^>]*>/g, '').trim()));
+  }
   /** POST the form's inputs (every name="field_N" — the note, the hidden
    *  project connection) through the form view; then pin, refetch, clear. */
   var _saving = {};
@@ -795,26 +836,28 @@
         body[key] = []; for (var o = 0; o < f.options.length; o++) if (f.options[o].selected && f.options[o].value) body[key].push(f.options[o].value);
         continue;
       }
-      if (f.value !== '' && body[key] == null) body[key] = f.value;
+      var fv = fieldValue(f);
+      if (fv !== '' && body[key] == null) body[key] = fv;
     }
     body[F.note] = text;
     var inputs = liveInputs(el);
     var cb = el.querySelector('input[name="scw_pin"]');
     var wantPin = !!(cb && cb.checked && !cb.disabled);
     if (wantPin && inputs[F.pinned]) body[F.pinned] = true;
-    // Author + date. The form's record rules set them on Knack's OWN
-    // submit only — a view-based POST runs no form rules (confirmed live
-    // 2026-10-05: notes landed with no author). Stamp them from the
-    // session instead: in the POST when the form carries the inputs,
-    // else through the notes grid right after (same PUT the pin uses).
+    // Author + date: ALWAYS the logged-in user, now — whatever the form's
+    // own inputs hold (they are hidden; an untouched Account input used to
+    // win over the stamp and the note landed with no author). Sent in the
+    // POST when the form carries the inputs; the created record is then
+    // CHECKED, and whatever did not land is written through the notes grid
+    // (same PUT the pin uses).
     // ⚠️ Builder: that grid must have the author / date columns
-    // inline-editable or the PUT is ignored (warned below).
+    // inline-editable or the PUT is ignored (said in the status line).
     var who = null;
     try { who = Knack.getUserAttributes(); } catch (e) { /* no user */ }
     var stamp = {};
     if (F.author && who && who.id) stamp[F.author] = who.id;
     if (F.date) stamp[F.date] = nowStamp();
-    for (var sk in stamp) if (inputs[sk] && body[sk] == null) body[sk] = stamp[sk];
+    for (var sk in stamp) { if (inputs[sk]) body[sk] = stamp[sk]; else delete body[sk]; }
     var save = el.querySelector('.scw-notes-addform__save'), status = el.querySelector('.scw-notes-compose__status');
     _saving[viewKey] = true;
     if (save) save.disabled = true;
@@ -849,26 +892,31 @@
         // when the created record came back without them.
         var pb = {}, any = false;
         if (wantPin && !body[F.pinned]) { pb[F.pinned] = true; any = true; }
+        // Sent in the POST or not: only what the created record SHOWS counts
+        // as saved (a POST can carry the author and Knack still store none).
         for (var k in stamp) {
-          if (body[k] != null) continue;                // sent in the POST
           var got = record && (record[k + '_raw'] != null ? record[k + '_raw'] : record[k]);
-          var has = Array.isArray(got) ? got.length > 0 : !!(got && (got.id || String(got).trim()));
-          if (!has) { pb[k] = stamp[k]; any = true; }
+          if (!hasValue(got)) { pb[k] = stamp[k]; any = true; }
         }
+        var noAuthor = function (why) {
+          console.warn('[scw-pinned-notes] note ' + newId + ' has no author (' + why + ') — ' + F.author +
+            ' must be an inline-editable column on ' + cfg.notesView + ' or a rule / input on ' + viewKey);
+          flashSaved(cfg, 'Note saved, but without its author. Push it to ClickUp and Slack only after the author is set.', 12000);
+        };
         if (any && newId && typeof SCW.knackRecordUrl === 'function') {
           SCW.knackAjax({ url: SCW.knackRecordUrl(cfg.notesView, newId), type: 'PUT', data: JSON.stringify(pb),
             success: function (res2) {
               var r2 = res2 && (res2.record || res2);
-              if (r2 && F.author && pb[F.author] && r2[F.author + '_raw'] !== undefined) {
-                var a2 = r2[F.author + '_raw'];
-                if (!(Array.isArray(a2) ? a2.length : a2)) {
-                  console.warn('[scw-pinned-notes] author not saved — make ' + F.author + ' (and ' + F.date +
-                    ') inline-editable columns on ' + cfg.notesView + ' in Builder, or add them as inputs on ' + viewKey);
-                }
+              if (r2 && F.author && pb[F.author] && r2[F.author + '_raw'] !== undefined && !hasValue(r2[F.author + '_raw'])) {
+                noAuthor('the grid ignored the write');
               }
               refetch();
             },
-            error: function (xhr) { console.warn('[scw-pinned-notes] follow-up save after add failed', xhr && xhr.status, pb); refetch(); } });
+            error: function (xhr) {
+              console.warn('[scw-pinned-notes] follow-up save after add failed', xhr && xhr.status, pb);
+              if (F.author && pb[F.author]) noAuthor('HTTP ' + (xhr && xhr.status));
+              refetch();
+            } });
         } else {
           refetch();
         }
@@ -883,13 +931,13 @@
   function liveInputs(el) { return domInputs(el); }
   /** "Note saved." in the form's own status line for a moment (the list
    *  below is Knack's to rewrite; nothing of ours lives in it). */
-  function flashSaved(cfg, text) {
+  function flashSaved(cfg, text, ms) {
     var el = cfg.addFormView ? liveFormEl(cfg.addFormView) : adoptedForm(cfg);
     var status = el && el.querySelector('.scw-notes-compose__status');
     if (!status) return;
     status.textContent = text;
     clearTimeout(status.__t);
-    status.__t = setTimeout(function () { if (status.textContent === text) status.textContent = ''; }, 2500);
+    status.__t = setTimeout(function () { if (status.textContent === text) status.textContent = ''; }, ms || 2500);
   }
   // One console line per state CHANGE of the add form, so a live report can
   // say which path ran without a debugger.

@@ -93,12 +93,24 @@
       coAction:      'field_2965',
       // Product's catalog description — a quiet sub-row under the L3 product
       // name (the name alone doesn't say what a "[SPECIAL ORDER] SCW-PS18C"
-      // is). OPTIONAL: '' until the SOW Line Item object carries a stored /
-      // formula copy of the product description AND it is a column on every
-      // dataViewKey above (view_4140, view_3371). Not a PROBE_FIELD — the grid
-      // renders without it; the row simply doesn't appear.
-      productDesc:   ''
+      // is). field_1962 is the SOW Line Item's STORED copy of the product's
+      // description (Make 02.01 writes it at create from the product's
+      // field_57). Builder: it must be a column on every dataViewKey above
+      // (view_4140, view_3371) — not a PROBE_FIELD, the grid renders without
+      // it and the row simply doesn't appear. Set 2026-10-23 for productized
+      // services (an onboarding fee's detail lives in the product description).
+      productDesc:   'field_1962'
     },
+    // Which bucket kinds render the catalog-description sub-row: an array of
+    // descKindOf() values — bucketKind()'s 'services' | 'assumptions' |
+    // 'default', plus 'license' for the License bucket (licenseBucketIds / a
+    // bucket label starting "Licen[cs]e") — or null for every bucket.
+    // Services + licenses only: a license line is the product name, qty and
+    // cost and nothing else, so the catalog description IS its detail
+    // ("Pro Video Monitoring / Remote Guarding" says nothing about what is
+    // monitored, 2026-10-23). Widening it to every product puts a
+    // description line under every device on every proposal.
+    productDescKinds: ['services', 'license'],
 
     // Detail views already on the scene (rendered hidden) that v1 also reads.
     sowDetailView:      'view_3861',  // field_2725 FLAG_released to sales
@@ -126,6 +138,10 @@
     camReaderBucketId:   '6481e5ba38f283002898113c',
     servicesBucketIds:   ['6977caa7f246edf67b52cbcd'],
     assumptionsBucketIds: ['697b7a023a31502ec68b3303'],
+    // License bucket (view_3371's lines) — read by descKindOf() for the
+    // catalog-description gate only; bucketKind() keeps licenses 'default'
+    // (they have no rendering rule of their own).
+    licenseBucketIds:    ['645554dce6f3a60028362a6a'],
 
     // L2 label context by (possibly renamed) label — mirrors v1's l2Context.
     contextByLabel: {
@@ -195,6 +211,71 @@
       .replace(/<(?!\/?(br|b|ul|ol|li)\b)[^>]*>/gi, '')
       .replace(/<\s*br\s*\/?\s*>/gi, '<br />');
   }
+  // Product description (field_1962, the stored copy of the product's rich
+  // text) → limited HTML that KEEPS THE AUTHOR'S STRUCTURE. Knack rich text
+  // is one <p> per paragraph (plus <br>s, bold and lists); sanitizeLimited
+  // alone strips the <p>s and runs every paragraph into one line, and the
+  // plain-text read (readText) did the same — a six-paragraph license
+  // description read as one 90-word run (2026-10-23). Paragraphs stay
+  // PARAGRAPHS (<p>, so the renderers can put half a line between them —
+  // a <br /> made a paragraph break look like a line break), a <br> inside
+  // one stays a line break, a list is a block of its own, empty paragraphs
+  // are dropped, and only b / br / p / ul / ol / li survive — WITHOUT
+  // attributes (the stored snapshot must never carry one).
+  var DESC_PARA = '\u2029';   // paragraph-boundary marker while converting
+  function descHtmlOf(html) {
+    if (!html) return '';
+    var s = decodeEntities(String(html));
+    // Lists first, one block each. Inside an item the editor often wraps
+    // the text in <p>; those read as line breaks so an item never splits
+    // the list.
+    s = s.replace(/<(ul|ol)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi, function (m, tag, inner) {
+      inner = inner
+        .replace(/<li\b[^>]*>\s*<(?:p|div)\b[^>]*>/gi, '<li>')
+        .replace(/<\/(?:p|div)\s*>\s*<\/li\s*>/gi, '</li>')
+        .replace(/<\/(?:p|div)\s*>\s*<(?:p|div)\b[^>]*>/gi, '<br />')
+        .replace(/<\/?(?:p|div)\b[^>]*>/gi, '');
+      tag = tag.toLowerCase();
+      return DESC_PARA + '<' + tag + '>' + inner + '</' + tag + '>' + DESC_PARA;
+    });
+    s = s
+      .replace(/<\s*br\s*\/?\s*>/gi, '\n')
+      // two or more <br>s in a row = a blank line = a paragraph break
+      .replace(/\n(?:[^\S\n]*\n)+/g, DESC_PARA)
+      .replace(/<\/\s*(p|div|h[1-6]|blockquote|pre|tr|table)\s*>/gi, DESC_PARA)
+      .replace(/<\s*(p|div|h[1-6]|blockquote|pre|tr|table)\b[^>]*>/gi, '')
+      .replace(/<\/?strong\b[^>]*>/gi, function (t) { return t.replace(/strong/gi, 'b'); })
+      .replace(/<(?!\/?(b|ul|ol|li)\b)[^>]*>/gi, '')
+      .replace(/<(\/?)(b|ul|ol|li)\b[^>]*>/gi, '<$1$2>');
+    var paras = [];
+    s.split(DESC_PARA).forEach(function (para) {
+      var lines = [];
+      para.split('\n').forEach(function (ln) {
+        var t = norm(ln);
+        if (t && !isBlankish(t)) lines.push(t);
+      });
+      if (lines.length) paras.push(lines);
+    });
+    // ONE paragraph of several lines: the editor that wrote it separates
+    // paragraphs with <br> (there are no <p>s to read — the live license
+    // descriptions, 2026-10-23), so every line is a paragraph. With 2+
+    // paragraphs a <br> inside one is a deliberate line break and stays.
+    if (paras.length === 1 && paras[0].length > 1 && !/^<(ul|ol)>/i.test(paras[0][0])) {
+      paras = paras[0].map(function (ln) { return [ln]; });
+    }
+    var out = '';
+    paras.forEach(function (lines) {
+      var body = lines.join('<br />');
+      out += /^<(ul|ol)>/i.test(body) ? body : '<p>' + body + '</p>';
+    });
+    return out;
+  }
+  // Half a line between the description's blocks, stamped INLINE on every
+  // block after the first (the grid's stylesheet rule is its twin; an
+  // inline margin survives whatever Knack's own CSS says about <p>).
+  function descBlocksSpaced(html) {
+    return String(html || '').replace(/(<\/(?:p|ul|ol)>)\s*<(p|ul|ol)>/gi, '$1<$2 style="margin-top:0.5em">');
+  }
   // MDF/IDF display names ("TYPE: ##: Name") leave an empty middle segment
   // on HEADENDs, which never carry a ## — "HEADEND: : Chief's Office".
   // Collapse the empty segment so headers read "HEADEND: Chief's Office".
@@ -219,16 +300,32 @@
     return null;
   }
   function readText(rec, f) { return norm(stripHtml(rec && rec[f])); }
-  // First non-blank product description across the L3's records ('' when the
-  // field isn't configured / not a column). One product → one description.
-  function productDescOf(recs) {
+  // First record among the L3's with a non-blank product description (null
+  // when the field isn't configured / not a column, when the bucket's
+  // descKind is not in CONFIG.productDescKinds, or when every record is
+  // blank). One product → one description.
+  function productDescRec(recs, kind) {
     var f = CONFIG.fields.productDesc;
-    if (!f) return '';
+    if (!f) return null;
+    var kinds = CONFIG.productDescKinds;
+    if (Array.isArray(kinds) && kinds.indexOf(kind || '') === -1) return null;
     for (var i = 0; i < (recs || []).length; i++) {
       var t = readText(recs[i], f);
-      if (t && !isBlankish(t)) return t;
+      if (t && !isBlankish(t)) return recs[i];
     }
-    return '';
+    return null;
+  }
+  // The description as flat text (whitespace-collapsed, one line) — the
+  // payload's `productDesc`, the fallback every renderer keeps.
+  function productDescOf(recs, kind) {
+    var rec = productDescRec(recs, kind);
+    return rec ? readText(rec, CONFIG.fields.productDesc) : '';
+  }
+  // The description as limited HTML with its line breaks (descHtmlOf) —
+  // what the grid renders and the payload's `productDescHtml`.
+  function productDescHtmlOf(recs, kind) {
+    var rec = productDescRec(recs, kind);
+    return rec ? descHtmlOf(rec[CONFIG.fields.productDesc]) : '';
   }
   function readNum(rec, f) {
     var raw = rec && rec[f + '_raw'];
@@ -488,6 +585,19 @@
     if (lb === 'services') return 'services';
     if (CONFIG.assumptionsLabels.indexOf(lb) !== -1) return 'assumptions';
     return 'default';
+  }
+  // The License bucket, by id or by label ("License", "Licenses",
+  // "Licence…") — the same test worksheet-v2 groups.js / bid-review-v2
+  // transform.js use to route licenses to their synthetic group.
+  function isLicenseBucket(bucket) {
+    if (!bucket) return false;
+    if (bucket.bucketId && CONFIG.licenseBucketIds.indexOf(bucket.bucketId) !== -1) return true;
+    return /^\s*licen[cs]e/i.test(norm(bucket.label));
+  }
+  // Kind for the catalog-description gate (productDescKinds) ONLY: a
+  // license bucket reads 'license', everything else its bucketKind().
+  function descKindOf(bucket, kind) {
+    return isLicenseBucket(bucket) ? 'license' : kind;
   }
   function contextOf(displayLabel, bucket) {
     if (bucket.bucketId === CONFIG.camReaderBucketId) return 'drop';
@@ -762,10 +872,10 @@
         ]);
         // Quiet catalog-description sub-row, directly under the name and
         // above the labor description(s). No qty / cost of its own.
-        var pDesc = productDescOf(product.items);
-        if (pDesc) {
+        var pDescHtml = productDescHtmlOf(product.items, bctx.descKind);
+        if (pDescHtml) {
           pushRow('scw-pg2-l3desc' + tintCls, [
-            { html: '<span class="scw-pg2-l3-desc">' + esc(pDesc) + '</span>' },
+            { html: '<div class="scw-pg2-l3-desc">' + descBlocksSpaced(pDescHtml) + '</div>' },
             { html: '' }, { html: '' }
           ]);
         }
@@ -1013,12 +1123,15 @@
         if (promoted && kind === 'assumptions') displayLabel = 'General Project Assumptions';
         var bctx = {
           kind: kind,
+          descKind: descKindOf(bucket, kind),
           displayLabel: displayLabel,
           context: contextOf(displayLabel, bucket),
-          // Services hide the product-name headers but KEEP qty/cost and
-          // the subtotal (matches v1's live rendering of "Other Services");
-          // assumptions hide all of it.
-          hideL3: kind === 'services' || kind === 'assumptions',
+          // Services: the product-name header shows only when the line HAS
+          // a product (productized services, 2026-10-23 — the blank-label
+          // gate below hides it for description-only lines, as before);
+          // qty/cost and the subtotal are kept either way. Assumptions hide
+          // all of it.
+          hideL3: kind === 'assumptions',
           hideQtyCost: kind === 'assumptions',
           prods: [], parentRecs: [], allRecs: []
         };
@@ -1419,8 +1532,17 @@
     return (v < 0 ? '-' : '') + '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
-  function buildPublishData(v1ViewId) {
+  // popts.masked — the publish is TBD (bid not released, or a forced
+  // publish-sow-tbd): every subtotal carries EQUIPMENT ONLY, exactly as the
+  // masked on-page grid sums them (renderGrid laborSum). The TBD pass in
+  // proposal-pdf-export masks the labor lines and the Installation / Grand
+  // Total lines; without this the bucket and location subtotals still summed
+  // the labor in, so equipment subtracted from them gave the hidden labor
+  // away (SW2059, 2026-11-04: every subtotal = equipment + install, to the
+  // dollar, $102,752 in all).
+  function buildPublishData(v1ViewId, popts) {
     if (!CONFIG.enabled) return null;
+    var masked = !!(popts && popts.masked);
     var vcfg = CONFIG.views[v1ViewId];
     if (!vcfg || !vcfg.dataViewKey) return null;
     var records = readRecords(vcfg.dataViewKey);
@@ -1455,8 +1577,10 @@
       return { list: compressLabelsArr(names), count: names.length };
     }
 
+    function laborOf(recs) { return masked ? 0 : sumRecs(recs, F.labor); }
+
     function l1FooterData(title, recs) {
-      var subtotal = sumRecs(recs, F.hardware) + sumRecs(recs, F.labor);
+      var subtotal = sumRecs(recs, F.hardware) + laborOf(recs);
       if (Math.abs(subtotal) < 0.01) return null;
       // SIGNED (see pushL1Footer): a CO's removed-side discounts are negative.
       var discount = sumRecs(recs, F.lineDiscount);
@@ -1516,8 +1640,11 @@
             connectedDevicesCount: cd.count,
             connectedDeviceGroups: cdGroups || undefined,
             // Catalog description — proposal-pdf-export renders it as the
-            // quiet l4-proddesc row under the product name ('' → no row).
-            productDesc: productDescOf(product.items),
+            // quiet l4-proddesc row under the product name ('' → no row):
+            // the HTML variant (line breaks, bold, lists) when present,
+            // the flat text as the fallback.
+            productDesc: productDescOf(product.items, bctx.descKind),
+            productDescHtml: productDescHtmlOf(product.items, bctx.descKind),
             isMountingHardware: bctx.isMounting, lineItems: [],
           };
           products.push(prod);
@@ -1604,10 +1731,14 @@
     }
 
     function pubBucketFooter(bctx) {
+      var hw = sumRecs(bctx.allRecs, F.hardware);
+      var labor = laborOf(bctx.allRecs);
       return {
         label: bctx.displayLabel,
         qty: bctx.context === 'drop' ? Math.round(sumRecs(bctx.parentRecs, F.qty)) : 0,
-        cost: pubMoney(sumRecs(bctx.allRecs, F.hardware) + sumRecs(bctx.allRecs, F.labor)),
+        // Masked: a bucket with no equipment money (services) reads TBD, as
+        // the masked on-page footer does — never a $0.00 that looks priced.
+        cost: (masked && Math.abs(hw) < 0.005) ? 'TBD' : pubMoney(hw + labor),
       };
     }
 
@@ -1689,9 +1820,9 @@
         if (rule && rule.renames[displayLabel]) displayLabel = rule.renames[displayLabel];
         if (promoted && kind === 'assumptions') displayLabel = 'General Project Assumptions';
         var bctx = {
-          kind: kind, displayLabel: displayLabel,
+          kind: kind, descKind: descKindOf(bucket, kind), displayLabel: displayLabel,
           context: contextOf(displayLabel, bucket),
-          hideL3: kind === 'services' || kind === 'assumptions',
+          hideL3: kind === 'assumptions',   // services: shown when the line has a product (2026-10-23)
           isMounting: norm(displayLabel).toLowerCase() === CONFIG.mountingHardwareLabel,
           prods: [], parentRecs: [], allRecs: []
         };
@@ -1808,6 +1939,12 @@
       // Catalog description under the product name: quiet, no top rule.
       '.scw-pg2-l3desc td { padding-top: 2px; border-top: 0; font-weight: 300; color: #64748b; }',
       '.scw-pg2-l3-desc { display: block; font-size: 13px; line-height: 1.35; max-width: 110ch; }',
+      '.scw-pg2-l3-desc b { font-weight: 600; }',
+      // Paragraphs / lists are blocks; half a line between them (a paragraph
+      // break must read as more than a line break), none above the first.
+      '.scw-pg2-l3desc .scw-pg2-l3-desc p { margin: 0; }',
+      '.scw-pg2-l3desc .scw-pg2-l3-desc ul, .scw-pg2-l3desc .scw-pg2-l3-desc ol { margin: 0 0 0 18px; padding: 0; }',
+      '.scw-pg2-l3desc .scw-pg2-l3-desc > :not(:first-child) { margin-top: 0.5em; }',
       // Callouts: orange for the LABEL only; the designator list itself is
       // quiet gray fine print (dense projects were a wall of bold orange).
       '.scw-pg2-l4-conn { display: block; margin-top: 4px; line-height: 1.4; font-size: 12px; color: #64748b; font-weight: 400; max-width: 110ch; }',
@@ -2336,6 +2473,10 @@
     // proposal-pdf-export delegates its grid scrape here when v2 owns
     // the view — see scrapeGridView() in proposal-pdf-export.js.
     buildPublishData: buildPublishData,
+    // Rich text → limited HTML with its paragraphs (the description rows),
+    // and the inline half-line gap the grid stamps between its blocks.
+    descHtmlOf: descHtmlOf,
+    descBlocksSpaced: descBlocksSpaced,
     // Dump the v1 view's Builder grouping config — used to verify the
     // derived grouping fields match what Knack actually groups by.
     dumpV1Groups: function (viewKey) {

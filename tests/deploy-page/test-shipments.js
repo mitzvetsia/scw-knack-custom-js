@@ -178,7 +178,7 @@ scene([
                     { sku: '2115T0GE', name: 'Electrical Box Mount for Deputy v2; Deputy v3; Sheriff; Informant; Scout - EMB26DFD', qty: 30, serials: [] },
                     { sku: '10ftpmc', name: '10&#039; PMC HDMI - PMC-HDMI-010', qty: 4, serials: [] },
                     { sku: '00406142', name: '', qty: 3, serials: [] }] }),
-  shipRec({ id: 's2', orderNo: 'SO-1002', omsId: 'OMS-2', status: 'Rolling down a hill', synced: now - 3600000, shipDate: now - DAY, carrier: 'FedEx', tracking: '77', sync: 'Missing in OMS' }),
+  shipRec({ id: 's2', orderNo: 'SO-1002', omsId: 'OMS-2', status: 'Rolling down a hill', synced: now - 3600000, shipDate: now - DAY, carrier: 'Estes Freight', tracking: '77', sync: 'Missing in OMS' }),
   shipRec({ id: 's3', orderNo: 'SO-1003', omsId: 'OMS-3', status: '', orderStatus: 'Processing', synced: now - 3600000,
             items: [{ sku: 'BRK-6', name: 'The 6" \'Big\' Bracket, v2', qty: 1, serials: [] }] })
 ]);
@@ -187,9 +187,10 @@ const tray = opened && opened.el;
 check('open() puts the tray in the deploy drawer, titled and tagged for the drawer to clear',
   [opened && opened.title, opened && opened.eyebrow, tray && tray.classList.contains('scw-deploy-drawer__custom')],
   ['Shipments', '3 · Installation', true]);
-check('the drawer leads with freshness and the re-check button',
-  [tray.querySelector('.scw-ships__freshness').textContent, !!tray.querySelector('[data-scw-ships-resync]'), tray.querySelector('.scw-ships__stalebanner') === null],
-  ['Last synced 1 hour ago', true, true]);
+check('the drawer leads with freshness; the re-check (re-pull) control is OFF by default (2026-10-16) and nothing in the drawer invites one',
+  [tray.querySelector('.scw-ships__freshness').textContent, api.resyncEnabled(), !!tray.querySelector('[data-scw-ships-resync]'),
+   !!tray.querySelector('[data-scw-ships-ref]'), /re-?check|resync|re-?pull/i.test(tray.textContent), tray.querySelector('.scw-ships__stalebanner') === null],
+  ['Last synced 1 hour ago', false, false, false, false, true]);
 check('counts: total, shipped, not shipped, and the missing-in-OMS warning',
   [...tray.querySelectorAll('.scw-ships__counts span')].map(s => s.textContent),
   ['3shipments', '2shipped', '1not shipped', '1missing in OMS']);
@@ -243,10 +244,11 @@ check('a name with no compatibility list and no model code is left exactly as it
    ['1×', 'The Lookout Mini 5.0', '26ZV5M-MINI-V2 · 0235UL3C', 'Serial 210235UL3C325B000013']]);
 check('a product name with a quote survives, because the blob percent-encodes every string',
   cards[1].querySelector('.scw-ships__item-name').textContent, 'The 6" \'Big\' Bracket, v2');
-check('no contents blob → no disclosure, but NEVER a silent blank: the card says the snapshot is missing and that a resync fills it',
+check('no contents blob → no disclosure, but NEVER a silent blank: the card says the snapshot is missing and that the OMS sync fills it (no resync hint while re-check is off)',
   [cards[0].querySelector('.scw-ships__more--items'),
+   /OMS sync fills this in/i.test(cards[0].querySelector('.scw-ships__nocontents').textContent),
    /resync/i.test(cards[0].querySelector('.scw-ships__nocontents').textContent)],
-  [null, true]);
+  [null, true, false]);
 // The other way contents can be empty: nobody put the JSON column on the view.
 // Same blank to the eye, completely different fix — so the card must name it.
 (() => {
@@ -260,13 +262,102 @@ check('no contents blob → no disclosure, but NEVER a silent blank: the card sa
 // A carrier with no tracking URL: the number is still shown, selectable, but not a dead link.
 check('an unlinkable carrier still shows the number, as text rather than a broken link',
   (() => { const b = cards[0].querySelector('.scw-ships__actions .scw-ships__btn'); return [b.tagName, b.className.indexOf('--num') > 0, b.textContent, b.getAttribute('href')]; })(),
-  ['SPAN', true, 'FedEx 77', null]);
+  ['SPAN', true, 'Estes Freight 77', null]);
+
+// ── Carrier read off the tracking number (2026-12-04) ───────────────
+// ShipEdge's carrier is the one the ORDER asked for. Live: two FedEx labels (12 digits) on
+// UPS-method orders arrived as carrier "UPS" with UPS links built for them.
+check('the number\'s shape names the carrier where it is unambiguous; anything else is left to the stored carrier',
+  ['1ZY8557F0395885473', '384450642054', '880040583378', '123456789012345', '9622001900005105600000000054',
+   '9400100000000000000000', 'EA123456789US', '0012345678901234567', '1234567890', 'JD014600006281234567', '1Z001', '', 'PICK UP']
+    .map(api.carrierByNumber),
+  ['ups', 'fedex', 'fedex', 'fedex', '', 'usps', 'usps', '', '', 'dhl', '', '', '']);
+check('stored carrier text is normalised: method codes and long names read',
+  ['UPS', 'EUPSGRND', 'UPS Ground', 'FEDEX GROUND', 'Fedex', 'USPS Priority', 'Stamps.com', 'DHL Express', 'Ground', 'PICK', '']
+    .map(api.carrierByName),
+  ['ups', 'ups', 'ups', 'fedex', 'fedex', 'usps', 'usps', 'dhl', '', '', '']);
+scene([
+  // The live failure: a FedEx number stored under UPS with a UPS link.
+  shipRec({ id: 'c1', orderNo: 'autobot_10166_1_2_2', status: 'shipped', synced: now - 3600000, shipDate: now - DAY,
+            carrier: 'UPS', tracking: '384450642054', trackUrl: 'https://www.ups.com/track?tracknum=384450642054' }),
+  // Agreement: the stored link is kept as it is.
+  shipRec({ id: 'c2', orderNo: 'autobot_10184_1', status: 'shipped', synced: now - 3600000, shipDate: now - 2 * DAY,
+            carrier: 'UPS', tracking: '1ZY8557F4297950271', trackUrl: 'https://stored/1ZY8557F4297950271' }),
+  // A method code with no link: the carrier is named and the link built.
+  shipRec({ id: 'c3', orderNo: 'SO-3', status: 'shipped', synced: now - 3600000, shipDate: now - 3 * DAY,
+            carrier: 'EUPSGRND', tracking: '1ZY8557F0399126348' }),
+  // A multi-box order lists two numbers: one button each.
+  shipRec({ id: 'c4', orderNo: 'SO-4', status: 'shipped', synced: now - 3600000, shipDate: now - 4 * DAY,
+            carrier: 'FedEx', tracking: '880040583378, 880040583389' }),
+  // A customer pickup: no tracking button, "Picked up".
+  shipRec({ id: 'c5', orderNo: 'autobot_10195', status: 'shipped', synced: now - 3600000, shipDate: now - 5 * DAY,
+            carrier: 'PICK', tracking: 'PICK UP', trackUrl: 'https://www.ups.com/track?tracknum=PICK%20UP',
+            shipTo: '64da887553259f002926ba2a' })
+]);
+api.open();
+(() => {
+  const byOrder = {};
+  [...opened.el.querySelectorAll('.scw-ships__card')].forEach(c => { byOrder[c.querySelector('.scw-ships__order').textContent] = c; });
+  const btns = no => [...byOrder[no].querySelectorAll('.scw-ships__btn--track, .scw-ships__btn--num')].map(b => [b.textContent, b.getAttribute('href')]);
+  check('a FedEx number stored as UPS: the button says FedEx and links to FedEx, and its tooltip says what ShipEdge had',
+    [btns('autobot_10166_1_2_2'), byOrder['autobot_10166_1_2_2'].querySelector('.scw-ships__btn--track').getAttribute('title')],
+    [[['Track · FedEx 384450642054↗', 'https://www.fedex.com/fedextrack/?trknbr=384450642054']],
+     'ShipEdge lists UPS, but this is a FedEx tracking number']);
+  check('carrier and number agree: the stored link is kept untouched', btns('autobot_10184_1'),
+    [['Track · UPS 1ZY8557F4297950271↗', 'https://stored/1ZY8557F4297950271']]);
+  check('a ship-method code with no stored link: named UPS, link built', btns('SO-3'),
+    [['Track · UPS 1ZY8557F0399126348↗', 'https://www.ups.com/track?tracknum=1ZY8557F0399126348']]);
+  check('two tracking numbers on one order: one button each', btns('SO-4'),
+    [['Track · FedEx 880040583378↗', 'https://www.fedex.com/fedextrack/?trknbr=880040583378'],
+     ['Track · FedEx 880040583389↗', 'https://www.fedex.com/fedextrack/?trknbr=880040583389']]);
+  check('a customer pickup: no tracking button, "Picked up <date>", and a record id in the ship-to name is not shown',
+    [btns('autobot_10195'), byOrder['autobot_10195'].querySelector('.scw-ships__when').textContent,
+     /64da887553259f002926ba2a/.test(byOrder['autobot_10195'].textContent)],
+    [[], 'Picked up ' + new Date(now - 5 * DAY).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }), false]);
+})();
+
+// ── Divided orders (2026-12-04) ─────────────────────────────────────
+// ShipEdge splits an order into child orders (_1, _2 …); the parent reads "divided", never ships
+// and carries no tracking. It is folded away (still openable) and counted nowhere.
+scene([
+  shipRec({ id: 'd0', orderNo: 'autobot_10166', status: 'divided', orderStatus: 'divided', carrier: 'UPS', synced: now - 3600000,
+            trackUrl: 'https://www.ups.com/track?tracknum=' }),
+  shipRec({ id: 'd1', orderNo: 'autobot_10166_1', status: 'divided', orderStatus: 'divided', carrier: 'UPS', synced: now - 3600000 }),
+  shipRec({ id: 'd2', orderNo: 'autobot_10166_2', status: 'shipped', carrier: 'UPS', tracking: '1Z21YW050394088014', synced: now - 3600000, shipDate: now - DAY }),
+  shipRec({ id: 'd3', orderNo: 'autobot_10166_1_1', status: 'shipped', carrier: 'UPS', tracking: '1ZY8557F0395478430', synced: now - 3600000, shipDate: now - 2 * DAY }),
+  shipRec({ id: 'd4', orderNo: 'autobot_10166_3', status: 'pending', carrier: 'UPS', synced: now - 3600000 })
+]);
+check('divided parents count nowhere on the tile', lineText(),
+  '3 shipments · 1 not shipped yet · last shipped ' + new Date(now - DAY).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }));
+api.open();
+(() => {
+  const el = opened.el;
+  const det = el.querySelector('[data-scw-ships-divided]');
+  const top = [...el.querySelectorAll('.scw-ships__list')][0];
+  check('drawer counts leave them out too', [...el.querySelectorAll('.scw-ships__counts span')].map(s => s.textContent),
+    ['3shipments', '2shipped', '1not shipped']);
+  check('the main list holds only the real shipments; the divided parents sit in a CLOSED disclosure after it',
+    [[...top.children].map(c => c.querySelector('.scw-ships__order').textContent).filter(n => /^autobot_10166$|^autobot_10166_1$/.test(n)),
+     !!det, det && det.open, det && det.querySelector('summary').textContent,
+     det && [...det.querySelectorAll('.scw-ships__card .scw-ships__order')].map(o => o.textContent)],
+    [[], true, false, '2 divided orders — not counted above', ['autobot_10166', 'autobot_10166_1']]);
+  check('a divided card says what happened instead of "Not shipped yet", and has no tracking button',
+    [det.querySelector('.scw-ships__when').textContent, det.querySelectorAll('.scw-ships__btn--track').length],
+    ['Divided in ShipEdge — its parts go out as orders of their own', 0]);
+})();
+scene([shipRec({ id: 'x0', orderNo: 'autobot_20000', status: 'divided', orderStatus: 'divided', synced: now - 3600000 })]);
+check('only a divided parent on the page: the tile says so rather than "1 shipment · none shipped yet"',
+  [lineText(), lineTone()], ['Order divided in ShipEdge · no shipments yet', 'wait']);
+api.open();
+check('…and the drawer explains it, with the parent still one click away',
+  [/divided in ShipEdge/.test(opened.el.querySelector('.scw-ships__empty').textContent), !!opened.el.querySelector('[data-scw-ships-divided]')],
+  [true, true]);
 check('the four address parts compose into one line',
   [...cards[2].querySelectorAll('.scw-ships__dl dd')][2].textContent, '12 Main St · Durham, NC 27701');
-check('NOTHING ABOUT A SHIPMENT IS EDITABLE — the OMS owns these facts; the only controls are the re-check button, its optional reference box, and the disclosures',
+check('NOTHING ABOUT A SHIPMENT IS EDITABLE — the OMS owns these facts; with re-check off the only controls are the disclosures',
   [[...tray.querySelectorAll('input, select, textarea, [contenteditable]')].map(i => i.getAttribute('data-scw-ships-ref') ? 'ref' : i.tagName),
    [...tray.querySelectorAll('button')].map(b => b.getAttribute('data-scw-ships-resync') ? 'resync' : b.tagName)],
-  [['ref'], ['resync']]);
+  [[], []]);
 check('the drawer states plainly that delivery is not tracked, and points at the carrier link instead',
   [/Delivery is not tracked yet/.test(tray.textContent), /no arrival date here/.test(tray.textContent)], [true, true]);
 check('NOTHING in the drawer claims a delivery or an ETA (word-boundaried — "details" contains "eta")',
@@ -319,8 +410,14 @@ check('when NO reference carries a proposal number the payload flags it, and the
   [true, ['62489857827-SW1454', '62489857827-SW1455']]);
 check('the project number rides at the top level — the one needle for a contains pass when an exact lookup cannot be used',
   api.resyncPayload().projectNo, '62489857827');
+// The control itself still works when switched back on (the payload builder and POST are intact).
+api.setResyncEnabled(true);
 api.open();
 const t2 = opened.el;
+check('switched on, the drawer carries the re-check button, its reference box and the resync hints again',
+  [!!t2.querySelector('[data-scw-ships-resync]'), !!t2.querySelector('[data-scw-ships-ref]'),
+   /resync to pull/i.test(t2.textContent) || /Re-check shipments/.test(t2.textContent)],
+  [true, true, true]);
 const btn = t2.querySelector('[data-scw-ships-resync]');
 ajaxCalls.length = 0;
 btn.click();
@@ -366,5 +463,89 @@ btn3.click();
 check('an unconfigured webhook fires nothing and says so, rather than failing silently',
   [ajaxCalls.length, btn3.textContent, btn3.classList.contains('is-err')], [0, 'Re-check not configured', true]);
 
+// ── Sub deployment dashboard (scene_1353 / view_4165) ──────────────
+// 2026-10-16: the sub-facing deploy page carries its own Shipments grid (view_4165 — same object,
+// same column labels). The tray has to activate there too (before this, the grid sat on the page
+// as a raw table and the Installation tile had no shipments line): tile line + drawer off
+// view_4165, the records reading exactly as on the ops page — but the ShipEdge order link (an SCW
+// login the sub has not got) and the ops-only attribution hint stay off the drawer.
+window.SCW.CONFIG.MAKE_SHIPMENTS_RESYNC_WEBHOOK = 'https://hook.example/ships';
+api.setResyncEnabled(false);
+window.Knack.router.current_scene_key = 'scene_1353';
+window.Knack.views = {};
+document.body.innerHTML = '<div id="kn-scene_1353">' +
+  '<div class="kn-table kn-view" id="view_4165"><table><thead><tr>' +
+    COLS.map(([k, label]) => '<th class="' + k + '"><span class="table-fixed-label"><a class="kn-sort"><span>' + label + '</span></a></span></th>').join('') +
+  '</tr></thead><tbody></tbody></table></div>' +
+'</div>';
+window.Knack.views.view_4165 = models([
+  shipRec({ id: 'u1', orderNo: 'autobot_10112', omsId: '64261', omsUrl: 'https://oms/64261', status: 'shipped',
+            carrier: 'UPS', tracking: '1ZY8557F4296204605', trackUrl: 'https://ups/1ZY8557F4296204605',
+            shipDate: now - 2 * DAY, synced: now - 3600000 }),
+  shipRec({ id: 'u2', orderNo: 'autobot_10130_cp', omsId: '64682', omsUrl: 'https://oms/64682', orderStatus: 'hold',
+            synced: now - 3600000 })
+]);
+check('sub dashboard: field keys are discovered off view_4165\'s own headers',
+  (() => { const f = api.fields(); return [f.orderNo, f.omsUrl, f.shipStatus, f.trackingNo, f.itemsJson]; })(),
+  ['field_3281', 'field_3283', 'field_3290', 'field_3292', 'field_3307']);
+check('sub dashboard: the Installation tile gets the shipments line, read off view_4165',
+  [lineText(), lineTone()],
+  ['2 shipments · 1 not shipped yet · last shipped ' + new Date(now - 2 * DAY).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }), 'go']);
+opened = null;
+check('sub dashboard: the drawer opens with one card per record', [api.open(), opened.el.querySelectorAll('.scw-ships__card').length], [true, 2]);
+const sub = opened.el;
+check('sub dashboard: the records read the same — order no, status chip, carrier tracking link',
+  [sub.textContent.indexOf('autobot_10112') >= 0, sub.textContent.indexOf('autobot_10130_cp') >= 0,
+   !!sub.querySelector('.scw-ships__chip'), !!sub.querySelector('.scw-ships__btn--track'),
+   sub.querySelector('.scw-ships__btn--track').getAttribute('href')],
+  [true, true, true, true, 'https://ups/1ZY8557F4296204605']);
+check('sub dashboard: no "Open in ShipEdge" link (the sub has no OMS login) even though the records carry the URL',
+  [!!sub.querySelector('.scw-ships__btn--oms'), /ShipEdge/.test(sub.textContent)], [false, false]);
+check('sub dashboard: the ops-only attribution hint (unlinked-shipments queue) is left off; the read-only note stays',
+  [/unlinked-shipments queue/.test(sub.textContent), /read-only here/.test(sub.textContent)], [false, true]);
+check('sub dashboard: still no re-check control', [!!sub.querySelector('[data-scw-ships-resync]'), !!sub.querySelector('[data-scw-ships-ref]')], [false, false]);
+// Back on the ops page the ShipEdge link is still offered (the sub flag is per scene, not global).
+scene([shipRec({ id: 's1', orderNo: 'SO-1001', omsUrl: 'https://oms/1', status: 'shipped', synced: now - 3600000, shipDate: now - DAY })]);
+api.open();
+check('ops page: the ShipEdge link and the attribution hint are unchanged',
+  [!!opened.el.querySelector('.scw-ships__btn--oms'), /unlinked-shipments queue/.test(opened.el.textContent)], [true, true]);
+
+// ── Login gate (2026-10-23: "my re-check for shipments is MISSING from the SCW deployment dashboard") ──
+// The control is back on the SCW (ops) dashboard for @getscw.com logins (RESYNC_DOMAINS), off for every
+// other login, and never on the sub dashboard. setResyncEnabled(null) lets the gate compute.
+api.setResyncEnabled(null);
+const okRec = () => shipRec({ id: 'g1', orderNo: 'SO-2001', omsUrl: 'https://oms/2', status: 'shipped', synced: now - 3600000, shipDate: now - DAY });
+function gateState(el) {
+  return [api.resyncEnabled(), !!el.querySelector('[data-scw-ships-resync]'), !!el.querySelector('[data-scw-ships-ref]'),
+          /Re-check shipments/.test(el.textContent)];
+}
+window.Knack.getUserAttributes = () => ({ email: 'Lee@GetSCW.com' });
+scene([okRec()]); api.open();
+check('ops dashboard + an @getscw.com login (any case) → the re-check button, its reference box and the hint are back',
+  gateState(opened.el), [true, true, true, true]);
+window.Knack.getUserAttributes = () => ({ email: 'tech@securevisionsolutions.com' });
+scene([okRec()]); api.open();
+check('ops dashboard + another domain → nothing re-check related, the records as before',
+  gateState(opened.el).concat([opened.el.querySelectorAll('.scw-ships__card').length]), [false, false, false, false, 1]);
+window.Knack.getUserAttributes = () => null;
+scene([okRec()]); api.open();
+check('no login on record → off (the allow-list names nobody by default)', gateState(opened.el), [false, false, false, false]);
+window.Knack.getUserAttributes = () => ({ email: 'ops@getscw.com' });
+scene([]); api.open();
+check('empty project + @getscw.com → the empty-state hint says what Re-check does, and the button is there to do it',
+  [/Re-check shipments pulls the latest from the OMS/.test(opened.el.textContent), !!opened.el.querySelector('[data-scw-ships-resync]')], [true, true]);
+// Sub dashboard with an SCW login: still nothing — the sub scene never offers OMS actions.
+window.Knack.router.current_scene_key = 'scene_1353';
+window.Knack.views = {};
+document.body.innerHTML = '<div id="kn-scene_1353"><div class="kn-table kn-view" id="view_4165"><table><thead><tr>' +
+  COLS.map(([k, label]) => '<th class="' + k + '"><span class="table-fixed-label"><a class="kn-sort"><span>' + label + '</span></a></span></th>').join('') +
+  '</tr></thead><tbody></tbody></table></div></div>';
+window.Knack.views.view_4165 = models([shipRec({ id: 'u9', orderNo: 'autobot_10200', omsId: '64900', status: 'shipped', synced: now - 3600000 })]);
+api.open();
+check('sub dashboard + an @getscw.com login → still no re-check control (the scene rule beats the login)',
+  gateState(opened.el), [false, false, false, false]);
+check('a forced true (the test seam) never reaches the sub dashboard either',
+  (() => { api.setResyncEnabled(true); api.open(); const r = gateState(opened.el); api.setResyncEnabled(null); return r; })(),
+  [false, false, false, false]);
 console.log(fails ? 'RESULT: FAIL (' + fails + ')' : 'RESULT: PASS');
 process.exit(fails ? 1 : 0);

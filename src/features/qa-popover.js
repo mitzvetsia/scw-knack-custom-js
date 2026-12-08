@@ -261,7 +261,13 @@
       '  font: 600 12px/1 system-ui, sans-serif; }',
       '.scw-qa-modal__viewer-bar button:hover { background: #334155; color: #fff; }',
       '.scw-qa-modal__viewer-bar button.is-danger { color: #fca5a5; border-color: #7f1d1d; }',
+      /* Copy to other slots… (hand-off to the v2 photo-assign modal): accent-blue. */
+      '.scw-qa-modal__viewer-bar button.is-copy { color: #bae6fd; border-color: #0369a1; }',
+      '.scw-qa-modal__viewer-bar button.is-copy:hover { background: #0c4a6e; color: #fff; }',
       '.scw-qa-modal__viewer-bar button.is-danger:hover { background: #450a0a; }',
+      /* Delete photo (deploy-page ad-hoc photos): filled red, unlike Remove. */
+      '.scw-qa-modal__viewer-bar button.is-delete { background: #7f1d1d; color: #fff; border-color: #991b1b; }',
+      '.scw-qa-modal__viewer-bar button.is-delete:hover { background: #991b1b; color: #fff; }',
       '.scw-qa-modal__viewer-bar button:disabled { opacity: .5; cursor: not-allowed; }',
       /* Classify bar — Type select + Required checkbox (deploy scene). */
       '.scw-qa-modal__classify { flex: 0 0 auto; align-self: stretch; display: flex;',
@@ -280,6 +286,9 @@
       '.scw-qa-modal__classify-status { font: 500 11px/1.2 system-ui, sans-serif; color: #86efac; }',
       '.scw-qa-modal__classify-status.is-err { color: #fca5a5; }',
       '.scw-qa-modal__uploadwrap { width: 100%; max-width: 420px; }',
+      /* Empty slot: the action bar pins to the top, the upload pane centres in the rest. */
+      '.scw-qa-modal__viewer-fill { flex: 1 1 auto; align-self: stretch; min-height: 0;',
+      '  display: flex; align-items: center; justify-content: center; }',
       '.scw-qa-modal__drop { display: flex; flex-direction: column; align-items: center; gap: 8px;',
       '  justify-content: center; min-height: 150px; border: 2px dashed #6b7280; border-radius: 10px;',
       '  background: #111827; color: #9ca3af; cursor: pointer; text-align: center; padding: 16px;',
@@ -429,7 +438,7 @@
       lineItemId: (tr && tr.id) || '',   // the source row IS the line item
       type:       readType(),
       status:     normalizeOption(rawStatus, STATUS_OPTIONS) || 'Pending',
-      client:     normalizeOption(rawClient, ['N/A'].concat(CLIENT_OPTIONS)) || 'N/A',
+      client:     (clientSignoffOn() && normalizeOption(rawClient, ['N/A'].concat(CLIENT_OPTIONS))) || 'N/A',
       notes:      readSpanText(F.notes)   || '',
       history:    readSpanHtml(F.history) || '',
       imgUrl:     readImgUrl(),
@@ -442,13 +451,21 @@
 
   // ── Sign-off math ───────────────────────────────────────────────
 
+  // Client sign-off is switched off app-wide by SCW.CONFIG.PHOTO_CLIENT_SIGNOFF
+  // (src/config.js). Off = the stored field_2860 value is ignored.
+  function clientSignoffOn() {
+    return !!(window.SCW && window.SCW.CONFIG && window.SCW.CONFIG.PHOTO_CLIENT_SIGNOFF);
+  }
+
   function isFullyComplete(status, client) {
     if (status !== 'Pass') return false;
+    if (!clientSignoffOn()) return true;
     if (!client || client === 'N/A') return true;
     return (client === 'Approved' || client === 'Bypassed');
   }
 
   function isClientGateActive(client) {
+    if (!clientSignoffOn()) return false;
     return client && client !== 'N/A' && client !== '';
   }
 
@@ -874,8 +891,20 @@
       onDone && onDone(new Error('SCW.knackAjax/knackRecordUrl unavailable'));
       return;
     }
+    // The page's own save view (photo-edit-panel SAVE_VIEWS by the host's
+    // viewKey; the deploy grid when unmapped). It used to be the deploy grid
+    // on every page — a SOW-phase photo (Build SOW / reconcile pages) is
+    // outside that grid's source, so the PUT could only 403. A save view
+    // that cannot take the QA fields fails here, plainly, before any request
+    // (openForAnchor never offers editable QA on such a page).
+    var qaSaveView = pepSaveView(_currentPhoto && _currentPhoto.viewKey);
+    if (!canWrite(qaSaveView, F.status)) {
+      onDone && onDone(new Error('QA fields are not editable from this page (save view ' +
+        qaSaveView + ' has no input for them)'));
+      return;
+    }
     SCW.knackAjax({
-      url: SCW.knackRecordUrl(PIC_SAVE_VIEW, _photoId),
+      url: SCW.knackRecordUrl(qaSaveView, _photoId),
       type: 'PUT',
       data: JSON.stringify(fields),
       success: function (resp) {
@@ -1073,6 +1102,20 @@
     var sv = window.SCW && SCW.photoEditPanel && SCW.photoEditPanel.SAVE_VIEWS;
     return (sv && viewKey && sv[viewKey]) || PIC_SAVE_VIEW;
   }
+  /** Can this page's save view take a field? A FORM save view answers from
+   *  the app schema (util.js viewWritableFields — the edit-photo form the
+   *  Build SOW and reconcile pages save through, 2026-10-28); a grid or an
+   *  unknown view keeps the old rule: only the deploy grid (PIC_SAVE_VIEW)
+   *  is trusted to carry every field this module writes. */
+  function canWrite(saveView, fieldKey) {
+    var wf = null;
+    try {
+      wf = (window.SCW && typeof SCW.viewWritableFields === 'function')
+        ? SCW.viewWritableFields(saveView) : null;
+    } catch (e) { wf = null; }
+    if (wf) return wf.indexOf(fieldKey) >= 0;
+    return saveView === PIC_SAVE_VIEW;
+  }
   function notifyHostSaved(photo) {
     if (_refreshHandler) { try { _refreshHandler({}, photo); } catch (e) {} }
   }
@@ -1155,6 +1198,50 @@
    *  keeps the record — viewer swaps to the upload pane in place, modal
    *  stays open). Locked once QA is signed off, same rule as the files
    *  popover. Returns null when the save machinery isn't available. */
+  /** "Delete photo" — only when the host said this record may go outright
+   *  (photo.canDelete: deploy page, not required, no photo type — photos.js
+   *  canDeleteAdhoc). Never locked by QA: a photo that was never QA'd has
+   *  nothing to sign off. The prompt and the delete itself are the
+   *  worksheet's shared photo-delete plumbing, so the card trash and this
+   *  button behave identically. Shared by the filled viewer bar and the
+   *  empty-slot pane. Returns null when the photo may not be deleted. */
+  function buildDeleteButton(photo, title) {
+    var ph = window.SCW && SCW.worksheetV2 && SCW.worksheetV2.photos;
+    if (!(photo.canDelete && ph && typeof ph.deletePhotoRecord === 'function')) return null;
+    var delB = document.createElement('button');
+    delB.type = 'button';
+    delB.className = 'is-danger is-delete';
+    delB.textContent = 'Delete photo';
+    delB.title = title || 'Not required and no photo type — this photo can be deleted outright';
+    delB.addEventListener('click', function () {
+      if (delB.disabled) return;
+      var ask = (typeof ph.confirmPhotoDelete === 'function')
+        ? ph.confirmPhotoDelete({ adhoc: true })
+        : Promise.resolve(!!window.confirm(
+            'Are you SURE? This deletes the photo.\n\nThis permanently deletes the ' +
+            'photo record and its image. It can’t be undone.'));
+      ask.then(function (ok) {
+        if (!ok) return;
+        delB.disabled = true;
+        delB.textContent = 'Deleting…';
+        return ph.deletePhotoRecord(photo.id, photo.viewKey).then(function (issued) {
+          if (!issued) {
+            delB.disabled = false;
+            delB.textContent = 'Delete photo';
+            alert('Delete failed — the photo is still there. Is the DOC_photos grid on ' +
+                  'this page delete-enabled?');
+            return;
+          }
+          // The host refetches the worksheet (its onSaved) and the strip
+          // keeps the photo out of rebuilds until the refetch confirms it.
+          notifyHostSaved(photo);
+          closePopover(true);
+        });
+      });
+    });
+    return delB;
+  }
+
   function buildPhotoViewerBar(viewerEl, photo) {
     var u = pepUtil();
     var saveView = pepSaveView(photo.viewKey);
@@ -1194,6 +1281,51 @@
       });
       document.body.appendChild(input);
       input.click();
+    }
+
+    // Delete photo — only when the host said this photo may go outright
+    // (deploy page, not required, no photo type). Never locked by QA: a
+    // photo that was never QA'd has nothing to sign off. The prompt and the
+    // delete itself are the worksheet's shared photo-delete plumbing, so the
+    // card trash and this button behave identically. Leftmost of the
+    // actions: destructive first.
+    var delB = buildDeleteButton(photo, 'Not required and no photo type — this photo can be deleted outright');
+    if (delB) bar.appendChild(delB);
+
+    // Copy to other slots… (2026-10-29): hands this uploaded photo to the v2
+    // "+ Add Photos" modal (worksheet-v2/photo-assign.js) as its one tile —
+    // already uploaded, its Knack asset reused — so a copy can be aimed at
+    // other open slots, other line items or new photos. Only where that modal
+    // is enabled for the login and the image URL carries the asset id.
+    var pa = window.SCW && SCW.worksheetV2 && SCW.worksheetV2.photoAssign;
+    var copyWhy = (pa && typeof pa.copyFromAllowed === 'function')
+      ? pa.copyFromAllowed(photo.viewKey, photo.imgUrl)
+      : 'the v2 photo modal is not loaded';
+    if (!copyWhy) {
+      var cpB = document.createElement('button');
+      cpB.type = 'button';
+      cpB.className = 'is-copy';
+      cpB.textContent = 'Copy to other slots…';
+      cpB.title = 'Push a copy of this photo to other photo slots or line items (the photo stays here too)';
+      cpB.addEventListener('click', function () {
+        if (cpB.disabled) return;
+        var handoff = {
+          photoId:     photo.id,
+          imgUrl:      photo.imgUrl,
+          type:        photo.type || '',
+          deviceId:    photo.lineItemId || '',
+          deviceLabel: photo.lineLabel || ''
+        };
+        var vk = photo.viewKey;
+        // Close first (autosaving a dirty QA sidebar as any close does), then
+        // open the assign modal over the same worksheet.
+        closePopover(false);
+        var st = pa.open(vk, { existingPhoto: handoff });
+        if (!st) alert('The photo modal could not open for this worksheet.');
+      });
+      bar.appendChild(cpB);
+    } else if (window.console && console.debug) {
+      console.debug('[scw-qa] no "Copy to other slots" on this photo: ' + copyWhy);
     }
 
     var repB = document.createElement('button');
@@ -1276,19 +1408,41 @@
 
   /** Classify bar — photo Type (field_2445 connection) + Required
    *  (field_2446 Yes/No) editors, auto-saving on change through the
-   *  scene's save view. Deploy-scene only: the fields are exposed
-   *  inline-editable on view_3937; other scenes' save views don't carry
-   *  them, so the bar is omitted there. Type options come from
+   *  scene's save view. Rendered where that save view can take the type
+   *  field (canWrite): the deploy grid view_3937 (inline-editable there),
+   *  and since 2026-10-28 the edit-photo FORM the Build SOW and reconcile
+   *  pages save through (its inputs carry both fields); a grid that does
+   *  not carry them omits the bar. Type options come from
    *  photo-edit-panel's collectTypeOptions() (full Builder-snippet
    *  catalog, scene-scrape fallback). onTypeChanged(label) lets the
    *  modal retitle itself when the type is reassigned. */
+  /** Re-derive photo.canDelete from the worksheet's ad-hoc rule (photos.js
+   *  canDeleteAdhoc: deploy page, not required, no type) after a Type /
+   *  Required edit. Returns true when the verdict changed. Hosts without
+   *  the rule (no worksheet-v2 photos module) keep the open-time value. */
+  /** The photo's STORED type: '' for an untyped record. The modal (and the
+   *  strip's chit attrs) label an untyped photo "Photo" for display, so that
+   *  word is never a type here. */
+  function storedType(photo) {
+    var t = String((photo && photo.type) || '').trim();
+    return (t.toLowerCase() === 'photo') ? '' : t;
+  }
+  function refreshCanDelete(photo) {
+    var ph = window.SCW && SCW.worksheetV2 && SCW.worksheetV2.photos;
+    if (!ph || typeof ph.canDeleteAdhoc !== 'function') return false;
+    var next = !!ph.canDeleteAdhoc(photo.viewKey, { id: photo.id, required: photo.required, type: storedType(photo) });
+    var changed = next !== !!photo.canDelete;
+    photo.canDelete = next;
+    return changed;
+  }
+
   function buildClassifyBar(photo, onTypeChanged) {
     // Restricted surfaces (sub deployment dashboard): subs may upload into
     // a slot but never reclassify it — no Type/Required editors, period.
     if (photo.lockClassify) return null;
     var u = pepUtil();
     var saveView = pepSaveView(photo.viewKey);
-    if (!u || saveView !== PIC_SAVE_VIEW) return null;
+    if (!u || !canWrite(saveView, F.photoType)) return null;
     var options = u.collectTypeOptions();
     if (!options.length && photo.required == null) return null;
 
@@ -1310,9 +1464,16 @@
     typeWrap.className = 'scw-qa-modal__classify-item';
     typeWrap.appendChild(document.createTextNode('Type'));
     var sel = document.createElement('select');
+    // The first option is "No type": on a typed photo picking it CLEARS
+    // field_2445 (2026-11-06 — "change those 'camera view' placeholders to
+    // not having a photo type so that I can delete them"). A slot that is
+    // not required and has no type is a loose photo the deploy page may
+    // delete outright (photos.js canDeleteAdhoc), so clearing the type
+    // (and unticking Required) is how a seeded placeholder becomes
+    // deletable. On an untyped photo the option is the current state.
     var ph = document.createElement('option');
     ph.value = '';
-    ph.textContent = '— select type —';
+    ph.textContent = storedType(photo) ? 'No type (loose photo)' : '— no type —';
     sel.appendChild(ph);
     var currentLabel = (photo.type || '').trim().toLowerCase();
     options.forEach(function (o) {
@@ -1324,18 +1485,24 @@
     });
     sel.addEventListener('change', function () {
       var id = sel.value;
-      if (!id) return;
-      var label = sel.options[sel.selectedIndex].textContent;
+      var clearing = !id;
+      if (clearing && !storedType(photo)) return;   // already untyped — nothing to write
+      var label = clearing ? '' : sel.options[sel.selectedIndex].textContent;
       sel.disabled = true;
       flash('Saving…');
       var body = {};
-      body[F.photoType] = [id];
+      body[F.photoType] = clearing ? [] : [id];
       u.putRecord(saveView, photo.id, body).then(function () {
         photo.type = label;
         sel.disabled = false;
         flash('Saved ✓');
-        if (onTypeChanged) { try { onTypeChanged(label); } catch (e) {} }
+        if (onTypeChanged) { try { onTypeChanged(label || 'Photo'); } catch (e) {} }
         notifyHostSaved(photo);
+        // Deletable now? (not required + no type). The viewer bar / upload
+        // pane reads photo.canDelete at build time, so rebuild the modal
+        // when the verdict flips — the "Delete photo" button appears (or
+        // goes) without a close + reopen.
+        if (refreshCanDelete(photo)) rebuildModal(photo);
       }).catch(function (err) {
         sel.disabled = false;
         flash((err && err.message) || 'Save failed', true);
@@ -1362,6 +1529,7 @@
         // Required photos get QA served — swap the QA sidebar in (or out)
         // live instead of making the user close + reopen the viewer.
         photo.needsQa = want;
+        refreshCanDelete(photo);
         rebuildModal(photo);
       }).catch(function (err) {
         cb.checked = !want;
@@ -1558,8 +1726,24 @@
       img.addEventListener('click', function () { window.open(photo.imgUrl, '_blank'); });
       viewer.appendChild(img);
     } else {
-      if (classify) viewer.appendChild(classify);
-      viewer.appendChild(buildUploadPane(photo));
+      // Empty slot: the SAME top action bar as the filled viewer — Type /
+      // Required on the left, Delete on the right — then the upload pane
+      // centred in the space below (2026-11-06: "the placement of the
+      // delete button — and the type and required fields — should be at
+      // the top"). An EMPTY slot that is not required and has no type is a
+      // loose record with nothing in it, so it gets the same delete the
+      // filled viewer bar offers (seeded "Camera View" placeholders ops
+      // wants gone: clear the type, untick Required, delete).
+      var topBar = document.createElement('div');
+      topBar.className = 'scw-qa-modal__viewer-bar scw-qa-modal__viewer-bar--empty';
+      if (classify) topBar.appendChild(classify);
+      var delEmpty = buildDeleteButton(photo, 'Delete this empty slot (not required, no photo type)');
+      if (delEmpty) topBar.appendChild(delEmpty);
+      if (topBar.childNodes.length) viewer.appendChild(topBar);
+      var fill = document.createElement('div');
+      fill.className = 'scw-qa-modal__viewer-fill';
+      fill.appendChild(buildUploadPane(photo));
+      viewer.appendChild(fill);
     }
     splitBody.appendChild(viewer);
 
@@ -2026,6 +2210,7 @@
     var s = (photo.status || '').toLowerCase();
     if (s === 'fail') return 'fail';
     if (s === 'pass') {
+      if (!clientSignoffOn()) return 'done';
       var c = (photo.client || '').toLowerCase();
       if (c === '' || c === 'n/a' || c === 'approved' || c === 'bypassed') return 'done';
       return 'half-pass';
@@ -2161,7 +2346,7 @@
       type:          snapshot.type || 'Photo',
       imgUrl:        snapshot.imgUrl || '',
       status:        normalizeOption(snapshot.status, STATUS_OPTIONS) || 'Pending',
-      client:        normalizeOption(snapshot.client, ['N/A'].concat(CLIENT_OPTIONS)) || 'N/A',
+      client:        (clientSignoffOn() && normalizeOption(snapshot.client, ['N/A'].concat(CLIENT_OPTIONS))) || 'N/A',
       notes:         snapshot.notes   || '',
       history:       snapshot.history || '',
       completedBy:   snapshot.completedBy   || '',
@@ -2190,8 +2375,22 @@
       lockClassify:  !!snapshot.lockClassify,
       // Restricted surfaces: QA sidebar renders READ-ONLY (subs see SCW's
       // verdict but can't touch it), and Pass freezes replace/remove.
-      qaReadOnly:    !!snapshot.qaReadOnly
+      qaReadOnly:    !!snapshot.qaReadOnly,
+      // Deploy-page ad-hoc photo (not required, no type): the viewer bar
+      // offers "Delete photo" — are-you-SURE prompt + delete through
+      // SCW.worksheetV2.photos (photos.js canDeleteAdhoc decides).
+      canDelete:     !!snapshot.canDelete
     };
+    // QA is editable only where this page's save view can take the QA
+    // fields: the deploy grid can; the edit-photo FORM the Build SOW and
+    // reconcile pages save through cannot (2026-10-28). There the sidebar
+    // is read-only — and absent when the host served no QA columns for the
+    // photo (snapshot.qaServed === false: nothing to read either), so the
+    // modal is the viewer + Type / Required + replace / remove.
+    if (!photo.qaReadOnly && !canWrite(pepSaveView(photo.viewKey), F.status)) {
+      photo.qaReadOnly = true;
+      if (snapshot.qaServed === false) photo.needsQa = false;
+    }
 
     _photoId = photoId;
     _currentPhoto = photo;

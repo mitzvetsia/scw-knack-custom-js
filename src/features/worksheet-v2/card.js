@@ -150,7 +150,24 @@
    * Requires field_2912 to be a column on the source view (view_3962)
    * so it lands in the Backbone model attributes.
    */
-  function isDiscontinued(rec) {
+  function isDiscontinued(rec, viewKey) {
+    // The catalog's answer first (product-catalog.js, 2026-10-13): an explicit
+    // product status, nothing stamped. null = it cannot say → the stored flag.
+    try {
+      var cat = window.SCW && window.SCW.catalog;
+      if (cat && typeof cat.isDisabled === 'function') {
+        var pk = 'field_1949';
+        if (viewKey && ns.cfg && typeof ns.cfg.fields === 'function') {
+          pk = (ns.cfg.fields(viewKey) || {}).product || pk;
+        }
+        var praw = rec[pk + '_raw'];
+        if (Array.isArray(praw)) praw = praw[0];
+        var pid = praw && praw.id;
+        var d = pid ? cat.isDisabled(String(pid)) : null;
+        if (d === true) return true;
+        if (d === false) return false;
+      }
+    } catch (e) { /* fall through to the stored flag */ }
     var raw = rec['field_2912_raw'];
     if (raw === false || raw === 'No' || raw === 'no' || raw === 0) return true;
     if (raw === true || raw === 'Yes' || raw === 'yes' || raw === 1) return false;
@@ -173,6 +190,13 @@
   function discontinuedBadge() {
     return '<span class="scw-ws-v2-discontinued" ' +
       'title="Product discontinued — no longer available. Replace before submitting.">' +
+      DISCONTINUED_SVG +
+    '</span>';
+  }
+  /** The same ⊘ on an accessory's chip under its parent (the accessory has no card). */
+  function discontinuedChipMark() {
+    return '<span class="scw-ws-v2-discontinued scw-ws-v2-mh-disc" ' +
+      'title="Accessory discontinued — no longer available. Replace it before submitting.">' +
       DISCONTINUED_SVG +
     '</span>';
   }
@@ -508,6 +532,32 @@
     } catch (e) { return ''; }
   }
 
+  /** Accessory fingerprint for a record — the sorted ids of every record
+   *  whose child → parent back-pointer (the view's `parent` field) names it.
+   *  Folded into the card's render signature like connDevicesSig: chips
+   *  derived from the children (the survey worksheet's Mounting Hardware)
+   *  would otherwise go stale, since the parent's own JSON does not change
+   *  when an accessory is linked to it. '' when the view maps no parent. */
+  function accessoriesSig(rec, viewKey) {
+    try {
+      if (!rec || !rec.id) return '';
+      var parentKey = fieldsFor(viewKey).parent;
+      if (!parentKey) return '';
+      var kids = backIndex(viewKey, parentKey)[rec.id];
+      if (!kids || !kids.length) return '';
+      var ids = [];
+      for (var i = 0; i < kids.length; i++) {
+        if (!kids[i] || !kids[i].id) continue;
+        // '!' = the accessory's product is discontinued: its chip carries the
+        // ⊘ mark (2026-11-12), so a swap to a current product repaints the
+        // parent card even though the parent's own JSON did not change.
+        ids.push(kids[i].id + (isDiscontinued(kids[i].attributes || kids[i], viewKey) ? '!' : ''));
+      }
+      ids.sort();
+      return ids.join(',');
+    } catch (e) { return ''; }
+  }
+
   /** Count on field_2586 ("associated survey line items"). >0 means a survey
    *  line-item record has been created for this SOW line item (i.e. it's an
    *  existing/committed item), vs a brand-new sales addition (0). */
@@ -539,6 +589,28 @@
   // Fields that stay editable even on a locked (existing) sales row.
   var LOCK_WHITELIST = { field_1949: 1, field_2261: 1, field_1953: 1 };
 
+  /** Change-order lock (2026-10-09): on a view whose config says
+   *  coItemsReadOnly (the ops project worksheet view_3962), a line item on a
+   *  change-order SOW is VIEW-ONLY — COs are drafted, priced, locked and
+   *  signed on their own scene (view_4079 + co-ops-lock), so an edit here
+   *  would change a document the sub priced or the client signed. The CO is
+   *  recognised by the SOW identifier's CO suffix or the SOW grid's Type. */
+  function isCoLocked(rec, viewKey) {
+    var vc = (ns.cfg && typeof ns.cfg.viewCfg === 'function') ? ns.cfg.viewCfg(viewKey) : null;
+    if (!vc || !vc.coItemsReadOnly) return false;
+    if (!ns.sowContext || typeof ns.sowContext.isChangeOrderRef !== 'function') return false;
+    var f = (ns.cfg && ns.cfg.fields(viewKey)) || {};
+    var raw = rec && rec[(f.sow || 'field_2154') + '_raw'];
+    if (!Array.isArray(raw)) return false;
+    for (var i = 0; i < raw.length; i++) {
+      if (ns.sowContext.isChangeOrderRef(raw[i], viewKey)) return true;
+    }
+    return false;
+  }
+  var CO_LOCKED_MSG = 'This item is on a change order, so it is view-only here. ' +
+    'Change-order items are edited, priced and signed on the change order\'s own page.';
+  var CO_LOCK_HOVER_MSG = 'View only — this item belongs to a change order; edit it on the change order page.';
+
   /** Post-build pass: neutralize every editable control in a locked card
    *  except the whitelisted three. Read-only inputs (keep readable, white
    *  bg, no pointer/keyboard), non-interactive chips / connection pickers /
@@ -550,13 +622,15 @@
    *  finalized-row lock passes no opts and keeps the full lock. */
   function lockCardFields(card, opts) {
     var i, el, f;
+    // opts.lockAll (change-order lock): no whitelist — nothing stays editable.
+    var keep = (opts && opts.lockAll) ? {} : LOCK_WHITELIST;
     var inputs = card.querySelectorAll(
       'input[data-scw-ws-v2-field], textarea[data-scw-ws-v2-field]'
     );
     for (i = 0; i < inputs.length; i++) {
       el = inputs[i];
       f = el.getAttribute('data-scw-ws-v2-field');
-      if (LOCK_WHITELIST[f]) continue;
+      if (keep[f]) continue;
       el.readOnly = true;
       el.tabIndex = -1;
       el.style.pointerEvents = 'none';
@@ -569,7 +643,7 @@
     for (i = 0; i < conns.length; i++) {
       el = conns[i];
       f = el.getAttribute('data-scw-ws-v2-conn');
-      if (LOCK_WHITELIST[f]) continue;
+      if (keep[f]) continue;
       el.style.pointerEvents = 'none';
       el.classList.add('scw-ws-v2-locked-ctl');
       setLockTooltip(el);
@@ -588,6 +662,10 @@
     var ctlSel = '[data-scw-ws-v2-chip], .scw-ws-v2-mh-del, ' +
       '.scw-ws-v2-mh-unlink, .scw-ws-v2-mh-step';
     if (!(opts && opts.keepAccessoryAdd)) ctlSel += ', .scw-ws-v2-mh-add';
+    if (opts && opts.lockAll) {
+      ctlSel += ', [data-scw-ws-v2-radiochip], [data-scw-ws-v2-option], [data-scw-ws-v2-bool], ' +
+        'select, .scw-ws-v2-photos-add, [data-scw-ws-v2-photo-add], .scw-ws-v2-co-flag-btn';
+    }
     var ctls = card.querySelectorAll(ctlSel);
     for (i = 0; i < ctls.length; i++) {
       ctls[i].style.pointerEvents = 'none';
@@ -603,8 +681,8 @@
       el.innerHTML = LOCK_SVG_SM;
       el.className = 'scw-ws-v2-cell scw-ws-v2-trash scw-ws-v2-lock-cell';
       el.setAttribute('aria-hidden', 'false');
-      el.setAttribute('aria-label', 'Locked — submitted for survey');
-      el.title = LOCKED_MSG;
+      el.setAttribute('aria-label', 'Locked');
+      el.title = _lockCopy.msg;
       el.style.display = '';
       el.style.pointerEvents = '';
     }
@@ -749,6 +827,26 @@
    *  the lines co-remove.js drafts to credit an install item back). */
   function isCoRemoveLine(rec) {
     return /remove/i.test(String(readField(rec, 'field_2965') || ''));
+  }
+
+  /** A CO Remove line on a change-order worksheet (config coDeleteGuard —
+   *  view_4079 / view_4112). Nothing is ever added UNDER one: the card's
+   *  Mounting Hardware block, the add-accessory modal and the Parent picker
+   *  all skip it (2026-10-30). */
+  function isCoRemoveOnCo(rec, viewKey) {
+    if (!rec || !isCoRemoveLine(rec)) return false;
+    try {
+      var vc = ns.cfg && typeof ns.cfg.viewCfg === 'function' && ns.cfg.viewCfg(viewKey);
+      return !!(vc && vc.coDeleteGuard);
+    } catch (e) { return false; }
+  }
+
+  /** First connection id of a field on a record ('' when blank). */
+  function connIdOf(rec, key) {
+    var a = rec && (rec.attributes || rec);
+    var raw = a && a[key + '_raw'];
+    var one = Array.isArray(raw) ? raw[0] : raw;
+    return (one && one.id) || '';
   }
 
   /** True when the view renders the custom-discount pricing zone in the
@@ -910,12 +1008,30 @@
     return empty('scw-ws-v2-cell--label');
   }
 
+  /** "Missing model selection" (the survey's placeholder product is still on the line):
+   *  the amber warning triangle at the right end of the product box — the box is where
+   *  the real model gets picked (2026-11-12). '' when the record has no such issue. */
+  function surveyAddedMark(rec, viewKey) {
+    var w = ns.warnings;
+    if (!w || typeof w.getIssuesFor !== 'function') return '';
+    var issues = w.getIssuesFor(rec.id) || [];
+    if (issues.indexOf('surveyAdded') === -1) return '';
+    var tip = typeof w.explain === 'function' ? w.explain('surveyAdded', rec, viewKey)
+      : 'Missing model selection — pick the real model.';
+    return '<span class="scw-ws-v2-product-warn" data-issue-type="surveyAdded" ' +
+      'title="' + escapeHtml(tip) + '" aria-label="' + escapeHtml(tip) + '">' +
+      ((w.ICONS && w.ICONS.surveyAdded) || '') + '</span>';
+  }
+
   function productCell(rec, viewKey, value) {
-    var discontinued = isDiscontinued(rec);
+    var discontinued = isDiscontinued(rec, viewKey);
+    var mark = surveyAddedMark(rec, viewKey);
     var cls = 'scw-ws-v2-cell scw-ws-v2-cell--product scw-ws-v2-cell--editable-conn' +
-      (discontinued ? ' scw-ws-v2-cell--discontinued' : '');
+      (discontinued ? ' scw-ws-v2-cell--discontinued' : '') +
+      (mark ? ' scw-ws-v2-cell--product-warn' : '');
     var title = discontinued
       ? value + ' — DISCONTINUED product. Click to replace.'
+      : mark ? value + ' — placeholder from the survey. Click to pick the real model.'
       : value + ' — click to change product';
     return '<button type="button" ' +
       'class="' + cls + '" ' +
@@ -926,6 +1042,7 @@
       'title="' + escapeHtml(title) + '">' +
       (discontinued ? discontinuedBadge() : '') +
       '<span class="scw-ws-v2-product-name">' + escapeHtml(value) + '</span>' +
+      mark +
     '</button>';
   }
 
@@ -1003,6 +1120,17 @@
     '<line x1="2" y1="8" x2="5" y2="8"/>' +
     '<line x1="16" y1="19" x2="16" y2="22"/>' +
     '<line x1="19" y1="16" x2="22" y2="16"/></svg>';
+
+  // Minus-in-a-circle — "take this row off the change order" (the adopted /
+  // SCW-added rows that cannot be deleted). It used the broken-chain glyph
+  // until 2026-11-30, which is also the "not connected" warning sitting in
+  // the cell right beside it: two identical icons, two different meanings.
+  var MINUS_SVG =
+    '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" ' +
+    'stroke="currentColor" stroke-width="2.2" stroke-linecap="round" ' +
+    'stroke-linejoin="round">' +
+    '<circle cx="12" cy="12" r="9"/>' +
+    '<line x1="8" y1="12" x2="16" y2="12"/></svg>';
 
   /** v1 parity (device-worksheet `hideDeleteWhenCountGtZero` on view_3586):
    *  a SOW line item that has associated SURVEY line items (field_2586 > 0)
@@ -1112,7 +1240,7 @@
           'title="' + (shared
             ? 'Remove from this change order (adopted item — stays on its original scope)'
             : 'Remove from this change order (SCW added this item — it can’t be deleted here)') + '">' +
-          UNLINK_SVG +
+          MINUS_SVG +
         '</button>';
       }
     }
@@ -1150,19 +1278,27 @@
   /** Warning column cell — separate icon chips (one per issue type), not a
    *  single stacked badge. Icon-only to fit the narrow column; the label is
    *  the tooltip. Each chip opens the record panel on click. */
-  function warnCell(rec) {
+  function warnCell(rec, viewKey) {
     var issues = (ns.warnings && typeof ns.warnings.getIssuesFor === 'function')
       ? ns.warnings.getIssuesFor(rec.id) : [];
-    if (!issues || !issues.length) {
+    // "Missing model selection" is shown next to the product name (surveyAddedMark),
+    // where the fix is — not in this column (2026-11-12).
+    issues = (issues || []).filter(function (k) { return k !== 'surveyAdded'; });
+    if (!issues.length) {
       return '<span class="scw-ws-v2-cell scw-ws-v2-cell--warn scw-ws-v2-cell--blank"></span>';
     }
     var labels = (ns.warnings && ns.warnings.LABELS) || {};
     var icons  = (ns.warnings && ns.warnings.ICONS)  || {};
+    // The hover says what the icon means and what clears it (warnings.js explain,
+    // 2026-11-12), not just the two-word caption.
+    var explain = (ns.warnings && typeof ns.warnings.explain === 'function') ? ns.warnings.explain : null;
     var chips = issues.map(function (k) {
+      var tip = explain ? explain(k, rec, viewKey) : (labels[k] || k);
       return '<button type="button" class="scw-ws-v2-warn-chit" ' +
         'data-issue-type="' + k + '" ' +
         'data-scw-ws-v2-expand="' + escapeHtml(rec.id) + '" ' +
-        'title="' + escapeHtml(labels[k] || k) + '">' +
+        'aria-label="' + escapeHtml(tip) + '" ' +
+        'title="' + escapeHtml(tip) + '">' +
         (icons[k] || '') +
       '</button>';
     }).join('');
@@ -1242,7 +1378,7 @@
       chips +
       moneyCells(rec, viewKey) +
       sowSlot(rec, viewKey) +
-      warnCell(rec) +
+      warnCell(rec, viewKey) +
       kebabCell(rec, viewKey) +
     '</div>';
   }
@@ -1280,15 +1416,113 @@
       qtySlot +
       moneyCells(rec, viewKey) +
       sowSlot(rec, viewKey) +
-      warnCell(rec) +
+      warnCell(rec, viewKey) +
       kebabCell(rec, viewKey) +
     '</div>';
   }
 
+  // ── License rows ───────────────────────────────────────────
+  // License-bucket line items (card.js LICENSE_BUCKET) are recurring
+  // subscriptions, not devices: nothing is installed, cabled, connected or
+  // bid. The row keeps the default column template (product · description ·
+  // qty · money · SOW) so it lines up with the rest of the worksheet, but:
+  //   • the money tracks that belong to the LABOR model (Sub Bid / +Hrs /
+  //     +Mat / Install fee) stay BLANK — a sub never prices a license and
+  //     nothing is installed. The sales page's line total (field_2269 =
+  //     retail × qty, less discount) and the ops CO worksheet's Equipment $
+  //     stack + net total DO apply (that is the license's price) and render
+  //     as they do on any other row;
+  //   • the detail panel carries pricing (where the view has it) + notes
+  //     only — no MDF/IDF, Parent, Mounting Hardware, Connected Devices or
+  //     Require Sub Bid.
+  // groups.js puts every license in the "Licenses" L1 (last, indigo),
+  // whatever MDF/IDF the record may carry.
+  function moneyCells_license(rec, viewKey) {
+    if (isSalesMoney(viewKey)) return moneyCells(rec, viewKey);   // line total applies
+    var blankTitle = ' title="Licenses are not bid or installed"';
+    function blank(cls) {
+      return '<div class="scw-ws-v2-cell scw-ws-v2-cell--blank scw-ws-v2-cell--license-blank ' +
+        cls + '"' + blankTitle + '></div>';
+    }
+    if (isLaborOnly(viewKey)) return blank('scw-ws-v2-cell--stack');
+    var eqF = equipmentFieldOf(viewKey);
+    return (eqF
+        ? stackCell(rec, viewKey, eqF, readNum(rec, eqF), readField(rec, 'field_2201'), 'Equip $')
+        : '') +
+      blank('scw-ws-v2-cell--stack') +
+      blank('scw-ws-v2-cell--stack') +
+      blank('scw-ws-v2-cell--stack') +
+      blank('scw-ws-v2-cell--fee') +
+      (eqF
+        ? ro(readField(rec, 'field_2269'), 'scw-ws-v2-cell--fee scw-ws-v2-cell--net', 'Extended net total')
+        : '');
+  }
+
+  function buildRow_license(rec, viewKey) {
+    var product = readField(rec, 'field_1949') || '(unnamed)';
+    var qty     = readNum(rec, 'field_1964');
+    // Sales keeps Qty in the detail panel (v1 parity), like every other row.
+    var qtyInput = isSalesMoney(viewKey) ? null : qtyCell(rec, viewKey, qty);
+    var noQty = (qtyInput === null);
+    var rowCls = 'scw-ws-v2-row scw-ws-v2-row--default scw-ws-v2-row--license' +
+      (noQty ? ' scw-ws-v2-row--no-qty' : '');
+    var qtySlot = noQty
+      ? empty('scw-ws-v2-cell--num')
+      : '<div class="scw-ws-v2-cell scw-ws-v2-cell--num">' + qtyInput + '</div>';
+    return '<div class="' + rowCls + '">' +
+      chevronCell(rec) +
+      labelCellOrBlank(rec) +
+      productCell(rec, viewKey, product) +
+      rowFillCell(rec, viewKey, 'Description') +
+      qtySlot +
+      moneyCells_license(rec, viewKey) +
+      sowSlot(rec, viewKey) +
+      warnCell(rec, viewKey) +
+      kebabCell(rec, viewKey) +
+    '</div>';
+  }
+
+  function buildDetail_license(rec, viewKey) {
+    if (isSalesMoney(viewKey)) {
+      // Pricing column only — Retail Price, Qty, Custom Disc %, Applied
+      // Discount, Total — plus the read-only description. No connections.
+      var left =
+        detailReadOnly(rec, 'field_1960', 'Retail Price') +
+        (isQtyLocked(rec)
+          ? detailReadOnly(rec, 'field_1964', 'Qty')
+          : detailField(rec, viewKey, 'field_1964', 'Qty', 'number')) +
+        detailField(rec, viewKey, 'field_2261', 'Custom Disc %', 'number') +
+        detailReadOnly(rec, 'field_2303', 'Applied Discount') +
+        detailReadOnly(rec, 'field_2269', 'Total');
+      return '<div class="scw-ws-v2-detail">' +
+        '<div class="scw-ws-v2-sales-detail">' +
+          '<div class="scw-ws-v2-sales-detail-col scw-ws-v2-sales-detail-col--left">' + left + '</div>' +
+          '<div class="scw-ws-v2-sales-detail-col scw-ws-v2-sales-detail-col--right">' +
+            detailReadOnly(rec, 'field_2020', 'Description') +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    }
+    // Build-SOW / CO worksheets: the pricing zone where the view has one
+    // (the ops CO worksheet's custom-discount zone), then notes. Nothing
+    // about location, connections, accessories or sub bids.
+    var pricing = salesPricingDetail(rec, viewKey);
+    return '<div class="scw-ws-v2-detail">' +
+      (pricing
+        ? '<div class="scw-ws-v2-detail-zones scw-ws-v2-detail-zones--no-identity">' + pricing + '</div>'
+        : '') +
+      detailNotesSection(rec, viewKey) +
+    '</div>';
+  }
+
   function buildRow_services(rec, viewKey) {
-    // Services: hide product. Keep labor desc + qty + money + fee +
-    // sow. Mirrors v1's bucketRules['6977caa7f246edf67b52cbcd']
-    // which hideProduct + descLabel: 'Service'.
+    // Services: the PRODUCT when the line has one (productized services,
+    // 2026-10-23 — an onboarding fee is a catalog product with its own
+    // description and a separate labor description), else the "Service"
+    // tag in the product slot (the description-only line, as before).
+    // Keep labor desc + qty + money + fee + sow. Mirrors v1's
+    // bucketRules['6977caa7f246edf67b52cbcd'].
+    var product     = readField(rec, 'field_1949');
     var laborDesc   = readField(rec, 'field_2020');
     var qty         = readNum(rec,   'field_1964');
     var subBid      = readNum(rec,   'field_2150');
@@ -1312,12 +1546,12 @@
       // Share the cam/default column template so labor desc lines up.
       // Tag occupies the product slot; label slot is empty.
       labelCellOrBlank(rec) +
-      ro('Service', 'scw-ws-v2-cell--tag') +
-      rowFillCell(rec, viewKey, 'Service description') +
+      (product ? productCell(rec, viewKey, product) : ro('Service', 'scw-ws-v2-cell--tag')) +
+      rowFillCell(rec, viewKey, product ? 'Labor description' : 'Service description') +
       qtySlot +
       moneyCells(rec, viewKey) +
       sowSlot(rec, viewKey) +
-      warnCell(rec) +
+      warnCell(rec, viewKey) +
       kebabCell(rec, viewKey) +
     '</div>';
   }
@@ -1347,7 +1581,7 @@
       empty('scw-ws-v2-cell--num') +
       moneyCellsBlank(viewKey) +
       sowSlot(rec, viewKey) +
-      warnCell(rec) +
+      warnCell(rec, viewKey) +
       kebabCell(rec, viewKey) +
     '</div>';
   }
@@ -1420,8 +1654,11 @@
     var labelHtml = escapeHtml(label);
     if (warn) {
       var warnIc = (ns.warnings && ns.warnings.ICONS && ns.warnings.ICONS.disconnected) || '';
+      var dTip = (ns.warnings && typeof ns.warnings.explain === 'function')
+        ? ns.warnings.explain('disconnected', rec, viewKey)
+        : 'No connected device — this cam/reader is disconnected';
       labelHtml = '<span class="scw-ws-v2-detail-warn-ic" ' +
-        'title="No connected device — this cam/reader is disconnected">' +
+        'title="' + escapeHtml(dTip) + '">' +
         warnIc + '</span>' + labelHtml;
     }
     // readOnly: derived/locked connection — plain readable text per the repo
@@ -1497,7 +1734,9 @@
     var labelHtml = escapeHtml(label + ' (' + labels.length + ')');
     if (warn) {
       var warnIc = (ns.warnings && ns.warnings.ICONS && ns.warnings.ICONS.disconnected) || '';
-      labelHtml = '<span class="scw-ws-v2-detail-warn-ic">' + warnIc + '</span>' + labelHtml;
+      labelHtml = '<span class="scw-ws-v2-detail-warn-ic" ' +
+        'title="Nothing is connected to this device yet. Click the list to pick the cameras / readers it serves.">' +
+        warnIc + '</span>' + labelHtml;
     }
     return '<div class="scw-ws-v2-detail-field scw-ws-v2-detail-field--conn' +
         (warn ? ' scw-ws-v2-detail-field--warn' : '') + '" ' +
@@ -1527,7 +1766,9 @@
       /(team-calendar\/project-dashboard\/[a-f0-9]{24}\/build-(?:sow|quote)\/[a-f0-9]{24})/,
       /(team-calendar\/project-dashboard\/[a-f0-9]{24}\/review-bids\/[a-f0-9]{24})/,
       /(team-calendar\/project-dashboard\/[a-f0-9]{24}\/deploy\/[a-f0-9]{24})/,
-      /(sales-portal\/company-details\/[a-f0-9]{24}\/scope-of-work-details\/[a-f0-9]{24})/
+      // Greedy through NESTED SOW segments (…/<A>/scope-of-work-details/<B>
+      // after hopping SOW A → B) — see toolbar.js / photos.js (2026-10-21).
+      /(sales-portal\/company-details\/[a-f0-9]{24}(?:\/scope-of-work-details\/[a-f0-9]{24})+)/
     ];
     for (var i = 0; i < patterns.length; i++) {
       var m = hash.match(patterns[i]);
@@ -1569,6 +1810,17 @@
    */
   function detailMountingHardware(rec, viewKey) {
     var parentId = rec.id;
+    // CO Remove line (2026-10-30 — "on a remove item you shouldn't be able to
+    // add an accessory"): a Remove line credits an INSTALLED item, so nothing
+    // is added under it — no "+ Add", and the credit lines already under it
+    // (an accessory removed with its device) lose the qty stepper and the
+    // unlink: an accessory's credit belongs to its device's removal. Delete
+    // stays (it takes that accessory's removal back off the CO) and so does
+    // the edit modal (credit pricing). The block names the line and its
+    // target install item (field_2966) so co-remove.js can list the item's
+    // INSTALLED accessories in it, each with "Add Removal" (decorateCoView).
+    var coRmLine   = isCoRemoveOnCo(rec, viewKey);
+    var coRmTarget = coRmLine ? connIdOf(rec, 'field_2966') : '';
 
     // SINGLE authoritative source for the accessory chips: each accessory's
     // OWN field_2464 ("my parent"). An accessory asserts exactly one parent;
@@ -1614,7 +1866,8 @@
           .toString().replace(/<[^>]*>/g, '').trim();
       }
       if (!albl || HEX_24.test(albl)) albl = labelLineItem(arec);
-      chips.push({ id: arec.id, label: (albl && !HEX_24.test(albl)) ? albl : arec.id, href: '' });
+      chips.push({ id: arec.id, label: (albl && !HEX_24.test(albl)) ? albl : arec.id, href: '',
+                   target: coRmLine ? connIdOf(aA, 'field_2966') : '' });
     }
 
     // addHref fallback: the `add-accessory-line-item` slug differs between
@@ -1646,6 +1899,10 @@
         // per-accessory spans (see warnings.js). Surface it on the specific
         // accessory chip; the parent card's warning chip rolls these up.
         var accWrong = isBracketWrong(chip.id);
+        // Discontinued accessory (2026-11-12): the accessory has no card, so
+        // the ⊘ the product cell carries has to sit on its chip.
+        var accDisc = accRec ? isDiscontinued(accRec, viewKey) : false;
+        var discMark = accDisc ? discontinuedChipMark() : '';
         var warnMark = accWrong
           ? '<span class="scw-ws-v2-mh-warn scw-ws-v2-mh-warn--icon" ' +
               'title="Wrong accessory — does not match this product">' +
@@ -1671,7 +1928,7 @@
         // that governs whether delX below is rendered at all.
         var minusDeletes  = curQty <= 1 && !!(chip.id && parentId);
         var minusDisabled = curQty <= 1 && !minusDeletes;
-        var stepperHtml = canMulti
+        var stepperHtml = (canMulti && !coRmLine)
           ? '<span class="scw-ws-v2-mh-stepper" data-scw-ws-v2-acc-id="' + escapeHtml(chip.id) + '">' +
               '<button type="button" class="scw-ws-v2-mh-step' +
                 (minusDeletes ? ' scw-ws-v2-mh-step--del' : '') + '" ' +
@@ -1690,7 +1947,7 @@
         // webhook).
         // Unlink — clears the accessory's field_2464 so it detaches from
         // this parent but keeps the line item (it becomes a standalone row).
-        var unlinkX = (chip.id && parentId)
+        var unlinkX = (chip.id && parentId && !coRmLine)
           ? '<button type="button" class="scw-ws-v2-mh-unlink" ' +
               'data-scw-ws-v2-mh-unlink="' + escapeHtml(chip.id) + '" ' +
               'data-scw-ws-v2-mh-uparent="' + escapeHtml(parentId) + '" ' +
@@ -1719,21 +1976,39 @@
         var wrapCls = 'scw-ws-v2-mh-chip-wrap' +
           (accSubBid ? ' scw-ws-v2-mh-chip-wrap--subbid' : '') +
           (accWrong ? ' scw-ws-v2-mh-chip-wrap--warn' : '') +
+          (accDisc ? ' scw-ws-v2-mh-chip-wrap--discontinued' : '') +
           (pendingDel ? ' scw-ws-v2-mh-chip-wrap--deleting' : '');
         var wrapTitle = pendingDel ? ' title="Deleting…"' : '';
-        if (editHref) {
-          chipsHtml += '<span class="' + wrapCls + '"' + wrapTitle + '>' +
-            '<a class="scw-ws-v2-mh-chip" href="' + escapeHtml(editHref) + '"' +
-              ' title="Edit ' + escapeHtml(chip.label) + '">' +
+        // Under a Remove line: the install accessory this credit line takes
+        // out (its field_2966) — co-remove.js skips it when it lists the
+        // removed item's installed accessories, so none reads twice.
+        // data-scw-ws-v2-acc-chip = the accessory's record id: the discontinued
+        // bar finds a folded accessory by it (discontinued-bar.js).
+        var wrapAttrs = wrapTitle + ' data-scw-ws-v2-acc-chip="' + escapeHtml(chip.id) + '"' +
+          ((coRmLine && chip.target)
+          ? ' data-scw-co-line-target="' + escapeHtml(chip.target) + '"' : '');
+        // On a view that opted into the accessory edit modal (config
+        // accessoryEdit — the CO worksheet) the chip opens the modal
+        // (init.js intercepts the click); the Knack edit page stays the
+        // href fallback, '#' when there is none (init.js never lets that
+        // navigate). Other views keep the plain link.
+        var modalOk = !!(chip.id && ns.accessoryEdit &&
+          typeof ns.accessoryEdit.canOpen === 'function' && ns.accessoryEdit.canOpen(viewKey));
+        if (editHref || modalOk) {
+          chipsHtml += '<span class="' + wrapCls + '"' + wrapAttrs + '>' +
+            '<a class="scw-ws-v2-mh-chip" href="' + escapeHtml(editHref || '#') + '"' +
+              (modalOk ? ' data-scw-ws-v2-mh-edit="' + escapeHtml(chip.id) + '"' +
+                         ' data-scw-ws-v2-mh-eparent="' + escapeHtml(parentId || '') + '"' : '') +
+              ' title="Edit ' + escapeHtml(chip.label) + (modalOk ? ' (discount, qty)' : '') + '">' +
               escapeHtml(chip.label) +
-            '</a>' + subBidMark + warnMark + tail +
+            '</a>' + discMark + subBidMark + warnMark + tail +
           '</span>';
         } else {
-          chipsHtml += '<span class="' + wrapCls + '"' + wrapTitle + '>' +
+          chipsHtml += '<span class="' + wrapCls + '"' + wrapAttrs + '>' +
             '<span class="scw-ws-v2-mh-chip scw-ws-v2-mh-chip--inert"' +
               ' title="' + escapeHtml(chip.label) + '">' +
               escapeHtml(chip.label) +
-            '</span>' + subBidMark + warnMark + tail +
+            '</span>' + discMark + subBidMark + warnMark + tail +
           '</span>';
         }
       }
@@ -1741,7 +2016,7 @@
 
     // The href stays a placeholder; init.js intercepts the click
     // and resolves the right Knack-rendered link by text on the page.
-    var addHtml =
+    var addHtml = coRmLine ? '' :
       '<a class="scw-ws-v2-mh-add" href="#" ' +
         'data-scw-ws-v2-add-accessory="' + escapeHtml(parentId) + '" ' +
         'title="Add accessory">+ Add</a>';
@@ -1773,7 +2048,9 @@
       '</div>';
     }
 
-    return '<div class="scw-ws-v2-detail-field scw-ws-v2-detail-field--mh">' +
+    return '<div class="scw-ws-v2-detail-field scw-ws-v2-detail-field--mh"' +
+        (coRmLine ? ' data-scw-co-rm-line="' + escapeHtml(parentId) + '"' +
+                    ' data-scw-co-rm-target="' + escapeHtml(coRmTarget) + '"' : '') + '>' +
       '<div class="scw-ws-v2-detail-label">Mounting Hardware</div>' +
       '<div class="scw-ws-v2-mh-list">' + chipsHtml + '</div>' +
       (addHtml ? '<div class="scw-ws-v2-mh-addrow">' + addHtml + '</div>' : '') +
@@ -1927,6 +2204,10 @@
     // shown once a parent is set so it can be changed or cleared. The
     // same picker + field_2207 cascade as accessory parenting (init.js).
     var showParent = hasServiceParent(viewKey) || !!readParentRef(rec);
+    // The product's catalog description (field_1962, the stored copy 02.01
+    // writes at create) — read-only, only when the view serves it and it
+    // is populated (productized services, 2026-10-23).
+    var prodDesc = readField(rec, 'field_1962');
     return '<div class="scw-ws-v2-detail">' +
       '<div class="scw-ws-v2-detail-zones scw-ws-v2-detail-zones--no-identity">' +
         salesPricingDetail(rec, viewKey) +
@@ -1935,6 +2216,9 @@
           detailConnection(rec, viewKey, 'field_1946', 'MDF / IDF') +
         '</div>' +
       '</div>' +
+      (prodDesc
+        ? '<div class="scw-ws-v2-detail-notes">' + detailReadOnly(rec, 'field_1962', 'Product description') + '</div>'
+        : '') +
       detailNotesSection(rec, viewKey) +
       detailSubBidSection(rec, viewKey) +
     '</div>';
@@ -2028,14 +2312,18 @@
     var prodField = F.product || 'field_2627';
     var name = readField(rec, F.productName || 'field_2379') ||
                readField(rec, prodField) || '(unnamed)';
+    var mark = surveyAddedMark(rec, viewKey);
     return '<button type="button" ' +
-      'class="scw-ws-v2-cell scw-ws-v2-cell--product scw-ws-v2-cell--editable-conn" ' +
+      'class="scw-ws-v2-cell scw-ws-v2-cell--product scw-ws-v2-cell--editable-conn' +
+        (mark ? ' scw-ws-v2-cell--product-warn' : '') + '" ' +
       'data-scw-ws-v2-conn="' + escapeHtml(prodField) + '" ' +
       'data-scw-ws-v2-record="' + escapeHtml(rec.id) + '" ' +
       'data-scw-ws-v2-view="' + escapeHtml(viewKey) + '" ' +
       'data-scw-ws-v2-conn-label="Product" ' +
-      'title="' + escapeHtml(name) + ' — click to change product">' +
+      'title="' + escapeHtml(name) + (mark ? ' — placeholder from the survey. Click to pick the real model.'
+                                          : ' — click to change product') + '">' +
       '<span class="scw-ws-v2-product-name">' + escapeHtml(name) + '</span>' +
+      mark +
     '</button>';
   }
 
@@ -2142,10 +2430,14 @@
       ? ro(label, 'scw-ws-v2-cell--label', label)
       : empty('scw-ws-v2-cell--label');
 
+    // Services: the product when the item has one (productized services,
+    // 2026-10-23), else the "Service" tag.
+    var svcHasProduct = cat === 'services' &&
+      !!(readField(rec, F.productName || 'field_2379') || readField(rec, F.product || 'field_2627'));
     var productSlot;
-    if (cat === 'services')          productSlot = ro('Service', 'scw-ws-v2-cell--tag');
-    else if (cat === 'assumptions')  productSlot = empty('scw-ws-v2-cell--product');
-    else                             productSlot = surveyProductCell(rec, viewKey, F);
+    if (cat === 'assumptions')                      productSlot = empty('scw-ws-v2-cell--product');
+    else if (cat === 'services' && !svcHasProduct)  productSlot = ro('Service', 'scw-ws-v2-cell--tag');
+    else                                            productSlot = surveyProductCell(rec, viewKey, F);
 
     // Two fill cells: Survey Notes (LEFT) then Labor Description. SCW Notes
     // lives in the detail panel (first/leftmost field).
@@ -2230,7 +2522,7 @@
       laborCell +
       extCell +
       bidCell +
-      warnCell(rec) +
+      warnCell(rec, viewKey) +
       kebabCell(rec, viewKey) +
     '</div>';
   }
@@ -2251,11 +2543,14 @@
     // editable detailConnection button (picker wired in init.js).
     var groups = '';
 
-    // SCW Notes (field_2418) over Mounting Hardware (field_2463) — both
-    // read-only, owned upstream. They share column 2 (after the Label column).
+    // SCW Notes (field_2418) over Mounting Hardware — both read-only, owned
+    // upstream. They share column 2 (after the Label column). Mounting
+    // Hardware is the item's linked accessory records (REL_parent children,
+    // read-only chips) when it has any, else the stored list text (field_2463).
+    var mhChips = detailMountingHardwareRO(rec, viewKey);
     var notesCol = sdGroup(
       sdItem(detailNotesReadOnly(rec, F.scwNotes || 'field_2418', 'SCW Notes'), 'scw-ws-v2-sd--paragraph') +
-      sdItem(detailReadOnly(rec, F.mounting || 'field_2463', 'Mounting Hardware'), 'scw-ws-v2-sd--paragraph'),
+      sdItem(mhChips || detailReadOnly(rec, F.mounting || 'field_2463', 'Mounting Hardware'), 'scw-ws-v2-sd--paragraph'),
       'scw-ws-v2-sd-group--notes');
 
     // MDF/IDF (field_2375) — present on EVERY card; rendered FIRST in the
@@ -2300,10 +2595,29 @@
       // mapConn Yes).
       groups += notesCol;
 
+      // Parent (REL_parent, F.parent = field_2416) — EDITABLE (2026-10-28:
+      // "these items show up as orphaned on the SVS side and I don't have
+      // a way to relink"). The SOW card's rule: any default-category row
+      // that is not Networking / Headend (and never a license), and always
+      // once a parent exists so it can be re-pointed or cleared. Cameras
+      // never show it. The picker (init.js, generic parent branch) writes
+      // the child's own pointer through view_3505 and carries the parent's
+      // Bid + MDF/IDF onto the accessory (config accessoryFollow); the survey
+      // object has no forward children list, so nothing else is written.
+      var parentItem = '';
+      if (F.parent && cat === 'default' && !isLicenseBucket(rec, viewKey)) {
+        var pRaw = rec[F.parent + '_raw'];
+        var hasP = !!(Array.isArray(pRaw) && pRaw.length && pRaw[0] && pRaw[0].id);
+        if (hasP || bucketIdOf(rec, viewKey) !== NETWORKING_BUCKET) {
+          parentItem = sdItem(detailConnection(rec, viewKey, F.parent, 'Parent'), 'scw-ws-v2-sd--conn');
+        }
+      }
+
       var devItem = (cat === 'default' && readBool(rec, F.mapConn || 'field_2374') === 'Yes')
         ? sdItem(detailConnectedDevices(rec, viewKey, F.connectedDevices || 'field_2380', 'Connected Devices'), 'scw-ws-v2-sd--conn')
         : '';
       groups += sdGroup(
+        parentItem +
         mdfItem +
         devItem,
         'scw-ws-v2-sd-group--conn');
@@ -2346,14 +2660,17 @@
   // All fields read via fieldsFor(viewKey) + logical names, with the install
   // field key as the fallback (same idiom as the survey path).
 
-  function installProductCell(rec, F) {
+  function installProductCell(rec, F, viewKey) {
     // Read-only — config sets productEditable:false. Prefer the STORED
     // product name (field_2790); fall back to the connection (field_2846).
     var name = readField(rec, F.productName || 'field_2790') ||
                readField(rec, F.product || 'field_2846') || '(unnamed)';
-    return '<div class="scw-ws-v2-cell scw-ws-v2-cell--product scw-ws-v2-cell--ro" ' +
+    var mark = surveyAddedMark(rec, viewKey);
+    return '<div class="scw-ws-v2-cell scw-ws-v2-cell--product scw-ws-v2-cell--ro' +
+        (mark ? ' scw-ws-v2-cell--product-warn' : '') + '" ' +
       'title="' + escapeHtml(name) + '">' +
       '<span class="scw-ws-v2-product-name">' + escapeHtml(name) + '</span>' +
+      mark +
     '</div>';
   }
 
@@ -2560,7 +2877,7 @@
     if (cat === 'services' || cat === 'assumptions')
       productSlot = installDescRO(rec, viewKey, F);
     else
-      productSlot = installProductCell(rec, F);
+      productSlot = installProductCell(rec, F, viewKey);
 
     // Read-only flag chits (Existing/Exterior/Plenum) — cam rows only, shown
     // only when true. Non-cam keeps an empty track for grid alignment, EXCEPT
@@ -2587,7 +2904,7 @@
       productSlot +
       flagsSlot +
       scwNotesCell +
-      warnCell(rec) +
+      warnCell(rec, viewKey) +
       kebabCell(rec, viewKey) +
     '</div>';
   }
@@ -2608,6 +2925,14 @@
     try { kids = backIndex(viewKey, parentKey)[rec.id] || []; }
     catch (e) { return ''; }
     if (!kids.length) return '';
+    // accessoryRelink (config, survey view_3505 — 2026-10-28 "need to be
+    // able to also un-parent"): a folded accessory has no card of its own,
+    // so its chip here carries the SOW chip's unlink — the init.js handler
+    // clears the accessory's parent pointer through this view (nothing
+    // deleted; it becomes an orphan card the Parent picker can re-link).
+    // Off everywhere else (install / CO surfaces keep inert chips).
+    var _roVc = (ns.cfg && typeof ns.cfg.viewCfg === 'function') ? ns.cfg.viewCfg(viewKey) : null;
+    var relink = !!(_roVc && _roVc.accessoryRelink);
     var HEX_24 = /^[a-f0-9]{24}(\s|\b|$)/i;
     var chipsHtml = '';
     for (var i = 0; i < kids.length; i++) {
@@ -2630,16 +2955,28 @@
       // the CO: field_2967's display value is the removed LINE's product
       // name, not a CO number (bom-tray.js coFromFlag guards the same way).
       var gone = installRemovedBy(aA, viewKey) !== null;
+      var disc = !gone && isDiscontinued(aA, viewKey);
       // data-scw-ws-v2-acc-chip = the accessory's install record id: the id
       // hook co-remove.js uses to put its per-accessory Remove control on
-      // this chip (CO drafting scene, view_4086). Inert everywhere else.
+      // this chip (CO drafting scene, view_4086), and the discontinued bar's
+      // way to a folded accessory (discontinued-bar.js).
       chipsHtml += '<span class="scw-ws-v2-mh-chip-wrap' +
-          (gone ? ' scw-ws-v2-mh-chip-wrap--removed' : '') + '" ' +
+          (gone ? ' scw-ws-v2-mh-chip-wrap--removed' : '') +
+          (disc ? ' scw-ws-v2-mh-chip-wrap--discontinued' : '') + '" ' +
           'data-scw-ws-v2-acc-chip="' + escapeHtml(aA.id) + '">' +
         '<span class="scw-ws-v2-mh-chip scw-ws-v2-mh-chip--inert" ' +
           'title="' + escapeHtml(lbl + (gone ? ' — removed from install scope by a change order' : '')) + '">' +
           escapeHtml(lbl + qtySuffix) +
         '</span>' +
+        (disc ? discontinuedChipMark() : '') +
+        ((relink && !gone)
+          ? '<button type="button" class="scw-ws-v2-mh-unlink" ' +
+              'data-scw-ws-v2-mh-unlink="' + escapeHtml(aA.id) + '" ' +
+              'data-scw-ws-v2-mh-uparent="' + escapeHtml(rec.id) + '" ' +
+              'title="Unlink ' + escapeHtml(lbl) +
+              ' from this item (keeps it — it becomes an unparented accessory)">' +
+              UNLINK_SVG + '</button>'
+          : '') +
         (gone ? '<span class="scw-ws-v2-mh-removed">removed</span>' : '') +
       '</span>';
     }
@@ -2733,6 +3070,58 @@
     var auditHtml = (ns.audit && typeof ns.audit.detailSection === 'function')
       ? ns.audit.detailSection(rec, viewKey) : '';
 
+    return '<div class="scw-ws-v2-detail' + (auditHtml ? ' scw-ws-v2-detail--audit' : '') + '">' +
+      '<div class="scw-ws-v2-survey-detail scw-ws-v2-install-detail">' + items + '</div>' +
+      auditHtml +
+    '</div>';
+  }
+
+  // ── License rows on the install worksheets (view_4093 ops / view_4056 sub)
+  // The deploy-page analogue of buildRow_license: a license is a recurring
+  // subscription, not a device — nothing is installed, located, mounted or
+  // wired, so the card must not offer any of that. groups.js puts the record
+  // in the "Licenses" L1 (last, indigo) whatever MDF/IDF it carries; here:
+  //   • the install row template is kept (chevron · label · product · flags ·
+  //     SCW notes · warn · trash) so the columns line up with the rest of the
+  //     worksheet — the label track is blank, the product is the read-only
+  //     stored name, the Flags cell carries a "Recurring" chit (with the qty
+  //     when > 1, and the Removed-by-CO chip when a signed CO dropped the
+  //     license), and SCW Notes stays editable like every install row;
+  //   • the detail is qty + description, read-only — NO MDF / IDF picker, no
+  //     Parent, no Connected Devices, no Mounting Hardware. Edit history
+  //     (auditField views) still shows.
+  function buildRow_installLicense(rec, viewKey) {
+    var F   = fieldsFor(viewKey);
+    var q   = parseFloat(readNum(rec, F.qty || 'field_2789'));
+    var chips = installRemovedChip(rec, viewKey) +
+      '<span class="scw-ws-v2-chip scw-ws-v2-chip--ro scw-ws-v2-chip--license" ' +
+        'title="Recurring license — billed separately; nothing is installed">' +
+        'Recurring' + ((isFinite(q) && q > 1) ? ' ×' + q : '') + '</span>';
+    var scwNotesCell = surveyFill(rec, viewKey, F.scwNotes || 'field_2808',
+      'SCW Notes', 'scw-ws-v2-cell--install-scwnotes');
+    return '<div class="scw-ws-v2-row scw-ws-v2-row--default scw-ws-v2-row--license scw-ws-v2-row--install">' +
+      chevronCell(rec) +
+      empty('scw-ws-v2-cell--label') +
+      installProductCell(rec, F, viewKey) +
+      '<div class="scw-ws-v2-cell scw-ws-v2-cell--install-flags">' + chips + '</div>' +
+      scwNotesCell +
+      warnCell(rec, viewKey) +
+      kebabCell(rec, viewKey) +
+    '</div>';
+  }
+
+  function buildDetail_installLicense(rec, viewKey) {
+    var F = fieldsFor(viewKey);
+    var items = '';
+    items += sdItem(detailReadOnly(rec, F.qty || 'field_2789', 'Qty'), 'scw-ws-v2-sd--num');
+    items += sdItem(detailReadOnly(rec, F.laborDesc || 'field_2809', 'Description'), 'scw-ws-v2-sd--wide');
+    items += sdItem(
+      '<div class="scw-ws-v2-detail-field scw-ws-v2-detail-field--ro scw-ws-v2-license-note">' +
+        'Recurring license — billed separately, not part of the install scope. Nothing is ' +
+        'installed, located or wired, so there is no MDF / IDF, parent or connection to set here.' +
+      '</div>', 'scw-ws-v2-sd--wide');
+    var auditHtml = (ns.audit && typeof ns.audit.detailSection === 'function')
+      ? ns.audit.detailSection(rec, viewKey) : '';
     return '<div class="scw-ws-v2-detail' + (auditHtml ? ' scw-ws-v2-detail--audit' : '') + '">' +
       '<div class="scw-ws-v2-survey-detail scw-ws-v2-install-detail">' + items + '</div>' +
       auditHtml +
@@ -2833,8 +3222,20 @@
       row = buildRow_survey(rec, sourceViewKey, cat);
       det = buildDetail_survey(rec, sourceViewKey, cat);
     } else if (install) {
-      row = buildRow_install(rec, sourceViewKey, cat);
-      det = buildDetail_install(rec, sourceViewKey, cat);
+      if (isLicenseBucket(rec, sourceViewKey)) {
+        // Licenses on the deploy worksheets: the install grid, but nothing
+        // to locate, mount or wire — see buildRow_installLicense.
+        row = buildRow_installLicense(rec, sourceViewKey);
+        det = buildDetail_installLicense(rec, sourceViewKey);
+      } else {
+        row = buildRow_install(rec, sourceViewKey, cat);
+        det = buildDetail_install(rec, sourceViewKey, cat);
+      }
+    } else if (isLicenseBucket(rec, sourceViewKey)) {
+      // Licenses (cat 'default' by bucket, but nothing to install / bid):
+      // product · description · qty · the view's own price, notes only.
+      row = buildRow_license(rec, sourceViewKey);
+      det = buildDetail_license(rec, sourceViewKey);
     } else if (cat === 'cam') {
       row = buildRow_cam(rec, sourceViewKey);
       det = sales ? buildDetail_sales(rec, sourceViewKey, cat) : buildDetail_cam(rec, sourceViewKey);
@@ -2893,7 +3294,19 @@
     }
     // Sales lock: existing survey-derived items (field_2586 >= 1) are
     // read-only except Product / Custom Disc % / SCW Notes (v1 parity).
-    if (isCrLocked(rec, sourceViewKey)) {
+    if (isCoLocked(rec, sourceViewKey)) {
+      // Change-order item on the ops project worksheet: fully view-only.
+      card.classList.add('scw-ws-v2-card--locked', 'scw-ws-v2-card--co-locked');
+      _lockCopy = { msg: CO_LOCKED_MSG, hover: CO_LOCK_HOVER_MSG };
+      lockCardFields(card, { lockAll: true });
+      addLockedNote(card);
+      var _coCell = card.querySelector('.scw-ws-v2-row .scw-ws-v2-cell--label');
+      if (_coCell) {
+        _coCell.insertAdjacentHTML('afterbegin',
+          '<span class="scw-ws-v2-co-flag scw-ws-v2-co-flag--viewonly" title="' + escapeHtml(CO_LOCK_HOVER_MSG) + '">' +
+          LOCK_SVG_SM + ' CHANGE ORDER · VIEW ONLY</span>');
+      }
+    } else if (isCrLocked(rec, sourceViewKey)) {
       card.classList.add('scw-ws-v2-card--locked');
       // Reason-aware copy: sales survey-assoc keeps Product/Disc/SCW Notes
       // editable; survey finalized is a full lock.
@@ -2916,7 +3329,10 @@
     // into the CO worksheet's bulk bar, serving the wrong options.
     var vcRO = ns.cfg && typeof ns.cfg.viewCfg === 'function'
       ? ns.cfg.viewCfg(sourceViewKey) : null;
-    var rowEl = (vcRO && vcRO.readOnly) ? null : card.querySelector('.scw-ws-v2-row');
+    // No bulk-select box on a change-order (view-only) card either — bulk
+    // edit / delete must not reach it.
+    var rowEl = ((vcRO && vcRO.readOnly) || card.classList.contains('scw-ws-v2-card--co-locked'))
+      ? null : card.querySelector('.scw-ws-v2-row');
     if (rowEl) {
       var sel = document.createElement('input');
       sel.type = 'checkbox';
@@ -2965,6 +3381,8 @@
 
   ns.card = {
     buildCard:           buildCard,
+    isDiscontinued:      isDiscontinued,
+    isCoLocked:          isCoLocked,
     bucketIdOf:          bucketIdOf,
     CAM_READER_BUCKET:   CAM_READER_BUCKET,
     SERVICES_BUCKET:     SERVICES_BUCKET,
@@ -2974,6 +3392,10 @@
     bucketCategoryOf:    bucketCategoryOf,
     isLicenseBucket:     isLicenseBucket,
     labelLineItem:       labelLineItem,
+    // CO Remove lines take nothing new under them (add-accessory modal,
+    // Parent picker, co-remove.js's installed-accessory list).
+    isCoRemoveLine:      isCoRemoveLine,
+    isCoRemoveOnCo:      isCoRemoveOnCo,
     // Lock rule (sales survey-associated rows) + the fields that stay
     // editable on a locked row — consumed by the bulk-edit modal so it
     // offers the same whitelist (Product / SCW Notes / Custom Disc %).
@@ -2987,6 +3409,7 @@
     // Reciprocal Connected-Devices fingerprint — folded into the render
     // signature so a parent rebuilds when a child's Connected To changes.
     connDevicesSig:      connDevicesSig,
+    accessoriesSig:      accessoriesSig,
     // Install designator cell (read ↔ edit) — designator-edit.js re-renders
     // just this cell when a row enters / leaves edit mode.
     installDesignatorCell: installDesignatorCell

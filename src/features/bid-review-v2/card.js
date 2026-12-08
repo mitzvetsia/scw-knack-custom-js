@@ -209,6 +209,26 @@
     var b = (row && row.proposalBucket || '').toLowerCase().trim();
     return b.indexOf('assumption') !== -1;
   }
+  // License rows (transform.js isLicenseRow): recurring subscriptions no sub
+  // prices and nothing installs — their bid cells read "—", never "Not
+  // surveyed" / "+ Add to bid", and they sit in the "Licenses" L1.
+  function isLicense(row) {
+    var t = ns.transform;
+    if (t && typeof t.isLicenseRow === 'function') return t.isLicenseRow(row);
+    if (!row) return false;
+    if (row.proposalBucketId === '645554dce6f3a60028362a6a') return true;
+    return /^\s*licen[cs]e/i.test(String(row.proposalBucket || ''));
+  }
+  // A Services-bucket row — the same test transform.js uses to route a line
+  // to the "Project Wide Services" group (bucket id, else a label naming
+  // "service"). Productized services (2026-10-23): these rows show the
+  // product's catalog description under the product name.
+  var SERVICES_BUCKET_ID = '6977caa7f246edf67b52cbcd';
+  function isServiceRow(row) {
+    if (!row) return false;
+    if (row.proposalBucketId === SERVICES_BUCKET_ID) return true;
+    return /service/i.test(String(row.proposalBucket || ''));
+  }
 
   // PDF document icon — same shape v1's bid PDF link uses.
   var PDF_SVG =
@@ -513,6 +533,64 @@
     var td = document.createElement('td');
     td.className = 'scw-bid-review-v2__sow-cell';
 
+    // A bid line whose line item is NOT on this SOW (transform.js needsSow:
+    // other-sow = the item lives on another SOW, bid-only = on none). The
+    // SOW side renders the EMPTY shape either way — never the other SOW's
+    // line details in the blue cut-out, which read as if the item were here
+    // — one context line saying where the item is, then the two remedies,
+    // destructive first, primary last: Remove from bid · + Add to this SOW.
+    // The add WRITE differs by addMode: 'union' PUTs field_2154 on the
+    // existing line item (init.js → sow-item-tray addToSow, keeps its other
+    // SOWs), 'create' is the row_add_to_sow CR that has Make create a new
+    // line item and re-point the bid record. A husk parked in the Removed
+    // subgroup (only cells on basis-hidden columns) shows what the line is
+    // and no actions — its bid is not displayed.
+    if (row && row.needsSow) {
+      td.classList.add('scw-bid-review-v2__sow-cell--empty');
+      td.classList.add('scw-bid-review-v2__sow-cell--off-sow');
+      td.classList.add('scw-bid-review-v2__sow-cell--not-on-sow');
+      var isUnion   = row.addMode === 'union' ||
+                      (!row.addMode && row.otherKind === 'other-sow');
+      var elsewhere = (row.otherSowNames && row.otherSowNames.length)
+        ? row.otherSowNames.join(', ') : '';
+      var contextTxt = isUnion
+        ? ('Not on this SOW.' + (elsewhere ? ' On ' + elsewhere + '.' : ''))
+        : 'Not on any SOW.';
+      var nsActions = '';
+      if (!row.removed) {
+        var rmPkgId = removePkgFor(row, sowId);
+        var rmCell  = (rmPkgId && row.cellsByPackage) ? row.cellsByPackage[rmPkgId] : null;
+        var rmBtn = rmPkgId
+          ? '<button type="button" class="scw-bid-review__cell-action ' +
+              'scw-bid-review__cell-action--remove scw-bid-review-v2__cell-action" ' +
+              crAttrs('cell_remove_from_bid', row.id, rmPkgId, sowId, rmCell && rmCell.id) +
+              ' title="Take this line off the bid">Remove from bid</button>'
+          : '';
+        var addBtn = isUnion
+          ? '<button type="button" class="scw-bid-review__cell-action ' +
+              'scw-bid-review__cell-action--add scw-bid-review-v2__cell-action" ' +
+              crAttrs('row_add_item_to_sow', row.id, rmPkgId, sowId) +
+              ' data-sow-item-id="' + escapeHtml(row.sowItem || '') + '"' +
+              ' data-label="+ Add to this SOW (also)"' +
+              ' title="Connect this line item to this SOW as well — it stays on ' +
+                escapeHtml(elsewhere || 'the SOW it is on') + '"' +
+              '>+ Add to this SOW (also)</button>'
+          : '<button type="button" class="scw-bid-review__cell-action ' +
+              'scw-bid-review__cell-action--add scw-bid-review-v2__cell-action" ' +
+              crAttrs('row_add_to_sow', row.id, '', sowId) +
+              ' title="Create a line item for this bid item on this SOW"' +
+              '>+ Add to this SOW</button>';
+        nsActions = '<div class="scw-bid-review-v2__cell-actions">' + rmBtn + addBtn + '</div>';
+      }
+      var nsDetail = (row.removed && row.detail) ? detailBlockHtml(row.detail) : '';
+      td.innerHTML =
+        '<span class="scw-bid-review-v2__cell-empty-mark">—</span>' +
+        '<div class="scw-bid-review-v2__sow-not-on-sow" title="' + escapeHtml(contextTxt) + '">' +
+          escapeHtml(contextTxt) + '</div>' +
+        nsDetail + nsActions;
+      return td;
+    }
+
     // No SOW item record exists for this row.
     if (!sowItemData) {
       td.classList.add('scw-bid-review-v2__sow-cell--empty');
@@ -600,6 +678,13 @@
           '<label>Accessories</label>' + escapeHtml(accList.join(', ')) +
         '</div>'
       : '';
+    // Product's catalog description (stored copy, field_1962) — service rows
+    // only, under the product name, when the grid serves it and it is set.
+    var prodDescTxt = isServiceRow(row) ? ns.transform.stripHtml(sowItemData.productDesc || '') : '';
+    var prodDescHtml = prodDescTxt
+      ? '<div class="scw-bid-review-v2__sow-proddesc" data-scw-sow-field="productDesc" title="' +
+          escapeHtml(prodDescTxt) + '">' + richTextHtml(sowItemData.productDesc || '') + '</div>'
+      : '';
     td.innerHTML =
       warnHtml +
       attachHtml +
@@ -608,11 +693,14 @@
           escapeHtml(sowItemData.productName) + '">' +
           escapeHtml(sowItemData.productName) +
         '</div>' : '') +
+      prodDescHtml +
       '<div class="scw-bid-review-v2__sow-numbers">' +
         '<span class="scw-bid-review-v2__sow-num" data-scw-sow-field="qty"><label>Qty</label>' +
           escapeHtml(qtyTxt) + '</span>' +
+        // A license has no sub bid to show (or to compare).
+        (isLicense(row) ? '' :
         '<span class="scw-bid-review-v2__sow-num" data-scw-sow-field="fee"><label>Sub Bid</label>' +
-          escapeHtml(feeTxt) + '</span>' +
+          escapeHtml(feeTxt) + '</span>') +
       '</div>' +
       (descTxt ?
         '<div class="scw-bid-review-v2__sow-desc" data-scw-sow-field="desc" title="' +
@@ -632,11 +720,7 @@
           escapeHtml((sowItemData && sowItemData.mdfIdf) || '(none)') + '">' +
           '<label>MDF&nbsp;/&nbsp;IDF</label>' +
           escapeHtml((sowItemData && sowItemData.mdfIdf) || '(none)') +
-        '</div>' : '') +
-      // "belongs to another SOW" rows note which SOW(s) the item is on.
-      ((row && row.otherKind === 'other-sow' && row.otherSowNames && row.otherSowNames.length) ?
-        '<div class="scw-bid-review-v2__sow-elsewhere">on ' +
-          escapeHtml(row.otherSowNames.join(', ')) + '</div>' : '');
+        '</div>' : '');
     return td;
   }
 
@@ -669,6 +753,23 @@
       'data-package-id="' + escapeHtml(pkgId || '') + '" ' +
       'data-sow-id="' + escapeHtml(sowId || '') + '"' +
       (bidRecordId ? ' data-bid-record-id="' + escapeHtml(bidRecordId) + '"' : '');
+  }
+  // The bid package the SOW cell's "Remove from bid" acts on for a row not on
+  // this SOW: the SOW's basis bid when the row has a cell there (the line the
+  // reviewer is looking at), else the first bid the row is on. The button also
+  // carries that cell's bid record id, so v1's resolveBidTarget lands on the
+  // exact record even though the row is not in v1's own state for this SOW.
+  function removePkgFor(row, sowId) {
+    var cbp  = (row && row.cellsByPackage) || {};
+    var pids = Object.keys(cbp);
+    if (!pids.length) return '';
+    var basis = '';
+    try {
+      if (ns.basisFilter && typeof ns.basisFilter.basisOf === 'function') {
+        basis = ns.basisFilter.basisOf(sowId) || '';
+      }
+    } catch (e) { basis = ''; }
+    return (basis && cbp[basis]) ? basis : pids[0];
   }
   // Revise + Remove stack for a populated bid cell. CR buttons require
   // sub-bid to be wanted on EITHER side: the bid record (field_2478 →
@@ -780,13 +881,14 @@
     var othersTxt  = others.join(', ');
     var tagHtml = isOtherBid
       ? '<div class="scw-bid-review-v2__bid-dupe-tag scw-bid-review-v2__bid-dupe-tag--otherbid" ' +
-          'title="This bid item lives on a different bid (' + escapeHtml(othersTxt) + ') and ' +
-          'points at the same SOW item. It has no effect on this bid’s comparison — Unlink ' +
+          'title="This bid item is also on a different bid (' + escapeHtml(othersTxt) + ') and ' +
+          'points at the same SOW item. It is still a line of this bid, so it counts in this ' +
+          'bid’s total — Unlink ' +
           'clears its pointer at this SOW item so it stops stacking here (the item stays on its own bid).">' +
           LAYERS_SVG + '<span>On a different bid → ' + escapeHtml(othersTxt) + '</span></div>'
       : '<div class="scw-bid-review-v2__bid-dupe-tag" title="A second bid line item ' +
-          'on this bid is linked to the same SOW item. Usually the extra should be ' +
-          'removed or re-mapped to its own SOW item.">' +
+          'on this bid is linked to the same SOW item. It counts in this bid’s total. ' +
+          'Usually the extra should be removed or re-mapped to its own SOW item.">' +
           WARN_TRI_SVG + '<span>2nd bid item → same SOW item</span></div>';
     return '<div class="scw-bid-review-v2__bid-item scw-bid-review-v2__bid-item--dupe' +
       (isOtherBid ? ' scw-bid-review-v2__bid-item--otherbid' : '') + '">' +
@@ -850,6 +952,122 @@
    * for content; CR buttons + pending card are appended after. Events
    * bind via delegation (edit.js for inputs, init.js for CR actions).
    */
+  // Orphaned SCW-provided accessory lines folded under their device
+  // (transform.js foldOrphanAccessories): the bid still carries them, no SOW
+  // line does, no labor rides them. Listed BY NAME in the device's bid cell
+  // with one "Take off <bid>" for that cell's lines; the bar above the grid
+  // (orphanBarRow) names every such line on a bid and takes them all off at
+  // once. Taking a line off the bid only drops that bid from the survey item
+  // (Make 06.09): the item stays on the survey under its device and on any
+  // other bid, nothing is deleted, the sub gets no change request — every
+  // surface says so (2026-12-03: "make it clearer … name the specific
+  // accessories").
+  function orphanBidName(pkg, idx) {
+    var who = String((pkg && (pkg.subName || pkg.bidName || pkg.name)) || '').trim();
+    return who || (idx != null ? 'Bid ' + (idx + 1) : 'this bid');
+  }
+  function orphanItemName(it) {
+    var name = (it && (it.productName || it.label)) || 'Accessory';
+    var q = Number(it && it.qty);
+    return name + (q > 1 ? ' (×' + q + ')' : '');
+  }
+  // [{ name, count, devices: ['E-001', …] }] in first-seen order.
+  function orphanGroups(list) {
+    var by = Object.create(null), order = [];
+    for (var i = 0; i < list.length; i++) {
+      var it = list[i] || {};
+      var name = it.productName || it.label || 'Accessory';
+      if (!by[name]) { by[name] = { name: name, count: 0, devices: [], kept: 0 }; order.push(name); }
+      by[name].count += Math.max(1, Number(it.qty) || 1);
+      if (it.notes) by[name].kept++;
+      var dev = it.parentLabel || '';
+      if (dev && by[name].devices.indexOf(dev) === -1) by[name].devices.push(dev);
+    }
+    return order.map(function (n) { return by[n]; });
+  }
+  function orphanBtnHtml(pkgId, sowId, list, label, bidName) {
+    var ids = list.map(function (it) { return it.id; }).filter(Boolean).join(',');
+    return '<button type="button" class="scw-bid-review-v2__orphan-acc-btn" ' +
+      'data-action="orphan_acc_off_bid" data-pkg-id="' + escapeHtml(pkgId || '') + '" ' +
+      'data-sow-id="' + escapeHtml(sowId || '') + '" data-ids="' + escapeHtml(ids) + '" ' +
+      'data-bid-name="' + escapeHtml(bidName || '') + '" ' +
+      'data-count="' + list.length + '">' + escapeHtml(label) + '</button>';
+  }
+  function orphanKeptTag(it) {
+    return (it && it.notes) ? ' <span class="scw-bid-review-v2__orphan-acc-kept" title="' +
+      escapeHtml(it.notes) + '">has a sub note · kept</span>' : '';
+  }
+  // What "Remove" does, said the same way on the cell, the bar and the
+  // confirm window (Make 06.09): nothing on it → deleted from the survey; a
+  // note or photo → kept, off the bid, detached, with an SCW note.
+  function orphanWhatHtml(one, bid) {
+    return 'Removing ' + (one ? 'it' : 'them') + ' deletes a line with nothing on it from the survey. ' +
+      'A line with a note or a photo is kept on the survey instead: off ' + escapeHtml(bid) +
+      ', no longer under its device, with an SCW note saying why.';
+  }
+  function orphanCellHtml(row, pkg, sowId) {
+    var pkgId = pkg && pkg.id;
+    var list = row && row.orphanAcc && pkgId && row.orphanAcc[pkgId];
+    if (!list || !list.length) return '';
+    var bid = orphanBidName(pkg);
+    var one = list.length === 1;
+    return '<div class="scw-bid-review-v2__orphan-acc">' +
+      '<div class="scw-bid-review-v2__orphan-acc-head">' +
+        (one ? 'Accessory' : list.length + ' accessories') + ' on ' + escapeHtml(bid) +
+        ', not on any SOW · no labor</div>' +
+      '<ul class="scw-bid-review-v2__orphan-acc-list">' +
+        list.map(function (it) { return '<li>' + escapeHtml(orphanItemName(it)) + orphanKeptTag(it) + '</li>'; }).join('') +
+      '</ul>' +
+      '<div class="scw-bid-review-v2__orphan-acc-note">' +
+        (one ? 'Its SOW accessory line was deleted or swapped. ' : 'Their SOW accessory lines were deleted or swapped. ') +
+        orphanWhatHtml(one, bid) +
+      '</div>' +
+      orphanBtnHtml(pkgId, sowId, list, 'Remove ' + (one ? 'it' : 'these ' + list.length) + ' from ' + bid, bid) +
+    '</div>';
+  }
+  function orphanBarRow(grid, colspan) {
+    var by = grid && grid.orphanAccessories;
+    if (!by) return null;
+    var lines = [];
+    for (var i = 0; i < (grid.packages || []).length; i++) {
+      var pkg = grid.packages[i];
+      var list = by[pkg.id];
+      if (!list || !list.length) continue;
+      var who = orphanBidName(pkg, i);
+      var one = list.length === 1;
+      var groups = orphanGroups(list);
+      var items = groups.map(function (g) {
+        var devs = g.devices.slice(0, 6).join(', ') +
+          (g.devices.length > 6 ? ' +' + (g.devices.length - 6) + ' more' : '');
+        return '<li><b>' + escapeHtml(g.name) + '</b>' + (g.count > 1 ? ' × ' + g.count : '') +
+          (devs ? ' <span class="scw-bid-review-v2__orphan-bar-devs">on ' + escapeHtml(devs) + '</span>' : '') +
+          (g.kept ? ' <span class="scw-bid-review-v2__orphan-acc-kept">' +
+            (g.kept === 1 && g.count <= 1 ? 'has a sub note · kept' : g.kept + ' with a sub note · kept') + '</span>' : '') +
+          '</li>';
+      }).join('');
+      lines.push('<div class="scw-bid-review-v2__orphan-bar-line" data-pkg-id="' + escapeHtml(pkg.id) + '">' +
+        '<div class="scw-bid-review-v2__orphan-bar-text">' +
+          '<div><b>' + escapeHtml(who) + '</b> still lists ' + list.length + ' SCW-provided accessor' +
+            (one ? 'y' : 'ies') + ' that no SOW line carries any more (no labor, so the bid total is unaffected):</div>' +
+          '<ul class="scw-bid-review-v2__orphan-bar-list">' + items + '</ul>' +
+          '<div class="scw-bid-review-v2__orphan-bar-note">' + orphanWhatHtml(one, who) +
+            ' The sub is not sent a change request.</div>' +
+        '</div>' +
+        orphanBtnHtml(pkg.id, grid.sowId, list,
+          'Remove ' + (one ? 'it' : 'these ' + list.length) + ' from ' + who, who) +
+      '</div>');
+    }
+    if (!lines.length) return null;
+    var tr = document.createElement('tr');
+    tr.className = 'scw-bid-review-v2__orphan-bar-row';
+    var td = document.createElement('td');
+    td.className = 'scw-bid-review-v2__orphan-bar';
+    td.colSpan = colspan;
+    td.innerHTML = lines.join('');
+    tr.appendChild(td);
+    return tr;
+  }
+
   function buildBidCell(cell, row, pkg, sowId, isAssumption) {
     var td = document.createElement('td');
     td.className = 'scw-bid-review-v2__cell scw-bid-review-v2__pkg-col';
@@ -881,6 +1099,15 @@
       // Assumptions aren't "on a bid" in the priced sense — leave blank.
       if (isAssumption) {
         td.innerHTML = '<span class="scw-bid-review-v2__cell-empty-mark">—</span>';
+        appendPendingCard(td, pendingItem, row, pkg, sowId);
+        return td;
+      }
+      // Licenses are never priced by a sub — not a gap, nothing to add to a
+      // bid. A muted dash, no cut-out, no actions.
+      if (isLicense(row)) {
+        td.classList.add('scw-bid-review-v2__cell--license');
+        td.innerHTML = '<span class="scw-bid-review-v2__cell-empty-mark" ' +
+          'title="Licenses are not priced by subs">—</span>';
         appendPendingCard(td, pendingItem, row, pkg, sowId);
         return td;
       }
@@ -917,6 +1144,22 @@
         // unlinked from this package) → a REVISE-type CR that RE-LINKS the
         // existing bid record (never a new add). The two MUST dispatch
         // different actions or reinstate duplicates the bid record.
+        //
+        // Both also carry a LINK remedy, because the bid item the reviewer
+        // is looking for very often EXISTS and simply isn't pointing here:
+        //   • no bid record → "Link bid item…" (cell_link_bid_item): pick
+        //     any bid record loaded on the scene — on this bid, on another
+        //     bid, or on no bid at all — and point its field_2404 at this
+        //     SOW item. The classic case is a revised SOW whose new line
+        //     items read "Not surveyed" while the sub's bid records still
+        //     point at the ORIGINAL SOW's items (so they aren't even rows
+        //     in this grid — they sit in the "Items not on this SOW" tray).
+        //   • bid record with NO populated cell anywhere (removed-from-bid /
+        //     unlinked leftovers — row.id IS the view_3680 record) → the
+        //     same Re-link a populated cell carries, so a removed item can
+        //     be pointed at a different SOW item without reinstating it
+        //     first. Rows with a populated cell already expose Re-link from
+        //     that cell's card in the expand panel.
         if (hasBidRecord) {
           // The bid RECORD id to re-link. For a bid-side row (surveyNoBid /
           // Source-B removed) row.id IS the view_3680 bid record id; the
@@ -935,6 +1178,15 @@
                 ' data-reinstate-fee="' + escapeHtml(det && det.fee != null ? det.fee : '') + '"' +
                 ' data-reinstate-desc="' + escapeHtml(ns.transform.stripHtml((det && det.desc) || '')) + '"' +
                 '>+ Reinstate</button>' +
+              (!rowHasAnyBidCell && row.id
+                ? '<button type="button" class="scw-bid-review__cell-action ' +
+                    'scw-bid-review__cell-action--relink scw-bid-review-v2__cell-action" ' +
+                    'data-action="cell_relink_bid" ' +
+                    'data-bid-record-id="' + escapeHtml(row.id) + '" ' +
+                    'data-sow-id="' + escapeHtml(sowId || '') + '" ' +
+                    'title="Point this bid item at a different SOW line item (source of truth)"' +
+                    '>Re-link</button>'
+                : '') +
             '</div>';
         } else {
           // Prefill attrs: v1's handleAddToBid re-finds the row in v1's OWN
@@ -968,6 +1220,16 @@
                 ' data-mdf-idf="' + escapeHtml(row.mdfIdf || '') + '"' +
                 ' data-mdf-idf-id="' + escapeHtml(row.mdfIdfId || '') + '"' +
                 '>+ Add to bid</button>' +
+              (row.sowItem
+                ? '<button type="button" class="scw-bid-review__cell-action ' +
+                    'scw-bid-review__cell-action--link scw-bid-review-v2__cell-action" ' +
+                    crAttrs('cell_link_bid_item', row.id, pkgId, sowId) +
+                    ' data-sow-item-id="' + escapeHtml(row.sowItem) + '"' +
+                    ' data-display-label="' + escapeHtml(row.displayLabel || '') + '"' +
+                    ' data-product-name="' + escapeHtml((addDet.product) || row.productName || '') + '"' +
+                    ' title="Link an existing bid item to this SOW line item — any bid item on the page, including ones not on this bid"' +
+                    '>Link bid item…</button>'
+                : '') +
           '</div>';
         }
       }
@@ -1044,22 +1306,49 @@
     var descHover = (diffs && diffs.laborDesc) ? ' data-scw-diff-field="desc"' : '';
     var qtyDiff   = (diffs && diffs.qty) ? DIFF : '';
     var qtyHover  = (diffs && diffs.qty) ? ' data-scw-diff-field="qty"' : '';
-    // Label drift — the bid record's copy of the display label (field_2365)
-    // no longer matches the SOW line item's authoritative label (field_1950,
-    // swapped onto row.displayLabel by the transform). Surface the bid's
-    // stale label as a flagged line so the drift is visible instead of the
-    // bid label silently winning the row title. Sourced from the SAME
-    // getMismatches designator flag that flips diffs.any, so a designator
-    // change also unlocks the Revise ▾ / Match SOW values menu.
-    var labelDriftHtml = (diffs && diffs.designator)
-      ? '<div class="scw-bid-review-v2__cell-conn scw-bid-review-v2__field-diff"' +
-          ' data-scw-diff-field="label" title="Bid label: ' +
-          escapeHtml(cell.label) + ' — SOW: ' + escapeHtml(row.displayLabel) + '">' +
-          '<label>Label</label>' + escapeHtml(cell.label) +
-        '</div>'
-      : '';
+    // Designator line — the bid line's OWN designator (field_2365 when drop-
+    // shaped, else its prefix + number; transform.js designatorOf) at the top
+    // of every bid cell, so the reviewer reads "I-002" on the bid side as well
+    // as in the row-label column. Flagged by the SAME getMismatches designator
+    // flag that flips diffs.any (so a designator change also unlocks Revise ▾ /
+    // Match SOW values) whenever it differs from the SOW item's designator: the
+    // value wears the diff pill, the SOW value reads beside it, and a bid line
+    // with no designator says so instead of hiding the line.
+    var sowDes  = (row && row.sowItemData && row.sowItemData.designator) || '';
+    var bidDes  = cell.designator || '';
+    var desDiff = !!(diffs && diffs.designator);
+    var designatorLineHtml = '';
+    if (bidDes || desDiff) {
+      var desTitle = 'Bid label: ' + (bidDes || 'none') +
+        (desDiff ? ' — SOW: ' + (sowDes || 'none') : '') +
+        ((cell.dropPrefix || cell.dropNumber)
+          ? ' (prefix ' + (cell.dropPrefix || '—') + ', number ' + (cell.dropNumber || '—') + ')'
+          : '');
+      designatorLineHtml =
+        '<div class="scw-bid-review-v2__cell-label"' +
+          (desDiff ? ' data-scw-diff-field="label"' : '') +
+          ' title="' + escapeHtml(desTitle) + '">' +
+          '<label>Label</label>' +
+          '<span class="scw-bid-review-v2__cell-label-val' +
+            (bidDes ? '' : ' scw-bid-review-v2__cell-label-val--none') +
+            (desDiff ? ' scw-bid-review-v2__field-diff' : '') + '">' +
+            (bidDes ? escapeHtml(bidDes) : 'none on bid') +
+          '</span>' +
+          (desDiff
+            ? '<span class="scw-bid-review-v2__cell-label-sow">SOW: ' +
+                escapeHtml(sowDes || 'none') + '</span>'
+            : '') +
+        '</div>';
+    }
 
-    var primaryHtml =
+    // A bid line whose line item is not on THIS SOW (another SOW or none):
+    // one rose badge, the same for both kinds, so every such row reads as one
+    // class of thing. The SOW cell carries the specifics and the remedies.
+    var notOnSowBadge = (row && row.needsSow)
+      ? '<span class="scw-bid-review-v2__no-bid-badge ' +
+          'scw-bid-review-v2__no-bid-badge--not-on-sow">Not on this SOW</span>'
+      : '';
+    var primaryHtml = notOnSowBadge + designatorLineHtml +
       (cell.productName ?
         '<div class="scw-bid-review-v2__cell-product"' + prodHover + ' title="' +
           escapeHtml(cell.productName) + '">' +
@@ -1093,11 +1382,11 @@
           '<label>MDF&nbsp;/&nbsp;IDF</label>' +
           escapeHtml(cell.mdfIdf || '(none)') +
         '</div>' : '') +
-      labelDriftHtml +
       // Survey note (field_2412) on the bid record — v1 parity: populated
       // cells render the sub's note too, not just the no-bid cutouts.
       surveyNoteHtml(cell.notes) +
-      cellActionStack(row, pkgId, sowId, diffs, cell.id);
+      cellActionStack(row, pkgId, sowId, diffs, cell.id) +
+      orphanCellHtml(row, pkg, sowId);
 
     // When 2+ bid line items on THIS bid map to the same SOW item, show
     // each stacked (they may differ in product / price / desc). The SOW
@@ -1194,6 +1483,7 @@
     if (row.offSow)      tr.classList.add('scw-bid-review-v2__row--off-sow');
     if (row.removed)     tr.classList.add('scw-bid-review-v2__row--removed');
     if (row.isAccessory) tr.classList.add('scw-bid-review-v2__row--accessory');
+    if (isLicense(row))  tr.classList.add('scw-bid-review-v2__row--license');
     // EVERY data row is expandable — including rows whose bid item points at
     // NO SOW item (off-SOW / orphaned bids). Those used to be dead rows, which
     // made the panel-only Re-link button unreachable for exactly the records
@@ -1228,7 +1518,9 @@
     var labelHtml = '';
     if (isCamReader(row) && row.displayLabel) {
       labelHtml +=
-        '<div class="scw-bid-review-v2__row-label">' +
+        // data-scw-sow-field: the hover target of the bid cell's flagged
+        // designator line (init.js hoverField looks in this cell too).
+        '<div class="scw-bid-review-v2__row-label" data-scw-sow-field="label">' +
           escapeHtml(row.displayLabel) + '</div>';
     }
     // Per-row SOW totals — Equipment Total above Install Fee, mirroring
@@ -1239,7 +1531,9 @@
       if (sd.equipmentTotal) {
         labelHtml +=
           '<div class="scw-bid-review-v2__row-total scw-bid-review-v2__row-total--equip">' +
-            '<span class="scw-bid-review-v2__row-total-label">Equip</span>' +
+            // A license's "equipment" total is its recurring price × qty.
+            '<span class="scw-bid-review-v2__row-total-label">' +
+              (isLicense(row) ? 'Recurring' : 'Equip') + '</span>' +
             '<span class="scw-bid-review-v2__row-total-value">' +
               escapeHtml(fmtMoney(sd.equipmentTotal)) + '</span>' +
           '</div>';
@@ -1342,15 +1636,21 @@
     if (group.otherBidItems) tr.className += ' scw-bid-review-v2__group-header--other';
     if (group.bidOnlyItems)  tr.className += ' scw-bid-review-v2__group-header--bid-only';
     if (group.removedItems)  tr.className += ' scw-bid-review-v2__group-header--removed';
+    if (group.licenseItems)  tr.className += ' scw-bid-review-v2__group-header--license';
     if (group.defaultCollapsed) tr.className += ' scw-bid-review-v2__group-header--collapsed';
     tr.setAttribute('data-l1-id', group.key);
     tr.setAttribute('role', 'button');
     tr.setAttribute('aria-expanded', group.defaultCollapsed ? 'false' : 'true');
     var td = document.createElement('td');
     td.colSpan = colspan;
+    // The header count is LIVE rows only: the collapsed "Removed — no longer
+    // on any SOW or bid" subgroup shows its own count, and folding it into
+    // the group's number read "4" over a group with one item (2026-10-13).
     var rowCount =
       (group.rows ? group.rows.length : 0) +
-      (group.subgroups || []).reduce(function (a, s) { return a + s.rows.length; }, 0);
+      (group.subgroups || []).reduce(function (a, s) {
+        return a + (s.removedItems ? 0 : s.rows.length);
+      }, 0);
     // Aggregate issue chips across every SOW item in this MDF/IDF group.
     var sowIds = collectGroupSowIds(group);
     var summaryChips = (ns.warnings && typeof ns.warnings.summaryChipsHtml === 'function')
@@ -1359,7 +1659,7 @@
     // "Other bid items" have no location record to edit). Click handled by
     // mdf-manage.js (capture phase, so the header collapse toggle doesn't fire).
     var manageBtn = (group.mdfIdfId || group.label) &&
-        !group.otherBidItems && !group.bidOnlyItems && !group.removedItems
+        !group.otherBidItems && !group.bidOnlyItems && !group.removedItems && !group.licenseItems
       ? '<button type="button" class="scw-brv2-mdf-gear" ' +
           'data-scw-mdf-manage="' + escapeHtml(group.mdfIdfId || '') + '" ' +
           'data-scw-mdf-label="' + escapeHtml(group.label || '') + '" ' +
@@ -1378,7 +1678,11 @@
         // "TYPE: :" when the ## segment is blank — collapse it for display
         // only (data-scw-mdf-label above keeps the raw label for matching).
         '<span class="scw-bid-review-v2__grp-title">' +
-          escapeHtml(String(group.label || '').replace(/:\s*:/g, ':')) + '</span>' +
+          escapeHtml(String(group.label || '').replace(/:\s*:/g, ':')) +
+          (group.licenseItems
+            ? '<span class="scw-bid-review-v2__grp-sub">recurring · billed separately · not in the project total</span>'
+            : '') +
+        '</span>' +
         summaryChips +
         '<span class="scw-bid-review-v2__grp-count">' + rowCount + '</span>' +
       '</div>';
@@ -1478,9 +1782,12 @@
     return String(v == null ? '' : v).replace(/<[^>]*>/g, ' ')
       .replace(/\s+/g, ' ').trim();
   }
+  // Survey notes are a stamped log (mdf-edit-core.js) — keep the line breaks
+  // so the entries stay apart.
   function notesFromRecord(rec) {
     if (!rec) return '';
-    return stripTags(rec.field_2457_raw != null ? rec.field_2457_raw : rec.field_2457);
+    return String(rec.field_2457_raw != null ? rec.field_2457_raw : (rec.field_2457 || ''))
+      .replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]*>/g, ' ').replace(/[ \t]+/g, ' ').trim();
   }
   function notesFromModel(mdfIdfId, label) {
     var recs = [];
@@ -1515,6 +1822,7 @@
       window.SCW.bidReview.CONFIG.debug);
     var mdfIdfId = group && group.mdfIdfId;
     var label    = group && group.label;
+    if (group && group.licenseItems) return null;   // a bucket, not a location
     if (!mdfIdfId && !label) {
       if (dbg) console.log('[scw-br-v2] survey-notes: no mdfIdfId or label on group');
       return null;
@@ -1546,7 +1854,9 @@
         '<span class="scw-bid-review-v2__l1-survey-notes-icon">' + SURVEY_NOTES_SVG + '</span>' +
         '<div class="scw-bid-review-v2__l1-survey-notes-body">' +
           '<div class="scw-bid-review-v2__l1-survey-notes-label">Survey Notes</div>' +
-          '<div class="scw-bid-review-v2__l1-survey-notes-text">' + escapeHtml(txt) + '</div>' +
+          ((window.SCW.mdfEdit && window.SCW.mdfEdit.renderSurveyLog)
+            ? window.SCW.mdfEdit.renderSurveyLog(txt)
+            : '<div class="scw-bid-review-v2__l1-survey-notes-text">' + escapeHtml(txt) + '</div>') +
         '</div>' +
       '</div>';
     tr.appendChild(td);
@@ -1565,6 +1875,7 @@
   function buildL1PhotosRow(group, colspan) {
     var mdfIdfId = group && group.mdfIdfId;
     var label    = group && group.label;
+    if (group && group.licenseItems) return null;   // a bucket, not a location
     if (!mdfIdfId && !label) return null;
 
     var viewKey = (window.SCW.bidReview && window.SCW.bidReview.CONFIG &&
@@ -1837,13 +2148,25 @@
 
   function pkgTotalsCell(pkg) {
     var delta;
+    // Money rule (2026-10-09): a bid total that differs from the SOW is never
+    // good news, whichever way it differs — amber either way. The one success
+    // is a match, called out green. Since 2026-10-22 (ClickUp 86bchp573) the
+    // chip SAYS which way: deltaVsSow is bid − SOW, so a negative delta reads
+    // "−$X under the SOW" and a positive one "+$X over the SOW" — the old
+    // "$X off the SOW" left reviewers guessing whether the sub came in high or
+    // low. The tooltip spells out both totals.
     if (pkg.matchesSow) {
       delta = '<div class="scw-bid-review-v2__head-delta scw-bid-review-v2__head-delta--match">' +
-        '✓ matches SOW</div>';
+        '✓ matches the SOW</div>';
     } else {
-      var sign = pkg.deltaVsSow > 0 ? '+' : '−';
-      delta = '<div class="scw-bid-review-v2__head-delta scw-bid-review-v2__head-delta--gap">' +
-        sign + (fmtMoney(Math.abs(pkg.deltaVsSow)) || '$0.00') + ' vs SOW</div>';
+      var over   = pkg.deltaVsSow > 0;
+      var amount = fmtMoney(Math.abs(pkg.deltaVsSow)) || '$0.00';
+      var sowSub = (pkg.subBidTotal || 0) - (pkg.deltaVsSow || 0);
+      delta = '<div class="scw-bid-review-v2__head-delta scw-bid-review-v2__head-delta--gap" title="' +
+        'Bid sub total ' + escapeHtml(fmtMoney(pkg.subBidTotal || 0) || '$0.00') +
+        ' is ' + escapeHtml(amount) + (over ? ' over' : ' under') +
+        ' the SOW sub-bid total of ' + escapeHtml(fmtMoney(sowSub) || '$0.00') + '">' +
+        (over ? '+' : '−') + escapeHtml(amount) + (over ? ' over the SOW' : ' under the SOW') + '</div>';
     }
     return pkgTh(pkg, 'scw-bid-review-v2__head-cell--totals',
       '<div class="scw-bid-review-v2__head-totals">' +
@@ -1981,6 +2304,33 @@
       'data-sow-id="' + escapeHtml(sowId || '') + '">' +
       escapeHtml(label) +
     '</button>';
+  }
+
+  /** Header rework: the Line item / Photos labels as a thin row directly
+   *  above the line items (under the documents row), which also names each
+   *  column. Bid cells carry the column class + pkg id so basis-filter and
+   *  column-collapse hide / fold them with their column. */
+  function buildColLabelsRow(grid) {
+    var tr = document.createElement('tr');
+    tr.className = 'scw-bid-review-v2__collabels';
+    var html =
+      '<td class="scw-bid-review-v2__collabel scw-bid-review-v2__collabel--label">Line item</td>' +
+      '<td class="scw-bid-review-v2__collabel scw-bid-review-v2__collabel--photos">Photos</td>' +
+      '<td class="scw-bid-review-v2__collabel scw-bid-review-v2__collabel--sow">SCW · SOW</td>';
+    var pkgs = grid.packages || [];
+    for (var i = 0; i < pkgs.length; i++) {
+      var p = pkgs[i];
+      if (!p || !p.id) continue;
+      var who = String(p.subName || p.bidName || p.name || '').trim() || ('Bid ' + (i + 1));
+      html += '<td class="scw-bid-review-v2__collabel scw-bid-review-v2__collabel--pkg ' +
+          'scw-bid-review-v2__pkg-col" data-pkg-id="' + escapeHtml(p.id) + '">' +
+        escapeHtml(who) +
+        (p.label && p.label !== who
+          ? '<span class="scw-bid-review-v2__collabel-id">' + escapeHtml(p.label) + '</span>' : '') +
+        '<span class="scw-bid-review-v2__collabel-basis" hidden>Basis</span></td>';
+    }
+    tr.innerHTML = html;
+    return tr;
   }
 
   // ── Per-SOW collapse persistence ─────────────────────────────
@@ -2145,6 +2495,10 @@
       docsTr.appendChild(docsTd);
       tbody.appendChild(docsTr);
     }
+    // Header rework: column labels directly above the line items.
+    if (ns.CONFIG && ns.CONFIG.headerRework) tbody.appendChild(buildColLabelsRow(grid));
+    var orphanBar = orphanBarRow(grid, colspan);
+    if (orphanBar) tbody.appendChild(orphanBar);
     var groups = grid.groups || [{ key: '__all__', level: 0, rows: grid.rows, subgroups: [] }];
     for (var g = 0; g < groups.length; g++) {
       // Per-group guard: a throw in one group must not blank the whole section
@@ -2183,6 +2537,10 @@
     buildSowSection: buildSowSection,
     buildBidRow:     buildBidRow,
     buildBidCell:    buildBidCell,
+    buildSowCell:    buildSowCell,
+    buildL1HeaderRow: buildL1HeaderRow,
+    isLicense:       isLicense,
+    buildColLabelsRow: buildColLabelsRow,
     // Exposed for tests — the parent → accessory connector classes.
     stampAccessoryChains: stampAccessoryChains
   };

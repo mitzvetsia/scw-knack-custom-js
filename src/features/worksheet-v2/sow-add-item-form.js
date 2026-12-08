@@ -28,6 +28,34 @@
  * build-SOW and sales SOW pages are both SOW record pages), pre-checked;
  * when the worksheet's rows carry other SOWs (field_2154) they are offered
  * too, mirroring the DTO's "Which SOWs are you adding to?" multi-select.
+ *
+ * SURVEY MODE (2026-10-09): a view whose sowAddModal has mode:'survey' (the
+ * sub survey / bid worksheet view_3505 on scene_1140) gets the SAME modal
+ * running the SURVEY DTO form's rules instead — SURVEY_BUCKETS mirrors
+ * bucket-field-visibility_add-survey-bid-item.js (view_3627) field-for-field:
+ * the bid(s) row on every bucket, the sub's labor bid (field_2233) + survey
+ * notes (field_2432) on every bucket but License, accessories only on
+ * Materials, License = product + qty only. The target is the page's SURVEY
+ * REQUEST (last 24-hex segment of …/site-survey-request-details/<id>) plus
+ * the bid(s) picked from the BIDs grid (view_3507, the worksheet's active bid
+ * filter pre-checked). The payload mirrors the survey DTO record (field_2426
+ * request · field_2427 bids · field_2432 notes · field_2233 labor bid …) for
+ * Make 05.01 "SURVEY ITEM | Create from DTO (DUPE USING CUSTOM MODAL)" — the
+ * DTO scenario re-triggered by SCW.CONFIG.MAKE_SURVEY_ADD_ITEMS_WEBHOOK.
+ * requireWebhook:true keeps the toolbar on the native "Add Survey/Bid Item"
+ * link until that URL is filled in.
+ *
+ * SUB-CAN-ADD (survey mode): only products flagged "FLAG_subcontractor can
+ * add" (Products field_2433 = Yes) are offered, and a bucket with no such
+ * product is hidden (product-less Other Services stays). Flag source:
+ * sowAddModal.subCanAddView (a Products grid on the scene) else
+ * SCW.productMap[id].subCanAdd (Builder snippet); neither on the page →
+ * every product + an in-modal notice, never a silently empty list.
+ *
+ * PREVIEW (sowAddModal.previewEmails): while the list is set, the native
+ * add button stays for EVERYONE and the listed users get a second
+ * "(new)" button beside it that opens this modal — nothing changes for
+ * anyone else. Remove the list to make the modal THE add button.
  ***************************************************************************/
 (function () {
   'use strict';
@@ -41,17 +69,34 @@
     ALLOWED_EMAILS: [],
     // SCW.CONFIG key holding the Make webhook that creates the line items.
     WEBHOOK_KEY:    'MAKE_SOW_ADD_ITEMS_WEBHOOK',
+    // Survey mode (sowAddModal.mode:'survey'): Make 05.01 twin.
+    SURVEY_WEBHOOK_KEY: 'MAKE_SURVEY_ADD_ITEMS_WEBHOOK',
     BUTTON_LABEL:   '+ Add to SOW',
     BUTTON_TITLE:   'Add line items to the Scope of Work',
+    SURVEY_BUTTON_TITLE: 'Add survey / bid items',
     // Line item → SOW(s): where the "other SOWs on this project" list comes from.
     SOW_FIELD:      'field_2154',
+    // Survey mode: line item → bid(s) (the worksheet's grouping connection),
+    // the BIDs grid's label (bid number) + friendly name columns, and the
+    // survey request's project connection (object_113) read off any view on
+    // the scene that loads the request.
+    BID_FIELD:            'field_2415',
+    BID_LABEL_FIELD:      'field_2414',
+    BID_NAME_FIELD:       'field_2636',
+    SURVEY_PROJECT_FIELD: 'field_2346',
+    // Products · FLAG_subcontractor can add — survey mode offers only these.
+    SUB_CAN_ADD_FIELD:    'field_2433',
+    // Key(s) the productMap Builder snippet may expose the flag under
+    // (first one present wins; the snippet names the field SUB_ALLOWED).
+    SUB_CAN_ADD_KEYS:     ['subAllowed', 'subCanAdd', 'sub_allowed', 'field_2433', 'field_2433_raw'],
     // Make creates N records asynchronously — refetch the worksheet twice.
     REFETCH_DELAYS_MS: [2500, 8000],
     // Structural initiator per hosting deployment (never the user's email).
     ORIGINS: {
       view_3962: { origin: 'ops',   originPage: 'Build SOW' },
       view_3586: { origin: 'sales', originPage: 'Sales SOW' },
-      view_3921: { origin: 'ops',   originPage: 'Reconcile bids' }
+      view_3921: { origin: 'ops',   originPage: 'Reconcile bids' },
+      view_3505: { origin: 'sub',   originPage: 'Survey / bid worksheet' }
     },
     // Hosts outside worksheet-v2's config — same keys as a view's
     // sowAddModal entry (page / sowViews / buckets / sowPicker) plus the
@@ -60,7 +105,8 @@
     // on scene_1155 (reconcile bids): a PROJECT page (review-bids/<project>),
     // SOWs from the Scopes of Work grid view_3918, locations from view_3822.
     HOSTS: {
-      view_3921: { page: 'project', sowViews: ['view_3918', 'view_3325'], mdfView: 'view_3822', mdfLabelField: 'field_1642' }
+      view_3921: { page: 'project', sowViews: ['view_3918', 'view_3325'], mdfView: 'view_3822', mdfLabelField: 'field_1642',
+                   hideChangeOrders: true }   // the reconcile page serves no change orders (2026-10-13)
     },
     debug: false
   };
@@ -68,6 +114,28 @@
   var STYLE_ID = 'scw-sow-add-form-css';
   var HEX24    = /^[a-f0-9]{24}$/i;
   var CUSTOM_ASSUMPTION_ID = '69ce7098172caa5786d3767d';
+  // "Custom Service" — the Services bucket's free-text product (2026-10-23,
+  // services productized like assumptions): picked, it reveals + requires
+  // the service description. Matched by id once the product record exists
+  // (fill CUSTOM_SERVICE_ID), and by NAME until then — a catalog product in
+  // the Services bucket named "Custom Service…".
+  var CUSTOM_SERVICE_ID   = '';
+  var CUSTOM_SERVICE_NAME = /^\s*custom\s+service/i;
+  function isCustomService(id, labels) {
+    if (!id) return false;
+    if (CUSTOM_SERVICE_ID && id === CUSTOM_SERVICE_ID) return true;
+    var name = (labels && labels[id]) ||
+      ((window.SCW && SCW.productMap && SCW.productMap[id] && SCW.productMap[id].name) || '');
+    return CUSTOM_SERVICE_NAME.test(stripHtml(name));
+  }
+  function hasCustomService(ids, labels) {
+    for (var i = 0; i < (ids || []).length; i++) if (isCustomService(ids[i], labels)) return true;
+    return false;
+  }
+  function customServiceIdOf(ids, labels) {
+    for (var i = 0; i < (ids || []).length; i++) if (isCustomService(ids[i], labels)) return ids[i];
+    return '';
+  }
 
   function log() { if (CONFIG.debug) { try { console.info.apply(console, ['[scw-sow-add]'].concat([].slice.call(arguments))); } catch (e) { /* ignore */ } } }
 
@@ -126,12 +194,29 @@
       { t: 'qty' },
       { t: 'mdf', mode: 'opt' }
     ]},
-    // Product-less by design: field_2233 expected sub bid · field_2183 qty ·
-    // field_2210 service description · field_2250 MDF (optional)
-    { id: B_SERVICE, name: 'Other Services', productOptional: true, fields: [
-      { t: 'description', label: 'Service description' },
+    // Productized (2026-10-23, like Assumptions): field_2195 service product
+    // (optional — the catalog's Services bucket, "Custom Service" included; the
+    // DTO form's optional service product rode field_2195 → unified field_2246)
+    // · field_2210 service description — the line itself when NO service is
+    // picked (the product-less path stays), the detail of a Custom Service,
+    // folded away under a catalog service · field_2233 expected sub bid ·
+    // field_2183 qty · an OPTIONAL MDF/IDF. A service WITH an MDF/IDF sits in
+    // that location on the worksheets, the reconcile grid and the proposal
+    // (groups.js / bid-review-v2 transform.js send only a service with NONE to
+    // the synthetic "Project Wide Services" group — corrected 2026-11-17; an
+    // earlier note here said the worksheets never place a service by location).
+    // MULTI-select (2026-10-23): several services at once, one line each (Make
+    // 02.01 iterates field_2195_raw). The typed description + sub bid belong to
+    // the Custom Service line (or to a lone pick); other catalog services take
+    // their own defaults — the sub bid box follows the picks (syncServiceCost).
+    { id: B_SERVICE, name: 'Other Services', productOptional: true, productMulti: true, fields: [
+      { t: 'product', label: 'Services', placeholder: 'Search services…',
+        helper: 'Pick one or more services from the catalog, or "Custom Service" to describe one.' },
+      { t: 'description', label: 'Describe the service', conditional: 'customService' },
       { t: 'serviceCost', label: 'Expected sub bid ($)' },
       { t: 'qty' },
+      // Optional — "it should ask" (2026-10-23). Picked = the service lists in
+      // that MDF/IDF everywhere; left blank = Project Wide Services.
       { t: 'mdf', mode: 'opt' }
     ]},
     // field_2248 assumption catalog (Products in the Assumptions bucket) ·
@@ -154,9 +239,95 @@
       { t: 'qty' }
     ]}
   ];
-  function bucketById(id) {
-    for (var i = 0; i < BUCKETS.length; i++) if (BUCKETS[i].id === id) return BUCKETS[i];
+  // SURVEY mode — the survey DTO form's (view_3627) per-bucket suite:
+  // bucket-field-visibility_add-survey-bid-item.js BUCKET_RULES_HUMAN, field
+  // for field (product first like the SOW suite, then the Knack form's
+  // order). Differences from the SOW suite: the bid(s) row (field_2427) on
+  // EVERY bucket (rendered once above the fields, where the SOW row sits);
+  // the sub's LABOR BID (field_2233 — Make 05.01 writes it to the line's
+  // Labor field_2400, blank = the product's default labor rate) and SURVEY
+  // NOTES (field_2432) on every bucket but License; accessories (field_2206)
+  // only on Materials; no camera-notes field; License = product + qty only
+  // (no project / MDF / notes). field_2181 project + field_2246 unified
+  // product are the form's hidden plumbing — the payload carries both.
+  // ⚠ Keep in step with BUCKET_RULES_HUMAN when view_3627's rules change.
+  var SURVEY_LABOR_LABEL  = 'Labor bid ($ each)';
+  var SURVEY_LABOR_HELPER = 'Your labor price per item. Leave blank to use the product’s default labor rate.';
+  var SURVEY_BUCKETS = [
+    // field_2211 MDF (single, mandatory) · field_2193 product · field_2183 qty ·
+    // field_2241 pre-fix · field_2184 label number · field_2462/2739/2740 flags ·
+    // field_2432 survey notes · field_2233 labor bid
+    { id: B_CAMERA, name: 'Camera or Reader', productMulti: false, fields: [
+      { t: 'product', label: 'Product' },
+      { t: 'mdf', mode: 'single', label: 'Cabling for these cameras will route back to which MDF or IDF?' },
+      { t: 'qty', label: 'How many cameras or readers do you want to add?' },
+      { t: 'prefix', label: 'Label pre-fix' },
+      { t: 'startNumber', label: 'What number should we start the camera label numbers on?', helper: CAM_START_HELPER },
+      { t: 'toggles', items: ['existingCabling', 'exterior', 'plenum'] },
+      { t: 'notes', label: 'Survey notes' },
+      { t: 'serviceCost', label: SURVEY_LABOR_LABEL, helper: SURVEY_LABOR_HELPER }
+    ]},
+    // field_2180 MDF (multi, mandatory) · field_2183 qty · field_2194 product ·
+    // field_2233 labor bid · field_2432 survey notes
+    { id: B_NETWORKING, name: 'Networking or Headend', productMulti: false, fields: [
+      { t: 'product' },
+      { t: 'qty', label: 'How many do you want to add to EACH MDF/IDF selected below?' },
+      { t: 'mdf', mode: 'multi', label: 'Which MDF or IDFs will this item go in?', helper: MDF_MULTI_HELPER },
+      { t: 'serviceCost', label: SURVEY_LABOR_LABEL, helper: SURVEY_LABOR_HELPER },
+      { t: 'notes', label: 'Survey notes' }
+    ]},
+    // field_2250 MDF (optional) · field_2195 product · field_2233 · field_2432 · field_2183 qty
+    { id: B_OTHEREQUIP, name: 'Other Equipment', productMulti: true, fields: [
+      { t: 'product' },
+      { t: 'qty' },
+      { t: 'mdf', mode: 'opt' },
+      { t: 'serviceCost', label: SURVEY_LABOR_LABEL, helper: SURVEY_LABOR_HELPER },
+      { t: 'notes', label: 'Survey notes' }
+    ]},
+    // Productized (2026-10-23, same rules as the SOW suite): field_2195 service
+    // product (optional, "Custom Service" included) · field_2210 description
+    // (shown while nothing / Custom Service is picked) · field_2233 labor bid ·
+    // field_2183 qty · field_2432 survey notes. NO MDF/IDF (2026-10-23, same
+    // reason as the SOW suite: a service is project-wide on every worksheet).
+    { id: B_SERVICE, name: 'Other Services', productOptional: true, productMulti: true, fields: [
+      { t: 'product', label: 'Services', placeholder: 'Search services…',
+        helper: 'Pick one or more services from the catalog, or "Custom Service" to describe one.' },
+      { t: 'description', label: 'Describe the service', conditional: 'customService' },
+      { t: 'serviceCost', label: 'Labor bid ($)', helper: 'Your price for this service.' },
+      { t: 'qty' },
+      { t: 'mdf', mode: 'opt' },   // optional — asked, never required (2026-10-23)
+      { t: 'notes', label: 'Survey notes' }
+    ]},
+    // field_2250 MDF (optional) · field_2432 · field_2248 assumptions
+    // (+ field_2210 only when "Custom Assumption" is picked)
+    { id: B_ASSUMPTIONS, name: 'Assumptions', productMulti: true, fields: [
+      { t: 'product', label: 'Assumption(s)', placeholder: 'Search assumptions…' },
+      { t: 'description', label: 'Detail custom assumption', conditional: 'customAssumption' },
+      { t: 'mdf', mode: 'opt' },
+      { t: 'notes', label: 'Survey notes' }
+    ]},
+    // field_2250 MDF (optional) · field_2432 · field_2913 product · field_2206 accessories
+    { id: B_MATERIALS, name: 'Materials', productMulti: true, fields: [
+      { t: 'product' },
+      { t: 'accessories' },
+      { t: 'mdf', mode: 'opt' },
+      { t: 'notes', label: 'Survey notes' }
+    ]},
+    // field_2183 qty · field_2224 product — no project, MDF or notes
+    { id: B_LICENSE, name: 'License', productMulti: true, fields: [
+      { t: 'product' },
+      { t: 'qty' }
+    ]}
+  ];
+  function bucketById(id, list) {
+    list = list || BUCKETS;
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
     return null;
+  }
+  /** The bucket catalogue a view runs: the survey DTO form's suite in survey
+   *  mode, else the SOW forms'. Same ids, different field suites. */
+  function allBuckets(viewKey) {
+    return modalOpts(viewKey).mode === 'survey' ? SURVEY_BUCKETS : BUCKETS;
   }
   // Config names for the per-view bucket list (worksheet-v2/config.js
   // `sowAddModal: { buckets: [...] }`, names or 24-hex ids, in display order).
@@ -170,14 +341,15 @@
   function bucketsFor(viewKey) {
     var vc = viewCfg(viewKey);
     var o = (vc && vc.sowAddModal && typeof vc.sowAddModal === 'object') ? vc.sowAddModal : (CONFIG.HOSTS[viewKey] || {});
+    var base = allBuckets(viewKey);
     var list = Array.isArray(o.buckets) ? o.buckets : null;
-    if (!list || !list.length) return BUCKETS.slice();
+    if (!list || !list.length) return hideEmptySurveyBuckets(base.slice(), viewKey);
     var out = [];
     for (var i = 0; i < list.length; i++) {
-      var b = bucketById(BUCKET_KEYS[list[i]] || list[i]);
+      var b = bucketById(BUCKET_KEYS[list[i]] || list[i], base);
       if (b && out.indexOf(b) === -1) out.push(b);
     }
-    return out.length ? out : BUCKETS.slice();
+    return hideEmptySurveyBuckets(out.length ? out : base.slice(), viewKey);
   }
 
   // Label prefix options (object_111 CONFIG: Pre-Fix — the DTO's field_2241
@@ -217,10 +389,18 @@
   DTO_PRODUCT_FIELD[B_LICENSE]     = 'field_2224';   // REL_products for licenses
   DTO_PRODUCT_FIELD[B_ASSUMPTIONS] = 'field_2248';   // REL_products for assumptions
   DTO_PRODUCT_FIELD[B_MATERIALS]   = 'field_2913';   // REL_products for materials
+  // The Services bucket's OPTIONAL product (2026-10-23): the DTO form carried
+  // it on field_2195 (the other-equipment product field — view_4100, see
+  // set_unified_product_field.js) and funnelled it into unified field_2246.
+  DTO_PRODUCT_FIELD[B_SERVICE]     = 'field_2195';
   var DTO_MDF_FIELD = { single: 'field_2211', multi: 'field_2180', opt: 'field_2250' };
   var DTO_ARRAY_KEYS = ['field_2193', 'field_2194', 'field_2195', 'field_2224', 'field_2248', 'field_2913',
                         'field_2211', 'field_2180', 'field_2250', 'field_2206', 'field_2241', 'field_2181',
-                        'field_2187'];
+                        'field_2187', 'field_2246', 'field_2426', 'field_2427'];
+  // field_2246 "unified product" = the first filled product field in this
+  // priority (set_unified_product_field.js SINGLE_PRIORITY) — the buckets
+  // whose product field is one of them.
+  var UNIFIED_PRODUCT_BUCKETS = [B_CAMERA, B_NETWORKING, B_OTHEREQUIP, B_MATERIALS, B_SERVICE];
   function conn(ids, labels) {
     var out = [];
     for (var i = 0; i < ids.length; i++) out.push({ id: ids[i], identifier: (labels && labels[ids[i]]) || '' });
@@ -268,8 +448,32 @@
       return u && u.email ? String(u.email).trim().toLowerCase() : '';
     } catch (e) { return ''; }
   }
-  /** Rollout gate for the toolbar button + open(). */
-  function isAllowed() {
+  /** The view's configured webhook URL — '' when blank / PLACEHOLDER. */
+  function webhookUrl(viewKey) {
+    var key = modalOpts(viewKey).webhookKey;
+    var url = (window.SCW && SCW.CONFIG && SCW.CONFIG[key]) || '';
+    return (!url || /PLACEHOLDER/.test(url)) ? '' : String(url);
+  }
+  function buttonTitle(viewKey) {
+    return modalOpts(viewKey).mode === 'survey' ? CONFIG.SURVEY_BUTTON_TITLE : CONFIG.BUTTON_TITLE;
+  }
+  /** Preview rollout on this view: previewEmails is set → the toolbar keeps
+   *  the native add button for everyone and adds the modal as a "(new)"
+   *  button for the listed users only. */
+  function isPreview(viewKey) { return !!viewKey && modalOpts(viewKey).previewEmails.length > 0; }
+  function isPreviewUser(viewKey) {
+    var email = userEmail();
+    return !!email && modalOpts(viewKey).previewEmails.indexOf(email) !== -1;
+  }
+  /** Rollout gate for the toolbar button + open(): the email list, and on
+   *  views flagged requireWebhook a configured webhook (survey: the native
+   *  "Add Survey/Bid Item" link stays until MAKE_SURVEY_ADD_ITEMS_WEBHOOK is
+   *  filled in — a modal that can't submit would strand the sub). */
+  function isAllowed(viewKey) {
+    // Preview: the listed users, webhook or not (submit reports an
+    // unconfigured webhook) — everyone else keeps the native button.
+    if (isPreview(viewKey)) return isPreviewUser(viewKey);
+    if (viewKey && modalOpts(viewKey).requireWebhook && !webhookUrl(viewKey)) return false;
     if (!CONFIG.ALLOWED_EMAILS.length) return true;
     var email = userEmail();
     if (!email) return false;   // no identity → not shown
@@ -304,11 +508,81 @@
     if (bmap && Array.isArray(bmap[pid]) && bmap[pid].length) return bmap[pid][0];
     return '';
   }
+  function flagTruthy(v) {
+    if (v === true) return true;
+    var s = String(v == null ? '' : v).trim().toLowerCase();
+    return s === 'yes' || s === 'true' || s === '1';
+  }
+  /** Survey mode: the products a SUBCONTRACTOR may add — Products field_2433
+   *  "FLAG_subcontractor can add" = Yes. Source, in order: a Products grid on
+   *  the scene (sowAddModal.subCanAddView — one row per product, the flag as
+   *  a column), else the catalog entry's `subCanAdd` (SCW.productMap, when
+   *  the Builder snippet carries field_2433). null on SOW surfaces (no
+   *  restriction); { known:false } when neither source is on this page —
+   *  callers then FAIL OPEN (every product, every bucket) and the modal says
+   *  so, rather than silently offering nothing. */
+  function subCanAddIndex(viewKey) {
+    var o = modalOpts(viewKey);
+    if (o.mode !== 'survey') return null;
+    var F = CONFIG.SUB_CAN_ADD_FIELD, set = Object.create(null), known = false, i, a;
+    if (o.subCanAddView) {
+      var rows = viewModels(o.subCanAddView);
+      for (i = 0; i < rows.length; i++) {
+        a = rows[i] && rows[i].attributes; if (!a || !a.id) continue;
+        known = true;
+        if (flagTruthy(a[F + '_raw'] != null ? a[F + '_raw'] : a[F])) set[a.id] = true;
+      }
+    }
+    if (!known) {
+      var pmap = (window.SCW && SCW.productMap) || {};
+      for (var id in pmap) {
+        if (!Object.prototype.hasOwnProperty.call(pmap, id)) continue;
+        var p = pmap[id];
+        if (!p) continue;
+        var v = undefined;   // reset per product — a bare `var v;` keeps the previous product's value
+        for (var k = 0; k < CONFIG.SUB_CAN_ADD_KEYS.length && v === undefined; k++) v = p[CONFIG.SUB_CAN_ADD_KEYS[k]];
+        if (v === undefined) continue;
+        known = true;
+        if (flagTruthy(v)) set[id] = true;
+      }
+    }
+    return { known: known, set: set };
+  }
+  /** The sub-can-add restriction on a candidate list — a no-op where it
+   *  doesn't apply or isn't known on this page. */
+  function restrictSubCanAdd(list, viewKey) {
+    var idx = subCanAddIndex(viewKey);
+    if (!idx || !idx.known) return list;
+    return list.filter(function (c) { return !!idx.set[c.id]; });
+  }
+  /** Survey mode: a bucket with a product field is offered only when at
+   *  least one sub-can-add product belongs to it — there would be nothing to
+   *  add otherwise. Product-less buckets (Other Services) stay. No-op until
+   *  both the flag and the catalog's bucket map are on the page. */
+  function hideEmptySurveyBuckets(buckets, viewKey) {
+    var idx = subCanAddIndex(viewKey);
+    if (!idx || !idx.known) return buckets;
+    var pmap = (window.SCW && SCW.productMap) || {};
+    var bmap = (window.SCW && SCW.productBucketMap) || {};
+    if (!Object.keys(pmap).length && !Object.keys(bmap).length) return buckets;   // catalog not loaded: can't tell
+    var has = Object.create(null);
+    for (var pid in idx.set) {
+      if (!Object.prototype.hasOwnProperty.call(idx.set, pid)) continue;
+      var bk = productBucketOf(pid); if (bk) has[bk] = true;
+    }
+    return buckets.filter(function (b) {
+      var hasProductField = b.fields.some(function (f) { return f.t === 'product'; });
+      // A product-optional bucket (Other Services) is always addable — the
+      // description alone defines a line there.
+      return !hasProductField || !!b.productOptional || !!has[b.id];
+    });
+  }
   /** Product-first list: every product whose bucket this view offers,
    *  labelled "name · bucket" so the item type reads at a glance. A product
    *  the catalog map doesn't know yet (cold load) is left out here; it still
-   *  shows once a bucket is chosen (productCandidates fails open). */
-  function productFirstCandidates(buckets) {
+   *  shows once a bucket is chosen (productCandidates fails open). Survey
+   *  mode: sub-can-add products only. */
+  function productFirstCandidates(buckets, viewKey) {
     var pmap = (window.SCW && SCW.productMap) || {};
     var out = [];
     for (var id in pmap) {
@@ -317,6 +591,7 @@
       if (!b || !b.fields.some(function (f) { return f.t === 'product'; })) continue;
       out.push({ id: id, name: ((pmap[id] && pmap[id].name) || '(unnamed)') + ' · ' + b.name, bucketId: b.id });
     }
+    out = restrictSubCanAdd(out, viewKey);
     out.sort(sortByName);
     return out;
   }
@@ -365,6 +640,7 @@
         }
       }
     }
+    out = restrictSubCanAdd(out, viewKey);   // survey: sub-can-add products only
     out.sort(sortByName);
     return out;
   }
@@ -414,12 +690,38 @@
    *               view_3325 build-SOW / view_3918 bid review — field_2122 =
    *               SW-#### id, field_2126 = name, same as the bulk editor)
    *    sowPicker: false hides the SOW row (sales adds to the page's SOW only)
-   *    buckets:   the buckets offered, in order (names or ids) */
+   *    buckets:   the buckets offered, in order (names or ids)
+   *    mode:      'survey' — the survey DTO form's suite (SURVEY_BUCKETS), the
+   *               page's SURVEY REQUEST as the target, a bid(s) row instead of
+   *               the SOW row, the survey webhook (see header)
+   *    bidViews:  survey mode — the BIDs grid(s) the bid row reads
+   *               (default view_3507: bid number field_2414, name field_2636)
+   *    requireWebhook: the toolbar shows the modal only once the webhook URL
+   *               is configured (the native add link stays until then)
+   *    subCanAddView: survey mode — a Products grid on the scene carrying
+   *               field_2433 (one row per product); preferred flag source
+   *    webhookKey: SCW.CONFIG key override (defaults per mode) */
   function modalOpts(viewKey) {
     var vc = viewCfg(viewKey);
     var o = (vc && vc.sowAddModal && typeof vc.sowAddModal === 'object') ? vc.sowAddModal : (CONFIG.HOSTS[viewKey] || {});
+    var mode = o.mode === 'survey' ? 'survey' : 'sow';
+    var preview = [];
+    if (Array.isArray(o.previewEmails)) {
+      for (var p = 0; p < o.previewEmails.length; p++) preview.push(String(o.previewEmails[p]).trim().toLowerCase());
+    }
     return {
+      mode:          mode,
+      // preview rollout: only these users get the modal (as a SECOND button
+      // beside the untouched native one); empty = the modal is the button
+      previewEmails: preview,
+      bidViews:      Array.isArray(o.bidViews) && o.bidViews.length ? o.bidViews : ['view_3507'],
+      requireWebhook: !!o.requireWebhook,
+      subCanAddView: o.subCanAddView || '',
+      webhookKey:    o.webhookKey || (mode === 'survey' ? CONFIG.SURVEY_WEBHOOK_KEY : CONFIG.WEBHOOK_KEY),
       page:          o.page === 'project' ? 'project' : 'sow',
+      // Change-order SOWs are never offered as a target on a page that does
+      // not serve them (the host's own flag, or the view's sowContext).
+      hideChangeOrders: !!(o.hideChangeOrders || (vc && vc.sowContext && vc.sowContext.hideChangeOrders)),
       sowViews:      Array.isArray(o.sowViews) && o.sowViews.length ? o.sowViews : ['view_3325', 'view_3918'],
       sowPicker:     o.sowPicker !== false,
       mdfView:       o.mdfView || (vc && vc.mdfSourceViewKey) || '',
@@ -435,9 +737,21 @@
   //   project page: every SOW on the project from the scene's SOW grid
   //                 (falls back to the SOWs the worksheet's rows connect to);
   //   SOW page:     the page's SOW first, then any other SOW the rows connect to.
+  // A change-order SOW: the grid row's Type (field_2952) says so, or the
+  // identifier / name carries the CO suffix ("1926CO", "SW-1781CO").
+  var CO_LABEL_RE = /\bSW-?\d+\s*CO\b|^\s*\d{2,6}\s*CO(?:\s*$|\s*[-–—:·(])/i;
+  function isCoSow(label, name, typeText) {
+    if (/change\s*order/i.test(stripHtml(typeText))) return true;
+    var sc = wv2 && wv2.sowContext;
+    if (sc && typeof sc.parseSow === 'function') {
+      try { if (sc.parseSow(label, name).isCo) return true; } catch (e) { /* local */ }
+    }
+    return CO_LABEL_RE.test(stripHtml(label)) || CO_LABEL_RE.test(stripHtml(name));
+  }
   function sowCandidates(viewKey) {
     var opts = modalOpts(viewKey);
     var seen = Object.create(null), out = [];
+    var hideCo = !!opts.hideChangeOrders;
     if (opts.page === 'project') {
       for (var v = 0; v < opts.sowViews.length && !out.length; v++) {
         var grid = viewModels(opts.sowViews[v]);
@@ -447,6 +761,7 @@
           var sowNm = stripHtml(ga.field_2126_raw != null ? ga.field_2126_raw : ga.field_2126);
           if (!sowNo && !sowNm) continue;
           seen[ga.id] = 1;
+          if (hideCo && isCoSow(sowNo, sowNm, ga.field_2952_raw != null ? ga.field_2952_raw : ga.field_2952)) continue;
           out.push({ id: ga.id, name: sowNo && sowNm ? sowNo + ' · ' + sowNm : (sowNo || sowNm), identifier: sowNo || sowNm });
         }
       }
@@ -462,7 +777,8 @@
         var s = raw[j]; if (!s || !s.id || seen[s.id]) continue;
         seen[s.id] = 1;
         var nm = s.identifier != null ? stripHtml(s.identifier) : s.id;
-        if (s.id === cur) curName = nm; else fromRows.push({ id: s.id, name: nm, identifier: nm });
+        if (s.id === cur) curName = nm;
+        else if (!(hideCo && isCoSow(nm, '', ''))) fromRows.push({ id: s.id, name: nm, identifier: nm });
       }
     }
     if (!out.length) { fromRows.sort(sortByName); out = fromRows; }
@@ -472,6 +788,87 @@
   }
   function sortByName(a, b) {
     return String(a.name).localeCompare(String(b.name), undefined, { numeric: true, sensitivity: 'base' });
+  }
+  /** Every record a view on the scene has loaded — details views
+   *  (model.attributes) and grids (model.data.models[*].attributes).
+   *  fn(attrs, viewKey) returning truthy stops the scan with that value. */
+  function scanLoadedRecords(fn) {
+    var views = (window.Knack && Knack.views) || {};
+    for (var k in views) {
+      if (!Object.prototype.hasOwnProperty.call(views, k)) continue;
+      var m = views[k] && views[k].model, r;
+      if (!m) continue;
+      if (m.attributes && m.attributes.id) { r = fn(m.attributes, k); if (r) return r; }
+      var rows = (m.data && m.data.models) || [];
+      for (var i = 0; i < rows.length; i++) {
+        var a = rows[i] && rows[i].attributes;
+        if (a) { r = fn(a, k); if (r) return r; }
+      }
+    }
+    return null;
+  }
+  /** Display identifier of a record id from any loaded connection pointing at
+   *  it (the survey request through the rows' field_2360, the MDFs' field_2435,
+   *  a details view of the record itself …); '' when nothing on the scene
+   *  names it. */
+  function identifierOf(recordId) {
+    if (!recordId) return '';
+    return scanLoadedRecords(function (a) {
+      if (a.id === recordId && a.identifier != null) return stripHtml(a.identifier) || null;
+      for (var key in a) {
+        if (!Object.prototype.hasOwnProperty.call(a, key) || !/_raw$/.test(key)) continue;
+        var raw = a[key];
+        if (!Array.isArray(raw)) continue;
+        for (var i = 0; i < raw.length; i++) {
+          if (raw[i] && raw[i].id === recordId && raw[i].identifier != null) return stripHtml(raw[i].identifier) || null;
+        }
+      }
+      return null;
+    }) || '';
+  }
+  /** Survey mode: the request's project (object_113 field_2346) when a view on
+   *  the scene loads the request; '' otherwise — the 05.01 twin then keeps the
+   *  request's own project. */
+  function surveyProjectId() {
+    return scanLoadedRecords(function (a) {
+      var raw = a[CONFIG.SURVEY_PROJECT_FIELD + '_raw'];
+      return (Array.isArray(raw) && raw.length && raw[0] && raw[0].id) ? raw[0].id : null;
+    }) || '';
+  }
+  // Survey mode: the bids the item can sit on — every bid on the BIDs grid(s),
+  // labelled like the worksheet's pickers (the in-use connection identifier
+  // from the rows' field_2415, else the grid's bid number field_2414, with the
+  // friendly name field_2636 appended). Falls back to the bids the rows
+  // connect to when the grid isn't loaded.
+  function bidCandidates(viewKey) {
+    var opts = modalOpts(viewKey);
+    var inUse = Object.create(null), seen = Object.create(null), out = [];
+    var rows = viewModels(viewKey), i, j;
+    for (i = 0; i < rows.length; i++) {
+      var a = rows[i] && rows[i].attributes;
+      var raw = a && a[CONFIG.BID_FIELD + '_raw'];
+      if (!Array.isArray(raw)) continue;
+      for (j = 0; j < raw.length; j++) {
+        if (raw[j] && raw[j].id && raw[j].identifier != null) inUse[raw[j].id] = stripHtml(raw[j].identifier);
+      }
+    }
+    for (var v = 0; v < opts.bidViews.length && !out.length; v++) {
+      var grid = viewModels(opts.bidViews[v]);
+      for (i = 0; i < grid.length; i++) {
+        var g = grid[i] && grid[i].attributes; if (!g || !g.id || seen[g.id]) continue;
+        var lblRaw = g[CONFIG.BID_LABEL_FIELD + '_raw'];
+        var base = inUse[g.id] || stripHtml(lblRaw != null ? lblRaw : g[CONFIG.BID_LABEL_FIELD]) ||
+          stripHtml(g.identifier) || g.id;
+        var fn = stripHtml(g[CONFIG.BID_NAME_FIELD]);
+        seen[g.id] = 1;
+        out.push({ id: g.id, name: (fn && base.indexOf(fn) === -1) ? (base + ' — ' + fn) : base, identifier: base });
+      }
+    }
+    if (!out.length) {
+      for (var id in inUse) if (Object.prototype.hasOwnProperty.call(inUse, id)) out.push({ id: id, name: inUse[id], identifier: inUse[id] });
+    }
+    out.sort(sortByName);
+    return out;
   }
   // Accessories: OPTIONAL accessories only — Make auto-adds a product's
   // default accessories. SCW.mountingBoxProducts filtered to products whose
@@ -518,6 +915,8 @@
       '.scw-sowadd__lbl{display:block;font:600 11px/1.2 system-ui,sans-serif;letter-spacing:.04em;',
       'text-transform:uppercase;color:#64748b;margin-bottom:6px;}',
       '.scw-sowadd__help{font:400 11.5px/1.4 system-ui,sans-serif;color:#94a3b8;margin:5px 0 0;}',
+      '.scw-sowadd__note{font:600 11.5px/1.4 system-ui,-apple-system,sans-serif;color:#b45309;background:#fef3c7;',
+      'border:1px solid #fcd34d;border-radius:6px;padding:6px 9px;margin:8px 0 0;}',
       '.scw-sowadd__chips{display:flex;flex-wrap:wrap;gap:8px;}',
       '.scw-sowadd__chip{padding:7px 13px;border:1px solid #cbd5e1;border-radius:999px;background:#fff;',
       'font:600 12.5px/1 system-ui,sans-serif;color:#334155;cursor:pointer;}',
@@ -697,26 +1096,53 @@
   }
 
   // ── the modal ──────────────────────────────────────────────────────
-  function open(opts) {
-    opts = opts || {};
-    var viewKey = opts.viewKey || 'view_3962';
-    if (!isAllowed()) { log('open refused — user not in ALLOWED_EMAILS'); return; }
+  function open(callerOpts) {
+    // callerOpts = { viewKey, onClose, onAdded } (kept apart from the view's
+    // modalOpts — an earlier `opts` reuse silently dropped bid-review-v2's
+    // onAdded refresh).
+    callerOpts = callerOpts || {};
+    var viewKey = callerOpts.viewKey || 'view_3962';
+    if (!isAllowed(viewKey)) { log('open refused — gate (ALLOWED_EMAILS / webhook) for ' + viewKey); return; }
     injectCss();
 
-    var buckets  = bucketsFor(viewKey);
-    var opts     = modalOpts(viewKey);
+    var opts       = modalOpts(viewKey);
+    var survey     = opts.mode === 'survey';
+    var bucketList = allBuckets(viewKey);
+    var buckets    = bucketsFor(viewKey);
+    function pickBucket(id) { return bucketById(id, bucketList); }
     // SOW picker: ops (project page) picks the SOW(s) — pre-checked only when
     // the project has exactly one; a SOW page targets its own SOW and may
-    // offer the others (sowPicker:false — sales — hides the choice).
-    var sowCands = sowCandidates(viewKey);
+    // offer the others (sowPicker:false — sales — hides the choice). Survey
+    // mode has no SOW row at all: the survey DTO form carries no SOW field.
+    var sowCands = survey ? [] : sowCandidates(viewKey);
     if (!opts.sowPicker) sowCands = sowCands.slice(0, 1);
-    var showSowRow = opts.sowPicker && (opts.page === 'project' ? sowCands.length > 0 : sowCands.length > 1);
-    var preChecked = opts.page === 'project' ? (sowCands.length === 1 ? [sowCands[0].id] : []) : (sowCands.length ? [sowCands[0].id] : []);
+    var showSowRow = !survey && opts.sowPicker && (opts.page === 'project' ? sowCands.length > 0 : sowCands.length > 1);
+    var preChecked = survey ? [] : (opts.page === 'project' ? (sowCands.length === 1 ? [sowCands[0].id] : []) : (sowCands.length ? [sowCands[0].id] : []));
+    // Survey mode: the page's survey request is the target; the bid(s) are the
+    // user's choice, the worksheet's active bid filter pills pre-checked.
+    var requestId = survey ? currentSowId() : '';
+    var bidCands  = survey ? bidCandidates(viewKey) : [];
+    var activeBids = [];
+    if (survey && wv2.sowFilter && typeof wv2.sowFilter.loadActive === 'function') {
+      try { activeBids = wv2.sowFilter.loadActive(viewKey) || []; } catch (e) { activeBids = []; }
+    }
+    var preBids = [];
+    bidCands.forEach(function (c) { if (activeBids.indexOf(c.id) !== -1) preBids.push(c.id); });
+    // Survey mode without a sub-can-add source on the page: fail OPEN and say so.
+    var subCanAddIdx = survey ? subCanAddIndex(viewKey) : null;
+    var subCanAddNotice = !!(survey && !(subCanAddIdx && subCanAddIdx.known));
+    if (subCanAddNotice) {
+      try {
+        console.warn('[scw-sow-add] survey: products are not filtered to "subcontractor can add" (' + CONFIG.SUB_CAN_ADD_FIELD +
+          ') — no Products grid (sowAddModal.subCanAddView) and no subCanAdd on SCW.productMap. Showing every product.');
+      } catch (e) { /* ignore */ }
+    }
     var mdfCands = mdfCandidates(viewKey);
-    var sowLabels = {}, mdfLabels = {};
+    var sowLabels = {}, mdfLabels = {}, bidLabels = {};
     sowCands.forEach(function (c) { sowLabels[c.id] = c.identifier || c.name; });
     mdfCands.forEach(function (c) { mdfLabels[c.id] = c.name; });
-    var st = { bucketId: '', sowIds: preChecked, productIds: [], mdfIds: [], accessoryIds: [],
+    bidCands.forEach(function (c) { bidLabels[c.id] = c.identifier || c.name; });
+    var st = { bucketId: '', sowIds: preChecked, bidIds: preBids, productIds: [], mdfIds: [], accessoryIds: [],
                productLabels: {}, accessoryLabels: {} };
 
     var overlay = document.createElement('div');
@@ -724,14 +1150,16 @@
     overlay.innerHTML =
       '<div class="scw-sowadd" role="dialog" aria-modal="true">' +
         '<div class="scw-sowadd__head">' +
-          '<span class="scw-sowadd__title">Add to Scope of Work</span>' +
+          '<span class="scw-sowadd__title">' + (survey ? 'Add Survey / Bid Item' : 'Add to Scope of Work') + '</span>' +
+          (isPreview(viewKey) ? '<span class="scw-sowadd__beta" title="Preview — only the listed users see this modal; everyone else keeps the Knack form">Preview</span>' : '') +
           '<button type="button" class="scw-sowadd__x" aria-label="Close">&times;</button>' +
         '</div>' +
         '<div class="scw-sowadd__body"></div>' +
         '<div class="scw-sowadd__foot">' +
           '<span class="scw-sowadd__err" hidden></span>' +
           '<button type="button" class="scw-sowadd__btn scw-sowadd__btn--sec" data-act="cancel">Cancel</button>' +
-          '<button type="button" class="scw-sowadd__btn scw-sowadd__btn--pri" data-act="submit">Add to SOW</button>' +
+          '<button type="button" class="scw-sowadd__btn scw-sowadd__btn--pri" data-act="submit">' +
+            (survey ? 'Add to survey' : 'Add to SOW') + '</button>' +
         '</div>' +
       '</div>';
     document.body.appendChild(overlay);
@@ -743,7 +1171,7 @@
     function close() {
       document.removeEventListener('keydown', onKey, true);
       if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
-      if (typeof opts.onClose === 'function') opts.onClose();
+      if (typeof callerOpts.onClose === 'function') callerOpts.onClose();
     }
     function onKey(e) {
       if (e.key !== 'Escape') return;
@@ -787,6 +1215,7 @@
           onChange: function (ids, labels) {
             st.productIds = ids; st.productLabels = labels || {};
             if (b.id === B_ASSUMPTIONS) syncAssumptionDesc();
+            if (b.id === B_SERVICE)     { syncServiceDesc(); syncServiceCost(); }
             rebuildAccessoryCombo();
           }
         });
@@ -837,14 +1266,16 @@
         return prow;
       }
       if (t === 'serviceCost') {
-        var crow = labelRow(fd.label || 'Expected sub bid ($)');
+        var crow = labelRow(fd.label || 'Expected sub bid ($)', fd.helper);
         crow.insertAdjacentHTML('beforeend', '<input type="number" step="0.01" class="scw-sowadd__in" data-f="serviceCost">');
+        if (b.id === B_SERVICE) { crow.setAttribute('data-cond', 'serviceCost'); crow.setAttribute('data-label', fd.label || 'Expected sub bid ($)'); }
         return crow;
       }
       if (t === 'description') {
         var drow = labelRow(fd.label || 'Description');
         drow.insertAdjacentHTML('beforeend', '<textarea class="scw-sowadd__in" data-f="description"></textarea>');
         if (fd.conditional === 'customAssumption') { drow.setAttribute('data-cond', 'customAssumption'); drow.style.display = 'none'; }
+        if (fd.conditional === 'customService')    { drow.setAttribute('data-cond', 'customService'); }
         return drow;
       }
       if (t === 'notes') {
@@ -871,6 +1302,32 @@
       var descRow = body.querySelector('[data-cond="customAssumption"]');
       if (!descRow) return;
       descRow.style.display = st.productIds.indexOf(CUSTOM_ASSUMPTION_ID) !== -1 ? '' : 'none';
+    }
+    // Services: the description IS the line while nothing is picked (the
+    // product-less path) and the detail of a "Custom Service"; a catalog
+    // service needs none, so the row folds away.
+    function syncServiceDesc() {
+      var row = body.querySelector('[data-cond="customService"]');
+      if (!row) return;
+      row.style.display = (!st.productIds.length || hasCustomService(st.productIds, st.productLabels)) ? '' : 'none';
+    }
+    // Services: with SEVERAL services picked, each catalog service takes its
+    // own default sub bid, so the one sub-bid box applies to the Custom
+    // Service among them (relabelled) — or hides when there is none. With one
+    // pick (or none) it is the line's own sub bid, as before.
+    function serviceCostApplies() {
+      return st.productIds.length < 2 || hasCustomService(st.productIds, st.productLabels);
+    }
+    function syncServiceCost() {
+      var row = body.querySelector('[data-cond="serviceCost"]');
+      if (!row) return;
+      var base = row.getAttribute('data-label') || 'Expected sub bid ($)';
+      var multiCustom = st.productIds.length >= 2 && hasCustomService(st.productIds, st.productLabels);
+      var lbl = row.querySelector('.scw-sowadd__lbl');
+      if (lbl) lbl.textContent = multiCustom
+        ? 'Custom service ' + base.replace(/^expected\s+/i, '').charAt(0).toLowerCase() + base.replace(/^expected\s+/i, '').slice(1)
+        : base;
+      row.style.display = serviceCostApplies() ? '' : 'none';
     }
 
     function buildAccessoryCombo() {
@@ -905,7 +1362,9 @@
       body.innerHTML = '';
 
       var chipRow = document.createElement('div'); chipRow.className = 'scw-sowadd__row';
-      var chipHtml = '<span class="scw-sowadd__lbl">What type of item are you adding to your Scope of Work?</span>' +
+      var chipHtml = '<span class="scw-sowadd__lbl">' +
+        (survey ? 'What type of item are you adding to the survey?' : 'What type of item are you adding to your Scope of Work?') +
+        '</span>' +
         '<div class="scw-sowadd__chips">';
       for (var i = 0; i < buckets.length; i++) {
         var on = buckets[i].id === st.bucketId;
@@ -916,6 +1375,10 @@
           '</button>';
       }
       chipRow.innerHTML = chipHtml + '</div>';
+      if (subCanAddNotice) {
+        chipRow.insertAdjacentHTML('beforeend', '<p class="scw-sowadd__note">Products aren’t filtered to “subcontractor can add” on this page ' +
+          '(no flag source loaded) — showing every product.</p>');
+      }
       body.appendChild(chipRow);
       chipRow.querySelector('.scw-sowadd__chips').addEventListener('click', function (e) {
         var chip = e.target.closest && e.target.closest('[data-bucket]');
@@ -944,15 +1407,29 @@
         });
         body.appendChild(srow);
       }
+      // Survey mode: "Which bid(s) is this item on?" — every bid on the BIDs
+      // grid, the worksheet's active bid filter pre-checked. Optional: an item
+      // can be surveyed before it sits on a bid (the form's field_2427 is
+      // not required).
+      if (survey && bidCands.length) {
+        var brow = labelRow('Which bid(s) is this item on?',
+          'Optional — leave every bid unchecked to add the item to the survey only.');
+        var bhost = document.createElement('div'); brow.appendChild(bhost);
+        makeCheckGroup(bhost, {
+          candidates: bidCands, multi: true, checked: st.bidIds,
+          onChange: function (ids) { st.bidIds = ids; }
+        });
+        body.appendChild(brow);
+      }
 
-      var b = bucketById(st.bucketId);
+      var b = pickBucket(st.bucketId);
       if (!b || buckets.indexOf(b) === -1) {
         // Product FIRST: no item type yet — offer every product the offered
         // buckets contain; picking one selects its bucket and opens that
         // bucket's form with the product filled in.
         var prow = labelRow('Product', 'Pick a product and its item type is set for you — or choose the type above and the list narrows.');
         var phost = document.createElement('div'); prow.appendChild(phost);
-        var firstCands = productFirstCandidates(buckets);
+        var firstCands = productFirstCandidates(buckets, viewKey);
         makeCombo(phost, {
           candidates: firstCands, multi: false,
           placeholder: 'Search all products…',
@@ -974,6 +1451,7 @@
         if (el) body.appendChild(el);
       }
       if (b.id === B_ASSUMPTIONS) syncAssumptionDesc();
+      if (b.id === B_SERVICE)     { syncServiceDesc(); syncServiceCost(); }
     }
 
     function readField(f) {
@@ -984,9 +1462,11 @@
     }
 
     function submit() {
-      var b = bucketById(st.bucketId);
+      var b = pickBucket(st.bucketId);
       if (!b) { showErr('Pick an item type.'); return; }
-      if (!st.sowIds.length) {
+      if (survey) {
+        if (!requestId) { showErr('Could not resolve this survey request from the URL.'); return; }
+      } else if (!st.sowIds.length) {
         showErr(sowCands.length ? 'Pick at least one SOW.' :
           (opts.page === 'project' ? 'No Scope of Work found on this project — create the SOW first.' : 'Could not resolve this SOW from the URL.'));
         return;
@@ -994,11 +1474,15 @@
       if (!st.productIds.length && !b.productOptional) {
         showErr(b.id === B_ASSUMPTIONS ? 'Pick at least one assumption.' : 'Pick a product.'); return;
       }
-      if (b.productOptional && !String(readField('description') || '').trim()) {
-        showErr('Enter a description — it defines this line item.'); return;
+      var descText = String(readField('description') || '').trim();
+      if (b.productOptional && !st.productIds.length && !descText) {
+        showErr(b.id === B_SERVICE ? 'Pick a service, or describe the service.'
+                                   : 'Enter a description — it defines this line item.'); return;
       }
-      if (b.id === B_ASSUMPTIONS && st.productIds.indexOf(CUSTOM_ASSUMPTION_ID) !== -1 &&
-          !String(readField('description') || '').trim()) {
+      if (b.id === B_SERVICE && hasCustomService(st.productIds, st.productLabels) && !descText) {
+        showErr('Describe the custom service.'); return;
+      }
+      if (b.id === B_ASSUMPTIONS && st.productIds.indexOf(CUSTOM_ASSUMPTION_ID) !== -1 && !descText) {
         showErr('Detail the custom assumption.'); return;
       }
       var mdfField = null;
@@ -1006,17 +1490,17 @@
       if (mdfField && (mdfField.mode === 'single' || mdfField.mode === 'multi') && !st.mdfIds.length) {
         showErr('Pick at least one MDF / IDF.'); return;
       }
-      var url = (window.SCW && SCW.CONFIG && SCW.CONFIG[CONFIG.WEBHOOK_KEY]) || '';
-      if (!url || /PLACEHOLDER/.test(url)) {
-        showErr('Add-item webhook is not configured yet (SCW.CONFIG.' + CONFIG.WEBHOOK_KEY + ').'); return;
+      var url = webhookUrl(viewKey);
+      if (!url) {
+        showErr('Add-item webhook is not configured yet (SCW.CONFIG.' + opts.webhookKey + ').'); return;
       }
 
       var prefixId = readField('prefix') || '';
       var org = CONFIG.ORIGINS[viewKey] || {};
       var payload = {
-        sowId:           st.sowIds[0],
-        sowIds:          st.sowIds.slice(),
-        projectId:       projectIdFor(viewKey),
+        sowId:           survey ? '' : st.sowIds[0],
+        sowIds:          survey ? [] : st.sowIds.slice(),
+        projectId:       survey ? surveyProjectId() : projectIdFor(viewKey),
         bucketId:        b.id,
         bucketName:      b.name,
         productIds:      st.productIds.slice(),
@@ -1029,8 +1513,14 @@
         existingCabling: !!readField('existingCabling'),
         exterior:        !!readField('exterior'),
         plenum:          !!readField('plenum'),
-        serviceCost:     readField('serviceCost') || '',
+        // Services with several catalog picks and no Custom Service: no single
+        // sub bid applies (each line takes its catalog default) — send none.
+        serviceCost:     (b.id === B_SERVICE && !serviceCostApplies()) ? '' : (readField('serviceCost') || ''),
         description:     readField('description') || '',
+        // Services: a picked service is the "Custom Service" product (its description is the service).
+        // customServiceId names it so Make can aim the typed description / sub bid at that line.
+        customService:   b.id === B_SERVICE && hasCustomService(st.productIds, st.productLabels),
+        customServiceId: b.id === B_SERVICE ? customServiceIdOf(st.productIds, st.productLabels) : '',
         notes:           readField('notes') || '',
         triggeredBy:     triggeredBy(),
         origin:          org.origin || 'ops',
@@ -1039,17 +1529,32 @@
         originScene:     (typeof Knack !== 'undefined' && Knack.router &&
                           Knack.router.current_scene_key) || ''
       };
+      if (survey) {
+        payload.surveyRequestId = requestId;
+        payload.surveyRequest   = identifierOf(requestId);   // "60524852230-SR1145"; '' when no loaded view names it
+        payload.bidIds          = st.bidIds.slice();
+        payload.laborBid        = payload.serviceCost;        // field_2233 — the sub's labor price per item
+        payload.surveyNotes     = payload.notes;              // field_2432
+      }
       // DTO-shaped mirror (see DTO_PRODUCT_FIELD above). Keys the bucket
       // doesn't use are sent as EMPTY arrays so the scenario's merges and
       // `[].id` reads behave exactly as they did on a DTO record.
       var dto = {};
       for (var d = 0; d < DTO_ARRAY_KEYS.length; d++) dto[DTO_ARRAY_KEYS[d] + '_raw'] = [];
       dto.field_2223_raw = [{ id: b.id, identifier: b.name }];
-      dto.field_2182_raw = conn(st.sowIds, sowLabels);
+      dto.field_2182_raw = conn(st.sowIds, sowLabels);   // [] in survey mode — the survey form has no SOW field
+      if (survey) {
+        var reqLabel = payload.surveyRequest || requestId;
+        dto.field_2426_raw = [{ id: requestId, identifier: reqLabel }];
+        dto.field_2426     = reqLabel;   // 05.01's "is connected to a Survey" gate reads the formatted value
+        dto.field_2427_raw = conn(st.bidIds, bidLabels);
+      }
       if (mdfField) dto[DTO_MDF_FIELD[mdfField.mode] + '_raw'] = conn(st.mdfIds, mdfLabels);
       if (DTO_PRODUCT_FIELD[b.id]) dto[DTO_PRODUCT_FIELD[b.id] + '_raw'] = conn(st.productIds, st.productLabels);
       dto.field_2206_raw = conn(st.accessoryIds, st.accessoryLabels);
       if (prefixId) dto.field_2241_raw = [{ id: prefixId, identifier: prefixLabelFor(prefixId) }];
+      dto.field_2185_raw = payload.prefix;                  dto.field_2185 = payload.prefix;   // legacy text twin of the pre-fix
+      if (UNIFIED_PRODUCT_BUCKETS.indexOf(b.id) !== -1) dto.field_2246_raw = conn(st.productIds, st.productLabels);
       if (payload.projectId) dto.field_2181_raw = [{ id: payload.projectId, identifier: '' }];
       dto.field_2183_raw = numOrNull(payload.qty);          dto.field_2183 = String(payload.qty);
       dto.field_2184_raw = numOrNull(payload.startNumber);  dto.field_2184 = String(payload.startNumber);
@@ -1058,7 +1563,8 @@
       dto.field_2739_raw = payload.exterior;                dto.field_2739 = yesNo(payload.exterior);
       dto.field_2740_raw = payload.plenum;                  dto.field_2740 = yesNo(payload.plenum);
       dto.field_2210_raw = payload.description;             dto.field_2210 = payload.description;
-      dto.field_2466_raw = payload.notes;                   dto.field_2466 = payload.notes;
+      if (survey) { dto.field_2432_raw = payload.notes;     dto.field_2432 = payload.notes; }   // survey notes
+      else        { dto.field_2466_raw = payload.notes;     dto.field_2466 = payload.notes; }   // camera / reader notes
       for (var dk in dto) if (Object.prototype.hasOwnProperty.call(dto, dk)) payload[dk] = dto[dk];
       log('submit', payload);
 
@@ -1078,10 +1584,13 @@
             CONFIG.REFETCH_DELAYS_MS.forEach(function (ms) {
               setTimeout(function () {
                 if (wv2.data && typeof wv2.data.refetchAndNotify === 'function') wv2.data.refetchAndNotify(viewKey);
-                if (typeof opts.onAdded === 'function') { try { opts.onAdded(); } catch (e) { /* host refresh is best-effort */ } }
+                if (typeof callerOpts.onAdded === 'function') { try { callerOpts.onAdded(); } catch (e) { /* host refresh is best-effort */ } }
               }, ms);
             });
-            if (typeof wv2.toast === 'function') wv2.toast('Adding to SOW… the worksheet refreshes when Make has created the items.');
+            if (typeof wv2.toast === 'function') {
+              wv2.toast(survey ? 'Adding to the survey… the worksheet refreshes when Make has created the items.'
+                               : 'Adding to SOW… the worksheet refreshes when Make has created the items.');
+            }
           } else {
             modal.classList.remove('is-busy');
             showErr((r.data && r.data.error) ? ('Failed: ' + r.data.error) : 'Add failed — try again.');
@@ -1099,6 +1608,9 @@
     return { close: close };
   }
 
-  wv2.sowAddForm = { open: open, isAllowed: isAllowed, bucketsFor: bucketsFor, sowCandidates: sowCandidates, modalOpts: modalOpts, CONFIG: CONFIG, BUCKETS: BUCKETS, BUCKET_KEYS: BUCKET_KEYS };
+  wv2.sowAddForm = { open: open, isAllowed: isAllowed, isPreview: isPreview, buttonTitle: buttonTitle, bucketsFor: bucketsFor,
+                     subCanAddIndex: subCanAddIndex,
+                     sowCandidates: sowCandidates, bidCandidates: bidCandidates, modalOpts: modalOpts, webhookUrl: webhookUrl,
+                     CONFIG: CONFIG, BUCKETS: BUCKETS, SURVEY_BUCKETS: SURVEY_BUCKETS, BUCKET_KEYS: BUCKET_KEYS };
 })();
 /*** END: SOW add-item modal **********************************************/

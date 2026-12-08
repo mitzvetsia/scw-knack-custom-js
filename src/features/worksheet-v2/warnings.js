@@ -105,12 +105,16 @@
     // walk, i.e. its real model hasn't been selected yet ("missing model
     // selection"). Informational, like notes.
     surveyAdded:
+      // The standard amber warning triangle (CLAUDE.md "Warning Icons"): 2026-11-12 —
+      // "make it a simple warning icon but put it next to the product name". The card
+      // shows it INSIDE the product box (card.js surveyAddedMark), not in the warning
+      // column; the group / grand / reconcile chips keep it as their icon.
       '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" ' +
-      'stroke="currentColor" stroke-width="2.2" stroke-linecap="round" ' +
+      'stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
       'stroke-linejoin="round">' +
-      '<rect x="8" y="2" width="8" height="4" rx="1"/>' +
-      '<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>' +
-      '<path d="M9 14h6"/><path d="M12 11v6"/></svg>',
+      '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>' +
+      '<line x1="12" y1="9" x2="12" y2="13"/>' +
+      '<line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
     // X in a circle — a photo on this item FAILED SCW QA. Gets the one
     // SOLID-red chip (styles.js): it's an error state needing rework, not
     // a warning, so it must outrank every amber/rose chip at a glance.
@@ -122,6 +126,62 @@
       '<line x1="15" y1="9" x2="9" y2="15"/>' +
       '<line x1="9" y1="9" x2="15" y2="15"/></svg>'
   };
+
+  // Hover explanations (2026-11-12 — "wth is this icon? we need explanations on hover on all
+  // these icons"): the LABELS are two-word chip captions, which say nothing on an icon-only chip.
+  // Each EXPLAIN line says what the warning means and what clears it; explain() adds what the
+  // record itself knows (the placeholder product, the note text). Every chip that shows one of
+  // these icons — the card's warning column, the MDF/IDF header and grand chips, the reconcile
+  // grid's chips — reads its title from here.
+  var TIPS = {
+    photos:       { title: 'Missing photos', what: 'a required photo has not been uploaded yet',
+                    fix: 'Open the item to see the empty photo slots.' },
+    disconnected: { title: 'Not connected', what: 'the camera / reader has no Connected Device (the NVR or switch it plugs into)',
+                    fix: 'Add it to that NVR or switch\'s Connected Devices.' },
+    bracket:      { title: 'Wrong accessory', what: 'an attached accessory does not fit the product',
+                    fix: 'The accessory is marked under Mounting Hardware; swap it for one that fits.' },
+    notes:        { title: 'SCW notes', what: 'the item has SCW notes',
+                    fix: 'Open the item to read them.' },
+    surveyAdded:  { title: 'Missing model selection', what: 'the line was added during the survey and still carries the placeholder product',
+                    fix: 'Pick the real model in Product.' },
+    qaFail:       { title: 'Failed QA', what: 'a photo failed SCW review',
+                    fix: 'Open the photo to read the reviewer\'s note and upload a new one.' }
+  };
+  var EXPLAIN = {};
+  for (var tk in TIPS) EXPLAIN[tk] = TIPS[tk].title + ': ' + TIPS[tk].what + '. ' + TIPS[tk].fix;
+  function clip(s, n) {
+    s = String(s == null ? '' : s).replace(/<[^>]*>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/\s+/g, ' ').trim();
+    return s.length > n ? s.slice(0, n - 1) + '…' : s;
+  }
+  /** The hover text for one issue on one record (rec / viewKey optional). */
+  function explain(type, rec, viewKey) {
+    var base = EXPLAIN[type] || LABELS[type] || type;
+    if (!rec) return base;
+    try {
+      var f = (ns.cfg && typeof ns.cfg.fields === 'function' && ns.cfg.fields(viewKey || curView || lastViewKey)) || {};
+      if (type === 'notes' && f.scwNotes) {
+        var note = clip(rec[f.scwNotes], 240);
+        if (note) return 'SCW notes: ' + note;
+      }
+      if (type === 'surveyAdded') {
+        var pk = f.productName || 'field_1949';
+        var raw = rec[pk + '_raw'];
+        var prod = clip((Array.isArray(raw) && raw[0] && raw[0].identifier) || rec[pk], 80);
+        if (prod) {
+          return TIPS.surveyAdded.title + ': the line was added during the survey and still carries the placeholder product "' +
+            prod + '". ' + TIPS.surveyAdded.fix;
+        }
+      }
+    } catch (e) { /* the generic line */ }
+    return base;
+  }
+  /** The hover text for an aggregate chip: n records with this issue (scope e.g. "in this group"). */
+  function explainCount(type, n, scope) {
+    var t = TIPS[type];
+    var head = n + ' ' + (n === 1 ? 'item' : 'items') + ' — ';
+    return head + (t ? t.title + ': ' + t.what : (LABELS[type] || type)) +
+      '. Click to highlight ' + (n === 1 ? 'it' : 'them') + (scope ? ' ' + scope : '') + '.';
+  }
 
   // Per-view cache of the last analyze() result. analyze() is cheap
   // (one pass through records + one accessory scan) so we re-run it
@@ -395,12 +455,46 @@
     return set;
   }
 
-  function buildBracketMaps(viewKey) {
+  function buildBracketMaps(viewKey, records) {
     var byAccessory = Object.create(null);
     var byParent = Object.create(null);
+    // A view whose user never adds or removes accessories (config
+    // noAccessories — the sub's survey worksheet, where Make copies them from
+    // the SOW) gets no wrong-accessory flag: there is nothing to act on there,
+    // and the SOW worksheet / reconcile page already raise it to ops.
+    try {
+      var vcfg = ns.cfg && typeof ns.cfg.viewCfg === 'function' && ns.cfg.viewCfg(viewKey);
+      if (vcfg && vcfg.noAccessories) return { byAccessory: byAccessory, byParent: byParent };
+    } catch (e) { /* run the checks */ }
     var svc = servicesIdSet(viewKey);
+
+    // (0) The catalog's own answer (product-catalog.js, 2026-10-13) — nothing
+    //     stamped. Wherever it answers it is authoritative: an accessory the
+    //     catalog says FITS its parent is never flagged by a stale stamp
+    //     below, and one it says does NOT fit is flagged with no stamp at
+    //     all. Where it cannot say (not loaded, product unknown, no
+    //     compatibility list, parent not on this view) the stamped sources
+    //     below decide, as before.
+    var cleared = Object.create(null);
+    try {
+      var cat = window.SCW && window.SCW.catalog;
+      var f = F();
+      if (cat && records && f.product && f.parent && typeof cat.auditAccessories === 'function') {
+        var audit = cat.auditAccessories(records, { product: f.product, parent: f.parent });
+        if (audit && audit.ready) {
+          for (var okId in audit.ok) cleared[okId] = true;
+          for (var badId in audit.wrong) {
+            if (svc[badId]) continue;   // an attached SERVICE line is never a bracket
+            byAccessory[badId] = true;
+            if (audit.wrong[badId]) byParent[audit.wrong[badId]] = true;
+          }
+        }
+      }
+    } catch (e) { /* the stamped sources below still run */ }
+
     function flag(accId, parentId) {
       if (!accId || svc[accId]) return;   // attached SERVICE line — not a bracket
+      if (cleared[accId]) return;         // the catalog says it fits — a stale stamp loses
       byAccessory[accId] = true;
       if (parentId) byParent[parentId] = true;
     }
@@ -450,7 +544,7 @@
     // stale map can never leak into a later pass against changed DOM.
     _trMap = buildTrMap(viewKey);
     try {
-    var bracket = buildBracketMaps(viewKey);
+    var bracket = buildBracketMaps(viewKey, records);
     lastAccMismatch = bracket.byAccessory;
     var bracketParents = bracket.byParent;
 
@@ -527,10 +621,38 @@
     for (var id in map) { if (map[id]) lastAccMismatch[id] = true; }
   }
 
+  // A worksheet painted before the catalog landed carries stamp-based (or no)
+  // flags. When the catalog arrives, repaint every mounted worksheet with the
+  // catalog's answers: chips are built into the card, and the renderer reuses
+  // a card whose stored signature still matches — so drop the signatures,
+  // mark every record dirty (the notify gate skips an unchanged view) and
+  // notify. One-time, and only on pages painted ahead of the snippet.
+  try {
+    if (window.SCW && window.SCW.catalog && typeof window.SCW.catalog.ready === 'function') {
+      window.SCW.catalog.ready(function () {
+        var panels = document.querySelectorAll('.scw-ws-v2[id^="scw-ws-v2-view_"]');
+        for (var i = 0; i < panels.length; i++) {
+          var vk = panels[i].id.replace('scw-ws-v2-', '');
+          if (!ns.data || typeof ns.data.readRecords !== 'function' || typeof ns.data.notify !== 'function') continue;
+          var cards = panels[i].querySelectorAll('.scw-ws-v2-card[data-scw-sig]');
+          for (var c = 0; c < cards.length; c++) cards[c].removeAttribute('data-scw-sig');
+          var recs = ns.data.readRecords(vk) || [];
+          if (typeof ns.data.markDirty === 'function') {
+            for (var r = 0; r < recs.length; r++) if (recs[r] && recs[r].id) ns.data.markDirty(vk, recs[r].id);
+          }
+          ns.data.notify(vk);
+        }
+      });
+    }
+  } catch (e) { /* no catalog on this page */ }
+
   ns.warnings = {
     TYPES:               TYPES,
     LABELS:              LABELS,
     ICONS:               ICONS,
+    EXPLAIN:             EXPLAIN,
+    explain:             explain,
+    explainCount:        explainCount,
     analyze:             analyze,
     invalidatePhotos:    invalidatePhotos,
     getIssuesFor:        getIssuesFor,

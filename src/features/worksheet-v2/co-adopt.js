@@ -299,6 +299,26 @@
       // every panel child except the banner — not just the card body.
       '.scw-ws-v2--co-collapsed > *:not(.scw-ws-v2-banner) { display: none !important; }',
 
+      // "Not on a CO" filter strip (2026-12-07) — sits under the banner.
+      '.scw-co-adopt-filter {',
+      '  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;',
+      '  padding: 8px 12px; border-bottom: 1px solid #e5e7eb; background: #fafafa;',
+      '  font: 500 12px/1.3 system-ui, -apple-system, sans-serif; color: #475569;',
+      '}',
+      '.scw-co-adopt-filter__lbl { margin-right: 4px; font-weight: 600; }',
+      '.scw-co-adopt-filter__pill {',
+      '  border: 1px solid #cbd5e1; background: #fff; color: #334155;',
+      '  border-radius: 999px; padding: 3px 10px; cursor: pointer;',
+      '  font: 600 12px/1.3 system-ui, -apple-system, sans-serif;',
+      '}',
+      '.scw-co-adopt-filter__pill:hover { border-color: #6b21a8; }',
+      '.scw-co-adopt-filter__pill.is-active {',
+      '  background: #6b21a8; border-color: #6b21a8; color: #fff;',
+      '}',
+      '.scw-co-adopt-filter__pill[disabled] { opacity: .45; cursor: default; }',
+      '.scw-co-adopt-filter__n { font-weight: 500; opacity: .8; margin-left: 3px; }',
+      '.scw-co-adopt-filtered { display: none !important; }',
+
       // Bulk toolbar — reuses bulk.js's floating bottom-center classes
       // (.scw-ws-v2-bulk-toolbar / --active) for UI continuity with the
       // worksheet's bulk-edit options. Only the Clear button needs its
@@ -335,6 +355,137 @@
     }
     return false;
   }
+
+  // ── Adding back an item an earlier change order removed (2026-11-30) ──
+  // "I have a line item that was removed via CO and now we're adding it
+  // back… the quantity got flipped to -1. I need it flipped back to a
+  // positive number."
+  //
+  // A removal is a LINE of its own: Make 13.02 [6] creates it with
+  // quantity = the install item's quantity × −1, CO Action = Remove and
+  // Target install item = the install record, and [8] points the install
+  // record's Removed-by-CO (field_2967) at that line. That line never gets
+  // an install item of its own, so it is listed here among the "previously
+  // quoted" items — and adopting it wrote only the SOW link and
+  // CO Action = Add. The quantity stayed negative: the add-back read as a
+  // credit (−$ on every money column), and at signature 13.06b [219]
+  // (Add with a target = update the install record in place and clear
+  // Removed-by-CO) would have copied the −1 onto the install record.
+  //
+  // So an add-back writes the quantity positive too:
+  //   • fireAdopt — in the same PUT as the SOW link and the action
+  //   • healReAdded — for a line that was added back before this build
+  //     (a camera card has no quantity input to fix it by hand)
+  // and taking it off the change order again puts it back as the removal it
+  // was (init.js unlink: CO Action = Remove, quantity negative).
+  //
+  // ⚠ It is ONE record shared with the earlier change order: while it is on
+  // this one it reads Add / positive on both. The earlier change order's
+  // signed proposal and invoice are snapshots and do not change.
+  var QTY_FIELD    = 'field_1964';
+  var ACTION_FIELD = 'field_2965';
+  var TARGET_FIELD = 'field_2966';
+
+  function plain(v) {
+    return String(v == null ? '' : v).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+  }
+  function qtyOf(rec) {
+    if (!rec) return null;
+    var raw = rec[QTY_FIELD + '_raw'];
+    var n = (raw === null || raw === undefined || raw === '')
+      ? parseFloat(plain(rec[QTY_FIELD]).replace(/[^0-9.\-]/g, ''))
+      : Number(raw);
+    return isFinite(n) ? n : null;
+  }
+  function connId(rec, fk) {
+    var raw = rec ? rec[fk + '_raw'] : null;
+    var one = Array.isArray(raw) ? raw[0] : raw;
+    return (one && one.id) || '';
+  }
+  // The install record whose Removed-by-CO pointer names this line (read
+  // off the removal panel that feeds the same CO worksheet) — the proof
+  // that the line is a removal, whatever its action and quantity say now.
+  function removedInstallFor(lineId, coViewKey) {
+    if (!lineId) return null;
+    var vcfg = (ns.coRemove && typeof ns.coRemove.removalViewForCo === 'function')
+      ? ns.coRemove.removalViewForCo(coViewKey) : null;
+    var rb = vcfg && vcfg.remove && vcfg.remove.removedByField;
+    if (!rb) return null;
+    var recs = (ns.data && typeof ns.data.readRecords === 'function')
+      ? ns.data.readRecords(vcfg.sourceViewKey) : [];
+    for (var i = 0; i < recs.length; i++) {
+      if (recs[i] && connId(recs[i], rb) === lineId) return recs[i];
+    }
+    return null;
+  }
+  function isRemovalLine(rec, coViewKey) {
+    if (!rec || !rec.id) return false;
+    if (removedInstallFor(rec.id, coViewKey)) return true;
+    // No install record names it (the panel is not loaded): a line with a
+    // target install item AND a negative quantity only ever comes from the
+    // removal scenario. A hand-typed negative quantity has no target.
+    var q = qtyOf(rec);
+    return !!connId(rec, TARGET_FIELD) && q !== null && q < 0;
+  }
+
+  // A line added back BEFORE the quantity was written with it: CO Action =
+  // Add, quantity still negative, a removal line. One PUT per line per page
+  // load, and only while the change order can still be edited (a positive
+  // read of Draft / Ops Review — never an issued or accepted one).
+  var _healed = {};
+  function coIsEditable(coViewKey) {
+    var panel = document.getElementById('scw-ws-v2-' + coViewKey);
+    if (!panel || panel.classList.contains('scw-ws-v2--readonly')) return false;
+    var st = '';
+    try {
+      if (window.SCW && SCW.coStage && typeof SCW.coStage.getStatus === 'function') {
+        st = plain(SCW.coStage.getStatus());
+      }
+    } catch (e) { st = ''; }
+    return /^(draft|ops review)\b/i.test(st);
+  }
+  function healReAdded(coViewKey) {
+    if (!(window.SCW && typeof SCW.knackAjax === 'function' &&
+          typeof SCW.knackRecordUrl === 'function')) return 0;
+    var coId = getCoSowId();
+    if (!coId || !coIsEditable(coViewKey)) return 0;
+    var recs = (ns.data && typeof ns.data.readRecords === 'function')
+      ? ns.data.readRecords(coViewKey) : [];
+    var n = 0;
+    for (var i = 0; i < recs.length; i++) {
+      var r = recs[i];
+      if (!r || !r.id || _healed[r.id] || !isOnCo(r, coId)) continue;
+      if (!/^add$/i.test(plain(r[ACTION_FIELD]))) continue;
+      var q = qtyOf(r);
+      if (q === null || q >= 0 || !isRemovalLine(r, coViewKey)) continue;
+      _healed[r.id] = true;
+      n++;
+      (function (rid, was) {
+        var body = {};
+        body[QTY_FIELD] = Math.abs(was);
+        console.info(LOG_PREFIX, 'line ' + rid + ' is an earlier change order’s removal line ' +
+          'added back here with quantity ' + was + ' — writing ' + Math.abs(was) + '.');
+        queuedPut(SCW.knackRecordUrl(coViewKey, rid), body, function (err) {
+          if (err) {
+            console.warn(LOG_PREFIX, 'could not correct the quantity on ' + rid + ' (' + err + ')');
+            return;
+          }
+          if (ns.data && typeof ns.data.refetchAndNotify === 'function') {
+            ns.data.refetchAndNotify(coViewKey);
+          }
+        });
+      })(r.id, q);
+    }
+    return n;
+  }
+
+  ns.coAdopt = {
+    qtyOf:         qtyOf,
+    isRemovalLine: isRemovalLine,
+    healReAdded:   healReAdded,
+    _reset:        function () { _healed = {}; },
+    _coStatusOf:   function (rec, coId, vk) { return coStatusOf(rec, coId, vk); }
+  };
 
   // ── Row restructure + control state ──────────────────────────────────
   // One-time per row: prepend the checkbox cell, move the description cell
@@ -517,6 +668,123 @@
     }
   });
 
+  // ── "Not on a CO" filter (2026-12-07) ────────────────────────────────
+  // "I need to be able to quickly filter down to the items previously quoted
+  // that are NOT currently on a CO." A row is on THIS change order (its SOW
+  // set holds the page's CO), on ANOTHER change order (any other SOW in its
+  // set is a CO: the identifier's CO suffix, or the SOW grid's Type through
+  // sowContext), or on none. The pills hide the other cards, then any L2
+  // heading and MDF/IDF group left with nothing showing. Per view, kept in
+  // localStorage; re-applied on every decorate pass (the body is rebuilt
+  // underneath us, the strip is not).
+  var FILTER_KEY = 'scwCoAdoptFilter:';
+  var FILTERS = [
+    { key: 'all',   label: 'All' },
+    { key: 'free',  label: 'Not on a change order' },
+    { key: 'this',  label: 'On this change order' },
+    { key: 'other', label: 'On another change order' }
+  ];
+  function getFilter(viewKey) {
+    try {
+      var v = localStorage.getItem(FILTER_KEY + viewKey);
+      for (var i = 0; i < FILTERS.length; i++) if (FILTERS[i].key === v) return v;
+    } catch (e) { /* private mode */ }
+    return 'all';
+  }
+  function setFilter(viewKey, v) {
+    try { localStorage.setItem(FILTER_KEY + viewKey, v); } catch (e) { /* fine */ }
+  }
+  function isCoRef(ref, viewKey) {
+    if (!ref) return false;
+    try {
+      var sc = ns.sowContext;
+      if (sc && typeof sc.isChangeOrderRef === 'function' && sc.isChangeOrderRef(ref, viewKey)) return true;
+    } catch (e) { /* fall through */ }
+    return /CO\s*$/i.test(plain(ref.identifier));
+  }
+  function coStatusOf(rec, coId, viewKey) {
+    if (isOnCo(rec, coId)) return 'this';
+    var raw = rec && rec[SOW_FIELD + '_raw'];
+    if (Array.isArray(raw)) {
+      for (var i = 0; i < raw.length; i++) {
+        if (raw[i] && raw[i].id !== coId && isCoRef(raw[i], viewKey)) return 'other';
+      }
+    }
+    return 'free';
+  }
+  function ensureFilterBar(container, viewKey, counts) {
+    var bar = container.querySelector(':scope > .scw-co-adopt-filter');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.className = 'scw-co-adopt-filter';
+      bar.setAttribute('role', 'group');
+      bar.setAttribute('aria-label', 'Filter by change order');
+      var banner = container.querySelector(':scope > .scw-ws-v2-banner');
+      if (banner && banner.nextSibling) container.insertBefore(bar, banner.nextSibling);
+      else container.insertBefore(bar, container.firstChild);
+    }
+    var active = getFilter(viewKey);
+    var html = '<span class="scw-co-adopt-filter__lbl">Show:</span>';
+    for (var i = 0; i < FILTERS.length; i++) {
+      var f = FILTERS[i];
+      var n = f.key === 'all' ? counts.all : (counts[f.key] || 0);
+      // "On another change order" only when there is one to show.
+      if (f.key === 'other' && !n && active !== 'other') continue;
+      html += '<button type="button" class="scw-co-adopt-filter__pill' +
+        (f.key === active ? ' is-active' : '') + '" ' +
+        'data-scw-co-adopt-filter="' + f.key + '" ' +
+        'data-scw-co-adopt-filter-view="' + viewKey + '" ' +
+        'aria-pressed="' + (f.key === active ? 'true' : 'false') + '">' +
+        f.label + '<span class="scw-co-adopt-filter__n">' + n + '</span></button>';
+    }
+    if (bar.innerHTML !== html) bar.innerHTML = html;
+  }
+  function applyFilter(container, viewKey) {
+    var active = getFilter(viewKey);
+    var cards = container.querySelectorAll('.scw-ws-v2-card[data-scw-co-adopt-on]');
+    var i;
+    for (i = 0; i < cards.length; i++) {
+      var on = cards[i].getAttribute('data-scw-co-adopt-on');
+      cards[i].classList.toggle('scw-co-adopt-filtered', active !== 'all' && on !== active);
+    }
+    function shows(el) {
+      return el.classList.contains('scw-ws-v2-card') && !el.classList.contains('scw-co-adopt-filtered');
+    }
+    // L2 headings: hidden when no card up to the next heading shows.
+    var heads = container.querySelectorAll('.scw-ws-v2-l2-head');
+    for (i = 0; i < heads.length; i++) {
+      var any = false, el = heads[i].nextElementSibling;
+      while (el && !el.classList.contains('scw-ws-v2-l2-head')) {
+        if (shows(el)) { any = true; break; }
+        el = el.nextElementSibling;
+      }
+      heads[i].classList.toggle('scw-co-adopt-filtered', active !== 'all' && !any);
+    }
+    // MDF/IDF groups: hidden when none of their cards shows.
+    var groups = container.querySelectorAll('.scw-ws-v2-l1');
+    for (i = 0; i < groups.length; i++) {
+      var g = groups[i];
+      var has = g.querySelector('.scw-ws-v2-card[data-scw-co-adopt-on]:not(.scw-co-adopt-filtered)');
+      g.classList.toggle('scw-co-adopt-filtered', active !== 'all' && !has);
+    }
+  }
+  document.addEventListener('click', function (e) {
+    var pill = e.target && e.target.closest && e.target.closest('[data-scw-co-adopt-filter]');
+    if (!pill) return;
+    e.preventDefault();
+    var vk = pill.getAttribute('data-scw-co-adopt-filter-view');
+    var container = document.getElementById('scw-ws-v2-' + vk);
+    if (!container) return;
+    setFilter(vk, pill.getAttribute('data-scw-co-adopt-filter'));
+    var pills = container.querySelectorAll('[data-scw-co-adopt-filter]');
+    for (var i = 0; i < pills.length; i++) {
+      var on = pills[i] === pill;
+      pills[i].classList.toggle('is-active', on);
+      pills[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    applyFilter(container, vk);
+  });
+
   function decorate(vcfg) {
     var viewKey = vcfg.sourceViewKey;
     var container = document.getElementById('scw-ws-v2-' + viewKey);
@@ -545,6 +813,7 @@
 
     var byId = recordIndex(viewKey);
     var cards = container.querySelectorAll('.scw-ws-v2-card[data-scw-ws-v2-record]');
+    var counts = { all: 0, free: 0, 'this': 0, other: 0 };
     for (var i = 0; i < cards.length; i++) {
       var card = cards[i];
       var rid  = card.getAttribute('data-scw-ws-v2-record');
@@ -554,7 +823,12 @@
       restructureRow(row, rid, viewKey);
       setRowState(row, rid, viewKey, isOnCo(rec, coId));
       markEmptyCells(row);
+      var st = coStatusOf(rec, coId, viewKey);
+      card.setAttribute('data-scw-co-adopt-on', st);
+      counts.all++; counts[st]++;
     }
+    ensureFilterBar(container, viewKey, counts);
+    applyFilter(container, viewKey);
 
     // Keyboard belt for the readOnly lockdown: pointer-events CSS blocks
     // the mouse, this blocks tab-focus + type + blur-commit. Our own
@@ -791,7 +1065,14 @@
           settle(rid, err);
         });
       })(ids[i], (function (r) {
-        return { field_2154: plusCo(r), field_2965: 'Add' };
+        var body = { field_2154: plusCo(r), field_2965: 'Add' };
+        // An earlier change order's removal line carries a negative
+        // quantity (13.02 [6]). Added back, it is a charge: positive.
+        var q = qtyOf(r);
+        if (q !== null && q < 0 && isRemovalLine(r, putView)) {
+          body[QTY_FIELD] = Math.abs(q);
+        }
+        return body;
       })(rec));
     }
 
@@ -822,6 +1103,54 @@
     setTimeout(refetch, 1500);
   }
 
+  // ── A row taken OFF the change order (init.js unlink) ─────────────────
+  // 2026-11-30: "when I remove a previously quoted item from the CO, it's
+  // making me refresh before it updates on the list of previously quoted
+  // items available to add." The unlink re-read only the change order's own
+  // worksheet, so this panel kept the row's "✓ Added" until a reload. Now
+  // the row goes back to "+ Add Item" the moment the write lands (the loaded
+  // record loses the CO, so a re-decorate before the re-read cannot put the
+  // pill back), and the panel is re-read from the server behind it.
+  function afterUnlink(coViewKey, ids, coId) {
+    ids = ids || [];
+    var vs = adoptViews();
+    for (var i = 0; i < vs.length; i++) {
+      var vk = vs[i].sourceViewKey;
+      if (coViewFor(vk) !== coViewKey) continue;
+      var byId = recordIndex(vk);
+      var container = document.getElementById('scw-ws-v2-' + vk);
+      for (var k = 0; k < ids.length; k++) {
+        var rec = byId[ids[k]];
+        var raw = rec && rec[SOW_FIELD + '_raw'];
+        if (coId && Array.isArray(raw)) {
+          var kept = [];
+          for (var j = 0; j < raw.length; j++) {
+            if (!(raw[j] && raw[j].id === coId)) kept.push(raw[j]);
+          }
+          rec[SOW_FIELD + '_raw'] = kept;
+        }
+        var card = container && container.querySelector(
+          '.scw-ws-v2-card[data-scw-ws-v2-record="' + ids[k] + '"]');
+        var row = card && card.querySelector('.scw-ws-v2-row');
+        if (row && row.hasAttribute('data-scw-co-adopt-row')) {
+          setRowState(row, ids[k], vk, false);
+        }
+      }
+      if (container) updateBulkToolbar(vk);
+      (function (panelKey) {
+        function reread() {
+          if (!document.getElementById(panelKey)) return;   // navigated away
+          if (ns.data && typeof ns.data.refetchAndNotify === 'function') {
+            ns.data.refetchAndNotify(panelKey);
+          }
+        }
+        reread();
+        setTimeout(reread, 1500);
+      })(vk);
+    }
+  }
+  ns.coAdopt.afterUnlink = afterUnlink;
+
   // ── Wiring ────────────────────────────────────────────────────────────
   var views = adoptViews();
   if (!views.length) return;
@@ -835,6 +1164,20 @@
     // (deferred flushes, native refetches).
     $(document).on('knack-view-render.' + vcfg.sourceViewKey + '.scwCoAdopt',
       function () { decorateSoon(vcfg); });
+    // The CO worksheet this panel feeds: correct a removal line that was
+    // added back with its negative quantity (see healReAdded). Deferred so
+    // the stage strip and the lock have read the status first.
+    var coVk = coViewFor(vcfg.sourceViewKey);
+    var healSoon = function () {
+      setTimeout(function () {
+        try { healReAdded(coVk); } catch (e) { /* next render */ }
+      }, 400);
+    };
+    if (ns.data && typeof ns.data.subscribeRendered === 'function') {
+      ns.data.subscribeRendered(coVk, healSoon);
+    } else if (ns.data && typeof ns.data.subscribe === 'function') {
+      ns.data.subscribe(coVk, healSoon);
+    }
   });
 
   // Selection tracking — delegated so re-rendered checkboxes keep working.

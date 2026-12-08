@@ -28,6 +28,8 @@
     // "Removed / Not surveyed". v1 loads its own copy via API, but that
     // doesn't bump these on-scene models, so force them here.
     'view_3680', 'view_3921', 'view_3573', 'view_3822', 'view_3818',
+    // site-sourced MDF/IDF grids (mdf-site-route.js preview; view_4168 shows 25 a page)
+    'view_4166', 'view_4167', 'view_4168',
     // review-bids DOC_photos delete-plumbing grid (worksheet-v2/photos.js
     // Path 1 clicks kn-link-delete rows in it — full page = every photo's
     // row present in the DOM; the grid itself is hidden by photos.js)
@@ -59,7 +61,13 @@
     // worksheet MDF picker's ONLY candidate source (read off the model).
     // At Knack's default page size a project with many IDFs (FMM
     // Statesider, 2026-12-08) lost its HEADEND from both pickers.
-    'view_3577'
+    'view_3577',
+    // MDF/IDF location grids shown as cards (mdf-idf-cards.js, 2026-11-03):
+    // the cards hide Knack's page controls and the "Table view" toggle that
+    // used to reach page 2 is gone, so every closet must be on the one page.
+    // view_3803 = Survey Forms request page, view_3892 / view_3894 = REVIEW
+    // SURVEYS (view_3894 is also survey-review-grid's MDF/IDF source).
+    'view_3803', 'view_3892', 'view_3894'
   ];
   const LIMIT_VALUE = '1000';
   const LIMIT_NUM = 1000;
@@ -85,6 +93,8 @@
     'view_3913',
     // bid-review source/compare views (now also in VIEW_IDS above)
     'view_3680', 'view_3921', 'view_3573', 'view_3822', 'view_3818',
+    // site-sourced MDF/IDF grids (mdf-site-route.js preview; view_4168 shows 25 a page)
+    'view_4166', 'view_4167', 'view_4168',
     // review-bids DOC_photos delete-plumbing grid (see VIEW_IDS above)
     'view_4098',
     // Deploy-scene As-Quoted source grids, ops + sub (see VIEW_IDS above)
@@ -101,7 +111,9 @@
     // worksheet MDF picker's ONLY candidate source (read off the model).
     // At Knack's default page size a project with many IDFs (FMM
     // Statesider, 2026-12-08) lost its HEADEND from both pickers.
-    'view_3577'
+    'view_3577',
+    // MDF/IDF location card grids (see VIEW_IDS above)
+    'view_3803', 'view_3892', 'view_3894'
   ];
 
   (function injectHidePaginationCss() {

@@ -376,9 +376,21 @@
     window.removeEventListener('beforeunload', cascadeUnloadHandler);
   }
 
+  // True while the current batch holds at least one LOUD (user-initiated)
+  // write. A batch of ONLY silent writes — the accessory-SOW reconcile
+  // sweep's repairs on page render — still fires scw-cascade-idle so the
+  // consumers rebuild, but flags it `detail.silent`: they rebuild from the
+  // local models the sweep patched instead of refetching every hidden
+  // source grid. On the reconcile page that refetch was SIX hidden grids
+  // (two of them heavy) re-rendered on every load of a project with drifted
+  // accessories, each native re-render scrolling the page to the top with
+  // no user action (2026-10-20 deep dive).
+  var _cascadeHadLoud = false;
+
   function cascadeBegin(silent) {
     _cascadeInFlight++;
     if (silent) return;
+    _cascadeHadLoud = true;
     _cascadeLoud++;
     if (_cascadeLoud === 1) {
       showCascadeToast();
@@ -411,8 +423,11 @@
       // Broadcast — any module that wants to refetch dependent data
       // (worksheet-v2's hidden source view, downstream summaries, etc.)
       // can listen for this event instead of polling.
+      var silentBatch = !_cascadeHadLoud;
+      _cascadeHadLoud = false;
       try {
-        document.dispatchEvent(new CustomEvent('scw-cascade-idle'));
+        document.dispatchEvent(new CustomEvent('scw-cascade-idle',
+          { detail: { silent: silentBatch } }));
       } catch (e) { /* ancient browser fallback isn't a concern */ }
 
       // Resolve any pending whenIdle() promises and clear the queue.
@@ -714,15 +729,13 @@
    *  up accessories the parent's td.<ACCESSORIES_FIELD> cell may not
    *  list (e.g. when ACCESSORIES_FIELD isn't surfaced on this view). */
   function findAccessoryIdsFromAccessoryModel(parentId) {
-    if (!ACCESSORIES_VIEW_ID || !ACCESSORIES_PARENT_FIELD || !parentId) return [];
+    if (!ACCESSORIES_PARENT_FIELD || !parentId) return [];
     var out = [];
-    try {
-      var v = window.Knack && Knack.views && Knack.views[ACCESSORIES_VIEW_ID];
-      var models = v && v.model && ((v.model.data && v.model.data.models) || v.model.models);
-      if (!models) return out;
+    function scan(models) {
+      if (!models) return;
       for (var i = 0; i < models.length; i++) {
         var attrs = models[i] && (models[i].attributes || models[i]);
-        if (!attrs || !attrs.id) continue;
+        if (!attrs || !attrs.id || attrs.id === parentId) continue;
         var raw = attrs[ACCESSORIES_PARENT_FIELD + '_raw'];
         var match = false;
         if (Array.isArray(raw)) {
@@ -734,19 +747,53 @@
         }
         if (match && out.indexOf(attrs.id) === -1) out.push(attrs.id);
       }
+    }
+    try {
+      if (ACCESSORIES_VIEW_ID) {
+        var v = window.Knack && Knack.views && Knack.views[ACCESSORIES_VIEW_ID];
+        scan(v && v.model && ((v.model.data && v.model.data.models) || v.model.models));
+      }
     } catch (e) { /* best-effort */ }
+    // …AND this view's own model. Accessories are ordinary line items, so
+    // on the worksheet-v2 views (view_3962 / view_3921 / view_3586) every
+    // accessory is a row of the view itself, parent pointer included. The
+    // separate accessory grids were the ONLY source until 2026-11-18, and
+    // they are Builder-filtered to the Mounting Hardware bucket and load one
+    // page (25 rows): an accessory in any other bucket (a surge protection
+    // kit under an antenna), or past the first page (Toyota: 266 mounting
+    // lines), was never found — so it never followed its parent off a SOW
+    // or to a new MDF/IDF. A view that does not serve the parent field
+    // contributes nothing (every `_raw` is undefined).
+    try { scan(getModelRecords()); } catch (e2) { /* best-effort */ }
     return out;
   }
 
   /** Resolve the accessory ids attached to a given parent. Prefer the
-   *  accessory model's back-connection lookup (source of truth); fall
-   *  back to scraping the parent's td.<ACCESSORIES_FIELD> when the
-   *  back-connection field isn't configured or the accessory view's
-   *  model isn't loaded. */
+   *  models' back-connection lookup (source of truth); fall back to
+   *  scraping the parent's td.<ACCESSORIES_FIELD> when the back-connection
+   *  field isn't configured or no model is loaded — v1 DOM views only. */
   function findAccessoryIdsForParent(parentId) {
     var ids = findAccessoryIdsFromAccessoryModel(parentId);
     if (ids.length) return ids;
+    // MODEL_ONLY views have no worksheet-row triplet: getElementById lands
+    // on the record's own (hidden) native row, whose previous sibling is a
+    // DIFFERENT record — the scrape then returned THAT record's accessories
+    // and the cascade wrote this parent's SOW / MDF onto them. "No
+    // accessories in the models" means none.
+    if (MODEL_ONLY) return [];
     return findAccessoryIds(parentId);
+  }
+
+  /** The view to PUT an accessory through. An accessory that is a row of
+   *  this view's own model is written through it: the worksheet views carry
+   *  the SOW and MDF/IDF as editable columns and serve every bucket. The
+   *  accessory grids (view_3888 / view_3927 / view_3887) have NO SOW column
+   *  — Knack does not apply a field a grid lacks, so a SOW write through
+   *  them never lands — and only reach Mounting Hardware records. They stay
+   *  the route for an accessory this view does not hold. */
+  function accessoryPutView(accessoryId) {
+    if (accessoryId && getModelAttrs(accessoryId)) return VIEW_ID;
+    return ACCESSORIES_VIEW_ID;
   }
 
   /** Scrape the accessory record ids connected to a given child via
@@ -873,7 +920,8 @@
    *  bubble — at worst the user sees the accessory in the wrong
    *  group section until the next page load. */
   function fireAccessoryPut(accessoryId, mdfId, onDone) {
-    if (!ACCESSORIES_VIEW_ID || !mdfId || !accessoryId) {
+    var putView = accessoryPutView(accessoryId);
+    if (!putView || !mdfId || !accessoryId) {
       if (typeof onDone === 'function') onDone();
       return;
     }
@@ -883,10 +931,10 @@
     }
     var body = {};
     body[GROUPING_FIELD] = [mdfId];
-    log('  PUT(accessory) → ' + accessoryId + ' MDF=' + mdfId);
+    log('  PUT(accessory) → ' + accessoryId + ' MDF=' + mdfId + ' via ' + putView);
     cascadeBegin();
     knackPutKeepalive(
-      window.SCW.knackRecordUrl(ACCESSORIES_VIEW_ID, accessoryId),
+      window.SCW.knackRecordUrl(putView, accessoryId),
       body,
       function (err) {
         cascadeEnd();
@@ -1981,15 +2029,14 @@
     });
 
   // ======================================================================
-  // SOW cascade: parent's SOW (SOW_FIELD, e.g. field_2154) edited → keep
-  // its children on the parent's SOW.
+  // SOW cascade: parent's SOW (SOW_FIELD, e.g. field_2154) edited.
   // ----------------------------------------------------------------------
   //   • Accessories (ACCESSORIES_PARENT_FIELD children): ALWAYS set to the
   //     parent's exact SOW set — an accessory's SOW must mirror its parent.
-  //   • Connected devices (CONNECTIONS_FIELD children): only touched when
-  //     the child is on a SOW the parent does NOT also include; then the
-  //     child is re-aligned to the parent's exact SOW set. A child whose
-  //     SOWs are a subset of the parent's is left alone (no spurious PUT).
+  //   • Connected devices (CONNECTIONS_FIELD children): their SOW membership
+  //     is NEVER changed. A child that no longer shares any SOW with the
+  //     parent is disconnected (back-pointer cleared, dropped from the
+  //     parent's forward list) and keeps its place in its own SOW's scope.
   // Fires only on a genuine SOW_FIELD edit (the v2 picker reports the edited
   // field key; native inline edits supply none → fall back to a cache diff).
   // ======================================================================
@@ -2040,7 +2087,8 @@
    *  and no beforeunload prompt — the write is keepalive + idempotent
    *  and re-runs on the next load if it's lost. */
   function fireAccessorySowPut(accessoryId, sowIds, onDone, silent) {
-    if (!ACCESSORIES_VIEW_ID || !accessoryId) {
+    var putView = accessoryPutView(accessoryId);
+    if (!putView || !accessoryId) {
       if (typeof onDone === 'function') onDone();
       return;
     }
@@ -2051,10 +2099,10 @@
     var body = {};
     body[SOW_FIELD] = sowIds || [];
     log('  PUT(accessory SOW) → ' + accessoryId + ' SOW=' + JSON.stringify(sowIds) +
-        (silent ? ' [silent sweep repair]' : ''));
+        ' via ' + putView + (silent ? ' [silent sweep repair]' : ''));
     cascadeBegin(silent);
     knackPutKeepalive(
-      window.SCW.knackRecordUrl(ACCESSORIES_VIEW_ID, accessoryId),
+      window.SCW.knackRecordUrl(putView, accessoryId),
       body,
       function (err) {
         cascadeEnd(silent);
@@ -2083,70 +2131,118 @@
         lastSowSeen[record.id] = curr;
 
         var parentSowIds = sowIdsFromAttrs(record);
-        // Parent SOW cleared entirely: accessories must FOLLOW the parent
-        // off the SOW ("an accessory's SOW mirrors its parent's exact
-        // set" — an empty set is a valid set; leaving them behind is the
-        // orphaned-accessory bug). Connected DEVICES stay untouched on a
-        // clear — removing an NVR from a SOW must not pull its cameras
-        // off it. Skip only when the empty read isn't authoritative.
-        if (!parentSowIds.length) {
-          if (!sowSetKnown(record)) {
-            log('sow-cascade: parent ' + record.id + ' SOW read is unverifiable — leaving children alone');
-            return;
-          }
-          var accIdsClr = findAccessoryIdsForParent(record.id);
-          for (var ac = 0; ac < accIdsClr.length; ac++) {
-            fireAccessorySowPut(accIdsClr[ac], []);
-          }
-          log('sow-cascade: parent ' + record.id + ' SOW cleared — ' +
-              accIdsClr.length + ' accessory(ies) cleared with it');
+        // An empty parent set is honoured only when the read is authoritative
+        // (the view projects SOW_FIELD); an unverifiable empty read proves
+        // nothing and must not drive a clear.
+        if (!parentSowIds.length && !sowSetKnown(record)) {
+          log('sow-cascade: parent ' + record.id + ' SOW read is unverifiable — leaving children alone');
           return;
         }
         var parentSowSet = {};
         for (var p = 0; p < parentSowIds.length; p++) parentSowSet[parentSowIds[p]] = true;
 
-        var parentSowDisplay = record[SOW_FIELD];
-        var parentSowRaw = record[SOW_FIELD + '_raw'] || [];
-
-        // 1) Accessories — ALWAYS exact-match the parent's SOW.
+        // 1) Accessories — ALWAYS exact-match the parent's SOW set, an empty
+        //    set included ("an accessory's SOW mirrors its parent's exact
+        //    set"; leaving them behind is the orphaned-accessory bug).
+        //    Found by their own parent pointer in this view's model and the
+        //    accessory grid's (any bucket, every row), written through the
+        //    view that can take the SOW (accessoryPutView). A landed write is
+        //    mirrored onto the local models, so the worksheet's next rebuild
+        //    does not show the accessory stranded on the SOW its parent left
+        //    while the refetch is still on its way.
         var accIds = findAccessoryIdsForParent(record.id);
         for (var a = 0; a < accIds.length; a++) {
-          fireAccessorySowPut(accIds[a], parentSowIds);
+          (function (accId) {
+            fireAccessorySowPut(accId, parentSowIds, function (err) {
+              if (!err) patchLocalAccessorySow(accId, record);
+            });
+          })(accIds[a]);
         }
 
-        // 2) Connected devices — only when the child sits on a SOW the
-        //    parent does NOT also include; then re-align to the parent's
-        //    exact SOW set.
+        // 2) Connected devices — NEVER moved. A camera's SOW membership is
+        //    its own; the parent's edit only decides whether the CONNECTION
+        //    still makes sense. A child that no longer shares a single SOW
+        //    with its parent is DISCONNECTED — its CONNECTIONS_FIELD cleared
+        //    and the child dropped from the parent's TRIGGER_FIELD list (two
+        //    mirrored fields, both written) — so it stays in its SOW's scope
+        //    and wears the "disconnected" warning there. A child still
+        //    sharing a SOW keeps the connection; a child whose SOW read is
+        //    unverifiable is left alone.
+        //    Until 2026-10-22 a child on a SOW the parent lacked was
+        //    RE-ALIGNED to the parent's new set, so taking a switch / NVR off
+        //    one of two SOWs pulled every camera on the first SOW off it
+        //    (ClickUp 86bcjbxwp). Children are found by their back-pointer
+        //    AND the parent's forward list, so a drifted pair is judged too.
         var childIds = findRowsPointingTo(record.id);
-        var realigned = 0;
+        var fwdRawAll = Array.isArray(record[TRIGGER_FIELD + '_raw'])
+          ? record[TRIGGER_FIELD + '_raw']
+          : ((getModelAttrs(record.id) || {})[TRIGGER_FIELD + '_raw']);
+        if (Array.isArray(fwdRawAll)) {
+          for (var fw = 0; fw < fwdRawAll.length; fw++) {
+            var fid = fwdRawAll[fw] && fwdRawAll[fw].id;
+            if (fid && childIds.indexOf(fid) === -1) childIds.push(fid);
+          }
+        }
+        var broken = [], brokenSet = {}, kept = 0, unjudged = 0;
         for (var c = 0; c < childIds.length; c++) {
           var childId = childIds[c];
           if (childId === record.id) continue;
-          var childSowIds = sowIdsFromAttrs(getModelAttrs(childId));
-          var hasForeignSow = false;
+          var childAttrs = getModelAttrs(childId);
+          if (!childAttrs || !sowSetKnown(childAttrs)) { unjudged++; continue; }
+          var childSowIds = sowIdsFromAttrs(childAttrs);
+          var shares = false;
           for (var s = 0; s < childSowIds.length; s++) {
-            if (!parentSowSet[childSowIds[s]]) { hasForeignSow = true; break; }
+            if (parentSowSet[childSowIds[s]]) { shares = true; break; }
           }
-          if (!hasForeignSow) continue;   // child SOWs ⊆ parent's → leave alone
-          var body = {};
-          body[SOW_FIELD] = parentSowIds;
-          // Patch the local model so the v2 tree rebuild on scw-cascade-idle
-          // reflects the new SOW without waiting for the PUT to land.
-          syncModelChild(childId, (function () {
-            var pp = {};
-            pp[SOW_FIELD] = parentSowDisplay;
-            pp[SOW_FIELD + '_raw'] = parentSowRaw;
-            return pp;
-          })());
-          log('sow-cascade: connected device ' + childId +
-              ' on a SOW the parent lacks → re-aligning to ' + JSON.stringify(parentSowIds));
-          firePut(childId, body);
-          realigned++;
+          if (shares) { kept++; continue; }
+          broken.push(childId);
+          brokenSet[childId] = true;
+        }
+        for (var b = 0; b < broken.length; b++) {
+          var bId = broken[b], bAttrs = getModelAttrs(bId);
+          // Child side: clear the back-pointer — only when it names this
+          // parent (a drifted child found through the forward list alone
+          // has nothing to clear). Prime the reciprocal cache so the -recip
+          // handler reads the clear as a no-op, not a fresh re-parent.
+          var bRaw = bAttrs && bAttrs[CONNECTIONS_FIELD + '_raw'];
+          var pointsHere = Array.isArray(bRaw) && bRaw.some(function (r) { return r && r.id === record.id; });
+          if (pointsHere) {
+            if (typeof lastReciprocalSeen !== 'undefined') lastReciprocalSeen[bId] = '';
+            syncModelChild(bId, (function () {
+              var pp = {};
+              pp[CONNECTIONS_FIELD] = '';
+              pp[CONNECTIONS_FIELD + '_raw'] = [];
+              return pp;
+            })());
+            var cb = {};
+            cb[CONNECTIONS_FIELD] = [];
+            log('sow-cascade: connected device ' + bId + ' shares no SOW with its parent any more → ' +
+                'disconnecting (its own SOWs untouched)');
+            firePut(bId, cb);
+          }
+        }
+        // Parent side: drop the disconnected children from TRIGGER_FIELD.
+        if (broken.length && Array.isArray(fwdRawAll)) {
+          var remainingRaw = [], remainingIds = [];
+          for (var f = 0; f < fwdRawAll.length; f++) {
+            var fr = fwdRawAll[f];
+            if (fr && fr.id && !brokenSet[fr.id]) { remainingRaw.push(fr); remainingIds.push(fr.id); }
+          }
+          if (remainingIds.length !== fwdRawAll.length) {
+            syncModelChild(record.id, (function () {
+              var pp = {};
+              pp[TRIGGER_FIELD + '_raw'] = remainingRaw;
+              return pp;
+            })());
+            var pb = {};
+            pb[TRIGGER_FIELD] = remainingIds;
+            firePut(record.id, pb);
+          }
         }
 
         log('sow-cascade done for parent ' + record.id + ': ' + accIds.length +
-            ' accessory PUT(s), ' + realigned + '/' + childIds.length +
-            ' connected device(s) re-aligned');
+            ' accessory PUT(s), ' + broken.length + ' connected device(s) disconnected, ' +
+            kept + ' kept, ' + unjudged + ' unjudged, 0 moved');
       } catch (e) {
         console.warn(LOG_PREFIX, 'sow-cascade handler threw', e);
       }
@@ -2182,6 +2278,44 @@
   // from any instance (same fields, same parent set), so one shared guard
   // dedupes them.
   var sowSweepWritten = _sowSweepWritten;
+  /** After a sweep repair lands, mirror the parent's SOW set onto the
+   *  accessory's LOCAL model copies — its row in the accessories grid and,
+   *  when the accessory is also a row of this view (SOW line items are),
+   *  that one too — so the silent scw-cascade-idle that follows rebuilds the
+   *  corrected membership from the models without a network refetch. */
+  function patchLocalAccessorySow(accessoryId, parentAttrs) {
+    if (!accessoryId || !parentAttrs) return;
+    var raw = parentAttrs[SOW_FIELD + '_raw'];
+    var disp = parentAttrs[SOW_FIELD];
+    function copyRaw() {
+      try { return Array.isArray(raw) ? JSON.parse(JSON.stringify(raw)) : []; }
+      catch (e) { return []; }
+    }
+    function patch(a) {
+      if (!a) return;
+      a[SOW_FIELD + '_raw'] = copyRaw();
+      if (typeof disp === 'string') a[SOW_FIELD] = disp;
+    }
+    try {
+      var av = window.Knack && Knack.views && Knack.views[ACCESSORIES_VIEW_ID];
+      var ms = av && av.model && av.model.data && av.model.data.models;
+      if (ms) {
+        for (var i = 0; i < ms.length; i++) {
+          if (ms[i] && ms[i].id === accessoryId) patch(ms[i].attributes || ms[i]);
+        }
+      }
+    } catch (e) { /* best-effort */ }
+    try { patch(getModelAttrs(accessoryId)); } catch (e2) { /* best-effort */ }
+    // Direct attribute mutation fires no Backbone 'change' — tell worksheet-
+    // v2's keyed rebuild the record changed so its card repaints.
+    try {
+      var wd = window.SCW && SCW.worksheetV2 && SCW.worksheetV2.data;
+      if (wd && typeof wd.markDirty === 'function') {
+        wd.markDirty(VIEW_ID, accessoryId);
+        if (ACCESSORIES_VIEW_ID !== VIEW_ID) wd.markDirty(ACCESSORIES_VIEW_ID, accessoryId);
+      }
+    } catch (e3) { /* best-effort */ }
+  }
   function accessorySowSweep() {
     if (!SOW_FIELD || !ACCESSORIES_VIEW_ID || !ACCESSORIES_PARENT_FIELD) return;
     try {
@@ -2229,7 +2363,14 @@
           '] — re-aligning to the parent\'s set');
         // silent=true: background repair on page render, NOT a user save —
         // must not raise the "Saving changes — please don't leave" toast.
-        fireAccessorySowPut(attrs.id, sowIdsFromAttrs(parentAttrs), null, true);
+        // Landed → patch the accessory's local model copies, so the silent
+        // idle this batch ends with rebuilds the right membership without
+        // refetching (and re-rendering) the hidden source grids.
+        (function (accId, pAttrs) {
+          fireAccessorySowPut(accId, sowIdsFromAttrs(pAttrs), function (err) {
+            if (!err) patchLocalAccessorySow(accId, pAttrs);
+          }, true);
+        })(attrs.id, parentAttrs);
         repaired++;
       }
       if (repaired) log('accessory-SOW sweep: ' + repaired + ' repair PUT(s) queued');

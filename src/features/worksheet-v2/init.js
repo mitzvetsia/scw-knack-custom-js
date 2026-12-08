@@ -90,12 +90,15 @@
       if (vcfg.hideSourceAccordion) relocatePanelOutsideAccordion(vcfg.sourceViewKey);
       return;
     }
-    var anchor = document.querySelector(vcfg.mountAfterSelector);
+    // mountAfterSelector: one selector, or an ORDERED list of candidates —
+    // the first that matches wins (not document order), so a retired anchor
+    // (view_3369 on the build-SOW page) hands over to the next one in place.
+    var anchor = firstMatch(vcfg.mountAfterSelector);
     // Fallback anchor so deleting the primary mount view from the Knack scene
     // (e.g. retiring the hidden v1 grid view_3610) can't orphan the panel —
     // it then mounts after a stable surviving element (e.g. the v2 source view).
     if (!anchor && vcfg.mountAfterFallback) {
-      anchor = document.querySelector(vcfg.mountAfterFallback);
+      anchor = firstMatch(vcfg.mountAfterFallback);
     }
     if (!anchor) return; // source view not on this scene
     var panel = buildPanel(vcfg);
@@ -108,6 +111,18 @@
         ns.data.notifyRendered(vcfg.sourceViewKey);
       }
     }
+  }
+
+  /** First element matching the first selector (in list order) that matches. */
+  function firstMatch(sel) {
+    var list = Array.isArray(sel) ? sel : [sel];
+    for (var i = 0; i < list.length; i++) {
+      if (!list[i]) continue;
+      var el = null;
+      try { el = document.querySelector(list[i]); } catch (e) { el = null; }
+      if (el) return el;
+    }
+    return null;
   }
 
   // Full cutover views hide their native source view AND its KTL accordion
@@ -203,6 +218,19 @@
     // wrapping every render in the anchor's 600ms settle loop was pure waste
     // (and a heavy forced-reflow / rAF source) on the common edit case.
     if (!_skipRender) {
+      // Render spy (localStorage.scwScrollSpy = '1' — the data layer's own
+      // switch, which also logs the poll ticks it SKIPS): says why this
+      // worksheet is rebuilding and who asked. The line to read when a page
+      // repaints on its own every few seconds.
+      try {
+        if (window.localStorage && localStorage.scwScrollSpy === '1') {
+          var _pkSpy = (ns.data && typeof ns.data.peekDirty === 'function') ? ns.data.peekDirty(key) : null;
+          var _from = String((new Error()).stack || '').split('\n').slice(2, 7).join(' « ').replace(/\s+/g, ' ');
+          console.warn('[scw-ws-v2] ' + key + ' REBUILD — ' +
+            (_painted ? ('dirty: all=' + (_pkSpy ? _pkSpy.all : '?') + ' records=' + (_pkSpy ? _pkSpy.count : '?')) : 'first paint') +
+            (_q ? ' search="' + _q + '"' : '') + ' — from: ' + _from);
+        }
+      } catch (eSpy) { /* diagnostics only */ }
       ns.render.renderView(key, records);
       _lastSearchQ[key] = _q;
     }
@@ -231,10 +259,24 @@
         (!(_vcSow && _vcSow.hideSow) || (_vcSow && _vcSow.filterPills))) {
       ns.sowFilter.mount(key);
     }
+    // SOW context bar (sow-context.js): names the scope being worked on; on
+    // the project page a 2+ SOW project waits behind a chooser until one is
+    // picked. No-op for views without a sowContext config.
+    if (ns.sowContext && typeof ns.sowContext.mount === 'function') {
+      try { ns.sowContext.mount(key); } catch (eCtx) { /* ignore */ }
+    }
     // Free-text search box (above the pills) — narrows records by product /
     // label / MDF-IDF / notes. Mounts idempotently on every render.
     if (ns.search && typeof ns.search.mount === 'function') {
       ns.search.mount(key);
+    }
+    // Discontinued-products bar under the banner (discontinued-bar.js): built
+    // from the render's filtered records so it names what is on screen.
+    if (ns.discontinuedBar && typeof ns.discontinuedBar.mount === 'function') {
+      try {
+        var _discRecs = (ns.render && typeof ns.render.scopeRecords === 'function' && ns.render.scopeRecords(key)) || records;
+        ns.discontinuedBar.mount(key, _discRecs);
+      } catch (eDisc) { /* fail soft */ }
     }
     // After every re-render, sync the bulk-select checkboxes to
     // current selection state + refresh the floating toolbar. GUARD on the
@@ -360,6 +402,28 @@
         highlightIssueType(chip);
         return;
       }
+      // "N QA open" segment / an open item's chip inside the camera tile →
+      // highlight ONLY the items still open on QA (2026-11-06: "allow me to
+      // click to the 1 that is open"). Checked before the tile: the chip
+      // sits inside the tile button.
+      var qaOpen = e.target && e.target.closest &&
+                   e.target.closest('[data-scw-ws-v2-scope-qa-open]');
+      if (qaOpen) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        highlightScopeFamily(qaOpen);
+        return;
+      }
+      // Scope-strip tile → highlight that family's cards (toggle; one
+      // family at a time), the same gesture as the warning chips.
+      var tile = e.target && e.target.closest &&
+                 e.target.closest('[data-scw-ws-v2-scope-tile]');
+      if (tile) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        highlightScopeFamily(tile);
+        return;
+      }
       var head = e.target && e.target.closest &&
                  e.target.closest('[data-scw-ws-v2-summary-toggle]');
       if (!head) return;
@@ -374,6 +438,56 @@
         ns.summary.persistOpen(panel, nowOpen);
       }
     });
+  }
+
+  /** Scope-strip tile click: toggle a highlight on every card of that
+   *  family (ids ride on the tile) within the strip's own worksheet. Also
+   *  takes the QA-open segment / item chips (data-scw-ws-v2-scope-qa-open):
+   *  one pressed target at a time, tile or chip. */
+  function highlightScopeFamily(tile) {
+    var strip = tile.closest('.scw-ws-v2-scope');
+    var container = (strip && strip.closest('[id^="scw-ws-v2-"]')) || document;
+    var wasOn = tile.getAttribute('aria-pressed') === 'true';
+    var tiles = (strip || container).querySelectorAll('[data-scw-ws-v2-scope-tile], [data-scw-ws-v2-scope-qa-open]');
+    for (var t = 0; t < tiles.length; t++) {
+      tiles[t].classList.remove('is-on');
+      tiles[t].setAttribute('aria-pressed', 'false');
+    }
+    var lit = container.querySelectorAll('.scw-ws-v2-card--scope-hl');
+    for (var c = 0; c < lit.length; c++) lit[c].classList.remove('scw-ws-v2-card--scope-hl');
+    if (wasOn) return;
+    tile.classList.add('is-on');
+    tile.setAttribute('aria-pressed', 'true');
+    var ids = (tile.getAttribute('data-scw-ws-v2-scope-ids') || '').split(',');
+    applyScopeHighlight(container, ids, 0);
+  }
+
+  /** Highlight every card in `ids` and scroll to the first. A card inside a
+   *  collapsed MDF/IDF group (or the collapsed Removed-by-CO subgroup) has
+   *  no box, so scrollIntoView did nothing — the Licenses group is last and
+   *  starts closed on big worksheets ("the box for Licenses doesn't go
+   *  anywhere", 2026-10-16). Open the group first (summary.revealCard: the
+   *  real head click, so the state persists), then re-query — the toggle
+   *  handler may rebuild the cards. */
+  function applyScopeHighlight(container, ids, attempt) {
+    var first = null;
+    for (var i = 0; i < ids.length; i++) {
+      if (!ids[i]) continue;
+      var cards = container.querySelectorAll('.scw-ws-v2-card[data-scw-ws-v2-record="' + ids[i] + '"]');
+      for (var k = 0; k < cards.length; k++) {
+        cards[k].classList.add('scw-ws-v2-card--scope-hl');
+        if (!first) first = cards[k];
+      }
+    }
+    if (!first) return;
+    if (attempt < 3 && ns.summary && typeof ns.summary.revealCard === 'function' &&
+        ns.summary.revealCard(first)) {
+      setTimeout(function () { applyScopeHighlight(container, ids, attempt + 1); }, 60);
+      return;
+    }
+    if (typeof first.scrollIntoView === 'function') {
+      try { first.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { /* ignore */ }
+    }
   }
 
   /** When a warning chip is clicked, scope to its summary panel
@@ -829,12 +943,47 @@
     });
   }
 
+  // Mounting-hardware chip → the accessory EDIT MODAL (accessory-edit.js) on
+  // a view that opted in (config accessoryEdit: the CO worksheet, 2026-10-30
+  // "edit the custom discount % and $ on child / accessory records … a
+  // custom modal that pushes inline edits"). Capture phase so Knack's own
+  // hash-link handling never sees the click; a modifier-click keeps the
+  // native page (new tab). Locked cards / read-only panels keep the link.
+  if (!document.documentElement.hasAttribute('data-scw-ws-v2-accedit-bound')) {
+    document.documentElement.setAttribute('data-scw-ws-v2-accedit-bound', '1');
+    document.addEventListener('click', function (e) {
+      var a = e.target && e.target.closest && e.target.closest('a.scw-ws-v2-mh-chip[data-scw-ws-v2-mh-edit]');
+      if (!a) return;
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button === 1) return;
+      var ae = ns.accessoryEdit;
+      var card = a.closest('.scw-ws-v2-card');
+      var locked = (card && card.classList.contains('scw-ws-v2-card--locked')) || !!a.closest('.scw-ws-v2--readonly');
+      var container = a.closest('[id^="scw-ws-v2-"]');
+      var viewKey = container ? container.id.replace(/^scw-ws-v2-/, '') : '';
+      if (!viewKey) {
+        var vn = card && card.querySelector('[data-scw-ws-v2-view]');
+        viewKey = (vn && vn.getAttribute('data-scw-ws-v2-view')) || '';
+      }
+      if (locked || !ae || typeof ae.canOpen !== 'function' || !ae.canOpen(viewKey)) {
+        // No modal here: a '#' href must never navigate (Knack would bounce home).
+        if (a.getAttribute('href') === '#') { e.preventDefault(); e.stopPropagation(); }
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      ae.open(viewKey, [a.getAttribute('data-scw-ws-v2-mh-edit')], { parentId: a.getAttribute('data-scw-ws-v2-mh-eparent') || '' });
+    }, true);
+  }
+
   // Mounting-hardware chip UNLINK — clears the accessory's parent
-  // (field_2464) WITHOUT deleting the record: the accessory detaches from
-  // this parent and becomes a standalone line item. Also repairs the old
+  // (the view's `parent` field: SOW field_2464, survey field_2416) WITHOUT
+  // deleting the record: the accessory detaches from this parent and
+  // becomes a standalone line item. On the SOW pair it also repairs the old
   // parent's forward list (field_2207, derived from the live field_2464
-  // back-pointers) so the denormalized pair doesn't drift server-side.
-  // SOW/MDF are deliberately left untouched on unlink.
+  // back-pointers) so the denormalized pair doesn't drift server-side; an
+  // object with no forward list (the survey, 2026-10-28 "need to be able to
+  // also un-parent") writes nothing on the parent. SOW/MDF/Bid are
+  // deliberately left untouched on unlink.
   if (!document.documentElement.hasAttribute('data-scw-ws-v2-mhunlink-bound')) {
     document.documentElement.setAttribute('data-scw-ws-v2-mhunlink-bound', '1');
     document.addEventListener('click', function (e) {
@@ -856,6 +1005,12 @@
         var unlViewNode = unlCard && unlCard.querySelector('[data-scw-ws-v2-view]');
         viewKey = (unlViewNode && unlViewNode.getAttribute('data-scw-ws-v2-view')) || 'view_3962';
       }
+      // Per-view keys: the child's pointer we clear, and the parent's
+      // forward list we repair — none on an object that maps neither
+      // `children` nor `accessories` (survey).
+      var _uF = (ns.cfg && typeof ns.cfg.fields === 'function' && ns.cfg.fields(viewKey)) || {};
+      var _uParentKey = _uF.parent || 'field_2464';
+      var _uChildKey  = (_uParentKey === 'field_2464') ? 'field_2207' : (_uF.children || _uF.accessories || '');
 
       // Optimistic: patch the local model's back-pointer (chips are
       // back-pointer-sourced, so the chip won't resurrect on rebuilds)
@@ -864,7 +1019,12 @@
         var sv  = Knack.views && Knack.views[viewKey];
         var rec = sv && sv.model && sv.model.data &&
                   sv.model.data.get && sv.model.data.get(accId);
-        if (rec) rec.set({ field_2464_raw: [], field_2464: '' }, { silent: true });
+        if (rec) {
+          var _uSet = {};
+          _uSet[_uParentKey + '_raw'] = [];
+          _uSet[_uParentKey] = '';
+          rec.set(_uSet, { silent: true });
+        }
       } catch (ePatch) { /* best-effort */ }
       var wrap = btn.closest('.scw-ws-v2-mh-chip-wrap');
       if (wrap && wrap.parentNode) wrap.parentNode.removeChild(wrap);
@@ -877,14 +1037,16 @@
         }, 800);
       }
 
+      var _uBody = {};
+      _uBody[_uParentKey] = [];
       SCW.knackAjax({
         url:  SCW.knackRecordUrl(viewKey, accId),
         type: 'PUT',
-        data: JSON.stringify({ field_2464: [] }),
+        data: JSON.stringify(_uBody),
         success: function () {
           // Repair the old parent's forward list: every record still
-          // pointing at it via field_2464, minus the one just unlinked.
-          if (parentId && typeof SCW.knackRecordUrl === 'function') {
+          // pointing at it via the parent key, minus the one just unlinked.
+          if (parentId && _uChildKey && typeof SCW.knackRecordUrl === 'function') {
             var ids = [];
             try {
               var sv2 = Knack.views && Knack.views[viewKey];
@@ -894,15 +1056,17 @@
               for (var i = 0; i < rs.length; i++) {
                 var r = rs[i];
                 if (!r || !r.id || r.id === accId) continue;
-                var raw = r.field_2464_raw;
+                var raw = r[_uParentKey + '_raw'];
                 if (Array.isArray(raw) && raw.length && raw[0] &&
                     raw[0].id === parentId) ids.push(r.id);
               }
             } catch (eScan) { /* swallow */ }
+            var _uFwd = {};
+            _uFwd[_uChildKey] = ids;
             SCW.knackAjax({
               url:  SCW.knackRecordUrl(viewKey, parentId),
               type: 'PUT',
-              data: JSON.stringify({ field_2207: ids }),
+              data: JSON.stringify(_uFwd),
               success: refetchSoon,
               error:   function () { refetchSoon(); }
             });
@@ -969,6 +1133,11 @@
       ns.pendingDeletes = ns.pendingDeletes || {};
       ns.pendingDeletes[chipId] = true;
       markChipDeleting(wrap);
+      // The accessory's bid line comes off its bid too once the delete lands
+      // (bid-orphan-cleanup.js — read before the record leaves the model).
+      if (window.SCW && SCW.bidOrphans && typeof SCW.bidOrphans.afterSowLinesDeleted === 'function') {
+        try { SCW.bidOrphans.afterSowLinesDeleted(v3962ViewKey, [chipId]); } catch (e) { /* best-effort */ }
+      }
 
       if (link) {
         autoConfirmKnackDelete();
@@ -1207,9 +1376,29 @@
         if (!ar || !ar.id || ar.id === rowId) continue;
         var aRaw = ar['field_2464_raw'];
         if (Array.isArray(aRaw) && aRaw[0] && aRaw[0].id === rowId) {
-          accJobs.push({ id: ar.id, remaining: minusCo(ar) });
+          accJobs.push({ id: ar.id, rec: ar, remaining: minusCo(ar) });
         }
       }
+
+      // What the record goes back to. An ordinary adopted item returns to
+      // being a plain line (CO Action cleared). An earlier change order's
+      // REMOVAL line that was added back here (co-adopt.js) goes back as the
+      // removal it was: CO Action = Remove and its quantity negative again
+      // — the add-back wrote it positive, and a cleared action would leave
+      // the earlier change order with a line that is neither.
+      function unlinkBody(r, remaining) {
+        var body = { field_2154: remaining, field_2965: '' };
+        var ca = ns.coAdopt;
+        if (r && remaining.length && ca && typeof ca.isRemovalLine === 'function' &&
+            ca.isRemovalLine(r, viewId)) {
+          body.field_2965 = 'Remove';
+          var q = ca.qtyOf(r);
+          if (q !== null && q !== 0) body.field_1964 = -Math.abs(q);
+        }
+        return body;
+      }
+      var mainBody = unlinkBody(rec, remaining);
+      var wasRemoval = mainBody.field_2965 === 'Remove';
 
       function doUnlink() {
         var pending = 1 + accJobs.length;
@@ -1219,14 +1408,22 @@
             ns.data.refetchAndNotify(viewId);
             setTimeout(function () { ns.data.refetchAndNotify(viewId); }, 1500);
           }
+          // The "Previously Quoted Items" panel lists the same record: put
+          // its row back to "+ Add Item" now and re-read it (co-adopt.js).
+          if (ns.coAdopt && typeof ns.coAdopt.afterUnlink === 'function') {
+            var offIds = [rowId];
+            for (var oi = 0; oi < accJobs.length; oi++) offIds.push(accJobs[oi].id);
+            try { ns.coAdopt.afterUnlink(viewId, offIds, coId); } catch (eU) { /* the re-read catches it */ }
+          }
         }
         // field_2965: '' — clear the CO Action stamp co-adopt.js writes on
         // adoption. The record returns to being a plain base-scope line; a
-        // stale 'Add' would tint it as a CO add on other surfaces.
+        // stale 'Add' would tint it as a CO add on other surfaces. (A
+        // removal line goes back as a removal — unlinkBody.)
         SCW.knackAjax({
           url:  SCW.knackRecordUrl(viewId, rowId),
           type: 'PUT',
-          data: JSON.stringify({ field_2154: remaining, field_2965: '' }),
+          data: JSON.stringify(mainBody),
           success: settle,
           error: function (xhr) {
             console.warn('[scw-ws-v2] CO unlink PUT failed for ' + rowId, xhr && xhr.status);
@@ -1238,7 +1435,7 @@
           SCW.knackAjax({
             url:  SCW.knackRecordUrl(viewId, job.id),
             type: 'PUT',
-            data: JSON.stringify({ field_2154: job.remaining, field_2965: '' }),
+            data: JSON.stringify(unlinkBody(job.rec, job.remaining)),
             success: settle,
             error: function (xhr) {
               console.warn('[scw-ws-v2] CO unlink PUT failed for accessory ' +
@@ -1249,9 +1446,14 @@
         });
       }
 
-      var body = 'Remove this item from the change order? It was adopted from ' +
-        'survey/bid, so it stays on its original scope — only its link to this ' +
-        'CO is removed.' +
+      var body = (wasRemoval
+        ? 'Take this item off the change order? It is the removal line from an ' +
+          'earlier change order, added back here. It goes back to being that ' +
+          'change order’s removal (quantity negative again); the item stays ' +
+          'removed.'
+        : 'Remove this item from the change order? It was adopted from ' +
+          'survey/bid, so it stays on its original scope — only its link to this ' +
+          'CO is removed.') +
         (accJobs.length
           ? ' Its ' + (accJobs.length === 1 ? 'attached accessory comes' :
               accJobs.length + ' attached accessories come') + ' off the CO with it.'
@@ -1405,6 +1607,14 @@
                 ns.data.refetchAndNotify(viewId);
               }
             }, 1500);
+          }
+
+          // Bid lines made from these SOW lines (Bid Source field_2630) are
+          // taken off their bids once the deletes land — when they carry no
+          // labor (bid-orphan-cleanup.js → Make 06.09). Read now, before the
+          // records leave the model.
+          if (window.SCW && SCW.bidOrphans && typeof SCW.bidOrphans.afterSowLinesDeleted === 'function') {
+            try { SCW.bidOrphans.afterSowLinesDeleted(viewId, [rowId].concat(accIds)); } catch (e) { /* best-effort */ }
           }
 
           // 2. Cascade-delete the accessories FIRST, through the bulk
@@ -1615,12 +1825,26 @@
         // requirement is satisfied without a second modal.
         if (fieldKey === (SF.bid || 'field_2415')) {
           var _noteKey = SF.surveyNotes || 'field_2412';
+          var _clearNoteText = '';
           ns.picker.open({
             sourceViewKey: viewKey, putViewKey: viewKey, recordId: recordId,
             fieldKey: fieldKey, label: 'Bid', selectedIds: sel,
             candidates: surveyCandidates(['view_3507'], 'field_2414', fieldKey, 'field_2636'), groupBy: false,
             itemLabel: function (r) { return r.name || r.id; },
-            multi: true, onSaved: surveyRefetch,
+            multi: true,
+            // The item's accessories (REL_parent, config accessoryFollow) take
+            // the same bids, so a bracket never stays on a bid its camera
+            // left; refetch once they have settled.
+            onSaved: function (ids) {
+              var vals = {};
+              vals[fieldKey] = Array.isArray(ids) ? ids : [];
+              var follow = (ns.bulk && typeof ns.bulk.followParent === 'function')
+                ? ns.bulk.followParent(viewKey, recordId, vals,
+                    { fieldKey: _noteKey, text: _clearNoteText })
+                : null;
+              if (follow && typeof follow.then === 'function') follow.then(surveyRefetch, surveyRefetch);
+              else surveyRefetch();
+            },
             // Clearing every bid requires a survey note written in the SAME
             // PUT. The note field is integrated into the picker (shown only
             // when all selections are cleared) and prefilled with the current
@@ -1636,6 +1860,7 @@
               // Suppress survey-bid-validate's knack-cell-update gate so it
               // doesn't re-prompt (and clobber) on the picker's own refresh.
               onClear: function (note) {
+                _clearNoteText = note || '';
                 if (SCW.surveyBidValidate &&
                     typeof SCW.surveyBidValidate.markOwnBidWrite === 'function') {
                   SCW.surveyBidValidate.markOwnBidWrite(recordId, note);
@@ -1654,7 +1879,16 @@
             fieldKey: fieldKey, label: 'MDF / IDF', selectedIds: sel,
             candidates: surveyCandidates(['view_3617'], 'field_1642', fieldKey), groupBy: false,
             itemLabel: function (r) { return r.name || r.id; },
-            multi: false, onSaved: surveyRefetch
+            multi: false,
+            // Accessories move with their parent (config accessoryFollow).
+            onSaved: function (ids) {
+              var vals = {};
+              vals[fieldKey] = Array.isArray(ids) ? ids : [];
+              var follow = (ns.bulk && typeof ns.bulk.followParent === 'function')
+                ? ns.bulk.followParent(viewKey, recordId, vals, null) : null;
+              if (follow && typeof follow.then === 'function') follow.then(surveyRefetch, surveyRefetch);
+              else surveyRefetch();
+            }
           });
           return;
         }
@@ -2249,21 +2483,9 @@
             multi:         false,
             onSaved:       function (ids) {
               if (ns.data && typeof ns.data.notify === 'function') ns.data.notify(viewKey);
-              // The line item's stored product flag (field_2912 — the ⊘
-              // "discontinued" badge) doesn't re-stamp on a product change.
-              // When the NEW product is in the enabled catalog (SCW.productMap
-              // = Status Enabled), flip it to Yes so the badge clears
-              // (product-enabled-flag.js; no-op where it can't confirm).
-              try {
-                if (ns.productEnabledFlag && typeof ns.productEnabledFlag.clearIfEnabled === 'function') {
-                  ns.productEnabledFlag.clearIfEnabled({
-                    viewKey:   viewKey,
-                    recordId:  recordId,
-                    productId: Array.isArray(ids) ? ids[0] : ids,
-                    rec:       current
-                  });
-                }
-              } catch (e) { /* ignore */ }
+              // The ⊘ "discontinued" badge derives from the catalog
+              // (product-catalog.js), so a product change clears or raises it
+              // on this re-render by itself — nothing to re-stamp.
             }
           });
         };
@@ -2309,17 +2531,37 @@
         var _isSowPair    = (_pk === 'field_2464');
         // Forward children-array key(s): the one we PUT, and the set we
         // scan to find old parents. SOW carries TWO denormalized forward
-        // fields (field_2207 + field_1958); install has just field_2852.
+        // fields (field_2207 + field_1958); install maps field_2852 as
+        // both `children` and `accessories`. An object with NO forward
+        // list maps neither — the survey's REL_parent field_2416 (the
+        // child's link is the only truth, 2026-10-28): nothing is written
+        // on the parents there, only the child's own pointer.
         var _childPutKey  = _isSowPair
           ? 'field_2207'
-          : (_pF.children || _pF.accessories || 'field_2852');
+          : (_pF.children || _pF.accessories || '');
         var _childScanKeys = _isSowPair
           ? ['field_2207', 'field_1958']
-          : [_childPutKey];
+          : (_childPutKey ? [_childPutKey] : []);
         var _mdfKey = _pF.mdfIdf || 'field_1946';
         // Accessories inherit the parent's SOW membership on the SOW
         // object only — install line items carry no SOW connection.
         var _sowKey = _isSowPair ? 'field_2154' : null;
+        // What the accessory takes from its NEW parent: the SOW pair mirrors
+        // SOW + MDF/IDF; any other object follows its view config's
+        // accessoryFollow list (survey: Bid + MDF/IDF — the rule bulk.js
+        // followParent applies when the PARENT is edited), else the MDF/IDF.
+        var _vcParent = (ns.cfg && typeof ns.cfg.viewCfg === 'function') ? ns.cfg.viewCfg(viewKey) : null;
+        var _inheritKeys = [];
+        if (_isSowPair) {
+          _inheritKeys = [_sowKey, _mdfKey];
+        } else {
+          var _follow = (_vcParent && Array.isArray(_vcParent.accessoryFollow)) ? _vcParent.accessoryFollow : [];
+          for (var _fi = 0; _fi < _follow.length; _fi++) {
+            var _fk = _pF[_follow[_fi]] || (/^field_\d+$/.test(String(_follow[_fi])) ? _follow[_fi] : '');
+            if (_fk && _inheritKeys.indexOf(_fk) < 0) _inheritKeys.push(_fk);
+          }
+          if (!_inheritKeys.length) _inheritKeys = [_mdfKey];
+        }
         // Parent candidates are EVERY primary line item on the source view —
         // all buckets (cameras, readers, NVRs/switches, enclosures, services,
         // assumptions, …), not just Cam/Reader + Networking/Headend. They're
@@ -2334,6 +2576,10 @@
           if (!r || !r.id || r.id === recordId) continue;
           var ownParentRaw = r[_pk + '_raw'];
           if (Array.isArray(ownParentRaw) && ownParentRaw.length) continue;
+          // A CO Remove line credits an installed item — nothing is parented
+          // under it (2026-10-30; card.js isCoRemoveOnCo).
+          if (ns.card && typeof ns.card.isCoRemoveOnCo === 'function' &&
+              ns.card.isCoRemoveOnCo(r, viewKey)) continue;
           parentCands.push(r);
         }
         // Route writes through v2's source view (view_3962). v1's
@@ -2349,7 +2595,18 @@
           candidates:    parentCands,
           multi:         false,
           // Grouped by MDF/IDF + canonically sorted by the picker default
-          // (see CLAUDE.md "Picker conventions").
+          // (see CLAUDE.md "Picker conventions") — by the view's OWN MDF/IDF
+          // field where it is not the SOW's field_1946 (survey field_2375),
+          // or every candidate would sink to "No MDF / IDF".
+          groupBy: (_mdfKey === 'field_1946') ? undefined : function (r) {
+            var _ga = r && (r.attributes || r);
+            var _graw = _ga && _ga[_mdfKey + '_raw'];
+            if (Array.isArray(_graw) && _graw.length && _graw[0] && _graw[0].id) {
+              var _glbl = String(_graw[0].identifier || '').replace(/<[^>]*>/g, '').trim();
+              return { id: _graw[0].id, label: _glbl || 'MDF / IDF' };
+            }
+            return { id: '__unknown', label: 'No MDF / IDF' };
+          },
           itemLabel: function (r) {
             // SOW: share the same product/drop resolver the card display
             // uses — it strips Knack\'s "<recordId> (<mdfLabel>)"
@@ -2463,29 +2720,24 @@
                 var pAttrs = pRec && (pRec.attributes ||
                   (typeof pRec.toJSON === 'function' ? pRec.toJSON() : null));
                 if (pAttrs) {
-                  var pSowRaw = (_sowKey && Array.isArray(pAttrs[_sowKey + '_raw']))
-                    ? pAttrs[_sowKey + '_raw'] : [];
-                  var pMdfRaw = Array.isArray(pAttrs[_mdfKey + '_raw'])
-                    ? pAttrs[_mdfKey + '_raw'] : [];
-                  var sowIds = [], si;
-                  for (si = 0; si < pSowRaw.length; si++) {
-                    if (pSowRaw[si] && pSowRaw[si].id) sowIds.push(pSowRaw[si].id);
-                  }
-                  var mdfIds = [];
-                  for (si = 0; si < pMdfRaw.length; si++) {
-                    if (pMdfRaw[si] && pMdfRaw[si].id) mdfIds.push(pMdfRaw[si].id);
+                  // _inheritKeys (above): SOW + MDF/IDF on the SOW pair, the
+                  // view's accessoryFollow fields (survey: Bid + MDF/IDF) or
+                  // just the MDF/IDF elsewhere — each copied EXACTLY, blanks
+                  // included.
+                  var _inhSet = {}, _inhBody = {};
+                  for (var _ik = 0; _ik < _inheritKeys.length; _ik++) {
+                    var _ikey = _inheritKeys[_ik];
+                    var _pRaw = Array.isArray(pAttrs[_ikey + '_raw']) ? pAttrs[_ikey + '_raw'] : [];
+                    var _pIds = [];
+                    for (var si = 0; si < _pRaw.length; si++) {
+                      if (_pRaw[si] && _pRaw[si].id) _pIds.push(_pRaw[si].id);
+                    }
+                    _inhSet[_ikey + '_raw'] = _pRaw.slice();
+                    _inhBody[_ikey] = _pIds;
                   }
                   if (srcRec) {
-                    try {
-                      var _inhSet = {};
-                      if (_sowKey) _inhSet[_sowKey + '_raw'] = pSowRaw.slice();
-                      _inhSet[_mdfKey + '_raw'] = pMdfRaw.slice();
-                      srcRec.set(_inhSet, { silent: true });
-                    } catch (eSet) { /* best-effort */ }
+                    try { srcRec.set(_inhSet, { silent: true }); } catch (eSet) { /* best-effort */ }
                   }
-                  var _inhBody = {};
-                  if (_sowKey) _inhBody[_sowKey] = sowIds;
-                  _inhBody[_mdfKey] = mdfIds;
                   pending++;
                   SCW.knackAjax({
                     url:  SCW.knackRecordUrl(viewKey, recordId),
@@ -2585,10 +2837,14 @@
               });
             }
 
-            oldParentCandidates.forEach(function (opid) {
-              if (opid !== newParentId) rewriteParent(opid, 'remove');
-            });
-            if (newParentId) rewriteParent(newParentId, 'add');
+            // No forward list on this object (survey): the child's pointer
+            // the picker already wrote IS the link — nothing to rewrite.
+            if (_childPutKey) {
+              oldParentCandidates.forEach(function (opid) {
+                if (opid !== newParentId) rewriteParent(opid, 'remove');
+              });
+              if (newParentId) rewriteParent(newParentId, 'add');
+            }
 
             // Immediate re-render so the accessory regroups under the
             // new parent based on the field_2464_raw patch above. The
@@ -2617,7 +2873,9 @@
         var _mdfCfg = ns.cfg && typeof ns.cfg.viewCfg === 'function' && ns.cfg.viewCfg(viewKey);
         var _mdfViews = [];
         if (_mdfCfg && _mdfCfg.mdfSourceViewKey) _mdfViews.push(_mdfCfg.mdfSourceViewKey);
-        _mdfViews.push('view_3577', 'view_3822');
+        var _mdfFallback = ['view_3577', 'view_3822'];
+        if (window.SCW.mdfSiteRoute) _mdfFallback = SCW.mdfSiteRoute.views(_mdfFallback);
+        _mdfViews.push.apply(_mdfViews, _mdfFallback);
         var mdfRecords = firstViewRecords(_mdfViews);
         if (!mdfRecords || !mdfRecords.length) {
           // Not a code failure — the project has no MDF/IDF location records

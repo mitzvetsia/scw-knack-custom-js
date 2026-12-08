@@ -294,7 +294,10 @@ Branch `claude/sow-sync-bid-compare-auk1dh`; every push is live at
   last ship date → none shipped yet, and **staleness outranks every other
   headline**. It never says "in transit" or "out": both imply a location
   the OMS never reports. All we know is how many shipments exist and when
-  the last one left; the tracking link is what knows where a parcel is. Drawer: freshness bar + "Re-check shipments", a stale
+  the last one left; the tracking link is what knows where a parcel is. Drawer: freshness bar (the
+  "Re-check shipments" button + its reference box are **OFF since 2026-10-16** — `RESYNC_ENABLED` in
+  shipments-tray.js; the drawer is a read-only mirror refreshed by the OMS sync on its own
+  schedule, and every re-check / resync hint goes with the button), a stale
   banner, counts, then one card per order leading with its ship date. **The
   two things a PM clicks are full-size buttons on the card**: `Track ·
   <carrier> <number>` (the carrier's page; an unrecognised carrier has no
@@ -319,7 +322,10 @@ Branch `claude/sow-sync-bid-compare-auk1dh`; every push is live at
   plainly that delivery is not tracked. **Everything is read-only** — nothing writes a record; a
   "fix" typed in Knack is overwritten by the next reconcile pass.
   `field_2967`-style guessing is avoided entirely: **field keys are
-  discovered from view_4163's own column headers by LABEL** (`fields()`,
+  discovered from the scene's Shipments grid's own column headers by LABEL**
+  (view_4163 on scene_1311; view_4165 on the sub dashboard scene_1353 since
+  2026-10-16, whose `SCENES` entry is `sub: true` — no "Open in ShipEdge"
+  link, no unlinked-queue attribution hint) (`fields()`,
   the trick bom-tray.js uses for SKU), confirmed against the live view
   (field_3281…field_3305). **Two spec fields are NOT on the view** —
   `SHIP_eta` and `OMS_order total` — so no arrival date is implied and

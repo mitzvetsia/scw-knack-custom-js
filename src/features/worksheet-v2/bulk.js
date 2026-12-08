@@ -778,6 +778,8 @@
         '<span class="scw-ws-v2-bulk-duplicate-label">Duplicate</span>' +
       '</button>' +
       '<button type="button" class="scw-ws-v2-bulk-add-acc" disabled>Add accessories</button>' +
+      '<button type="button" class="scw-ws-v2-bulk-edit-acc" disabled ' +
+        'title="Discount / reason on every accessory under the selected items">Edit accessories</button>' +
       '<button type="button" class="scw-ws-v2-bulk-remove-acc" disabled>' +
         '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" ' +
           'stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
@@ -832,6 +834,16 @@
       // compatibility-filter + webhook logic.
       if (ns.toolbar && typeof ns.toolbar.openAddAccessories === 'function') {
         ns.toolbar.openAddAccessories(_sourceViewKey || sourceViewKey);
+      }
+    });
+    // Edit accessories — the accessory edit modal (accessory-edit.js) over
+    // every accessory under the selected cards; shown on views that opted
+    // in (config accessoryEdit — the CO worksheet, 2026-10-30).
+    toolbar.querySelector('.scw-ws-v2-bulk-edit-acc').addEventListener('click', function () {
+      var ids = selList();
+      if (!ids.length) return;
+      if (ns.accessoryEdit && typeof ns.accessoryEdit.openForParents === 'function') {
+        ns.accessoryEdit.openForParents(_sourceViewKey || sourceViewKey, ids);
       }
     });
     toolbar.querySelector('.scw-ws-v2-bulk-clear').addEventListener('click', function () {
@@ -919,6 +931,25 @@
     } catch (e) { return false; }
   }
 
+  /** Every selected row is a CO Remove line (card.js isCoRemoveOnCo — a
+   *  change-order worksheet only). */
+  function selOnlyCoRemoveLines(sourceViewKey) {
+    try {
+      if (!(ns.card && typeof ns.card.isCoRemoveOnCo === 'function')) return false;
+      var ids = selList();
+      if (!ids.length) return false;
+      var recs = (ns.data && typeof ns.data.readRecords === 'function')
+        ? (ns.data.readRecords(sourceViewKey) || []) : [];
+      var byId = Object.create(null);
+      for (var i = 0; i < recs.length; i++) { if (recs[i] && recs[i].id) byId[recs[i].id] = recs[i]; }
+      for (var j = 0; j < ids.length; j++) {
+        var r = byId[ids[j]];
+        if (!r || !ns.card.isCoRemoveOnCo(r, sourceViewKey)) return false;
+      }
+      return true;
+    } catch (e) { return false; }
+  }
+
   /** Config noDelete (install worksheets): nothing is deletable — install
    *  scope changes only via the change-order process. Hides bulk Delete. */
   function viewNoDelete(sourceViewKey) {
@@ -950,7 +981,24 @@
       // display:none and leave the button visible on noAccessories views.
       if (noAcc) addAccBtn.style.setProperty('display', 'none', 'important');
       else       addAccBtn.style.removeProperty('display');
-      addAccBtn.disabled = (n === 0);
+      // A selection of CO Remove lines only takes no new accessories
+      // (toolbar.js drops them from the modal; this says so up front).
+      var onlyRm = n > 0 && selOnlyCoRemoveLines(_sourceViewKey);
+      addAccBtn.disabled = (n === 0) || onlyRm;
+      addAccBtn.title = onlyRm
+        ? 'Remove lines take no new accessories \u2014 flag an installed accessory for removal on the Remove line instead'
+        : '';
+    }
+    var editAccBtn = toolbar.querySelector('.scw-ws-v2-bulk-edit-acc');
+    if (editAccBtn) {
+      var aeOn = !noAcc && !!(ns.accessoryEdit && typeof ns.accessoryEdit.canOpen === 'function' &&
+                              ns.accessoryEdit.canOpen(_sourceViewKey));
+      if (!aeOn) editAccBtn.style.setProperty('display', 'none', 'important');
+      else       editAccBtn.style.removeProperty('display');
+      var accN = 0;
+      if (aeOn && n) { try { accN = ns.accessoryEdit.accessoriesOf(_sourceViewKey, selList()).length; } catch (eAcc) { accN = 0; } }
+      editAccBtn.disabled = !accN;
+      editAccBtn.textContent = accN ? 'Edit accessories (' + accN + ')' : 'Edit accessories';
     }
     var delBtn = toolbar.querySelector('.scw-ws-v2-bulk-delete');
     var delLabel = delBtn.querySelector('.scw-ws-v2-bulk-delete-label');
@@ -1323,6 +1371,92 @@
     return accIds;
   }
 
+  /** Membership fields an accessory always shares with its parent: the SOW
+   *  (field_2154) on every view, plus the view's config accessoryFollow
+   *  (logical names via cfg.fields — the survey worksheet's Bid, field_2415). */
+  function accessoryFollowKeys(sourceViewKey) {
+    var keys = ['field_2154'];
+    try {
+      var vc = ns.cfg && typeof ns.cfg.viewCfg === 'function' && ns.cfg.viewCfg(sourceViewKey);
+      var F = (ns.cfg && typeof ns.cfg.fields === 'function' && ns.cfg.fields(sourceViewKey)) || {};
+      var extra = (vc && vc.accessoryFollow) || [];
+      for (var i = 0; i < extra.length; i++) {
+        var k = F[extra[i]] || extra[i];
+        if (k && keys.indexOf(k) === -1) keys.push(k);
+      }
+    } catch (e) { /* SOW only */ }
+    return keys;
+  }
+
+  /** When a bulk edit touches one of those fields, copy each parent's
+   *  RESULTING value (post replace/add) onto its accessory children (the
+   *  view's child → parent back-pointer) so they are not left behind on the
+   *  old SOW / bid. Overrides any value an accessory got from being selected
+   *  directly — the match invariant wins. Mutates jobsByKey. */
+  function propagateToAccessories(jobsByKey, ids, appliedKeys, sourceViewKey) {
+    var keys = accessoryFollowKeys(sourceViewKey).filter(function (k) {
+      return appliedKeys.indexOf(k) !== -1;
+    });
+    if (!keys.length) return;
+    var accMap = accessoriesByParent(ids, sourceViewKey);
+    ids.forEach(function (rid) {
+      var parentJob = jobsByKey[sourceViewKey + '|' + rid];
+      if (!parentJob) return;
+      keys.forEach(function (key) {
+        if (!(key in parentJob.body)) return;
+        var parentVal = parentJob.body[key];
+        (accMap[rid] || []).forEach(function (accId) {
+          var jk = sourceViewKey + '|' + accId;
+          if (!jobsByKey[jk]) jobsByKey[jk] = { viewKey: sourceViewKey, recordId: accId, body: {} };
+          jobsByKey[jk].body[key] = parentVal;
+        });
+      });
+    });
+  }
+
+  /** The same rule for an edit made OUTSIDE the bulk modal (the survey card's
+   *  per-row Bid picker): PUT the parent's new values onto its accessories
+   *  through the capped retry queue. `values` = { fieldKey: value }; keys off
+   *  the view's follow list are ignored. `clearNote` (optional) = { fieldKey,
+   *  text }: when a value empties the field, each accessory's PUT carries a
+   *  note (its own if it has one, else `text`) — the bid-clear gate's rule,
+   *  as maybePromptClearNote applies it. Resolves to the settled
+   *  { ok, recordId, status } results ([] when there is nothing to carry). */
+  function followParent(sourceViewKey, parentId, values, clearNote) {
+    var keys = accessoryFollowKeys(sourceViewKey);
+    var body = {}, any = false, empties = false;
+    for (var k in values) {
+      if (!Object.prototype.hasOwnProperty.call(values, k) || keys.indexOf(k) === -1) continue;
+      var v = values[k];
+      body[k] = v; any = true;
+      if (Array.isArray(v) ? !v.length : (v == null || v === '')) empties = true;
+    }
+    var accIds = any ? (accessoriesByParent([parentId], sourceViewKey)[parentId] || []) : [];
+    if (!accIds.length) return runQueue([]);
+    var idx = (empties && clearNote && clearNote.fieldKey) ? attrsIndex(sourceViewKey) : null;
+    var jobs = accIds.map(function (accId) {
+      var b = {};
+      for (var bk in body) b[bk] = body[bk];
+      if (idx) {
+        var a = idx[accId] || {};
+        var raw = a[clearNote.fieldKey + '_raw'];
+        var own = (typeof raw === 'string') ? raw : a[clearNote.fieldKey];
+        var ownText = (own != null) ? String(own).replace(/<[^>]*>/g, '').trim() : '';
+        b[clearNote.fieldKey] = ownText ? own : (clearNote.text || '');
+      }
+      return { viewKey: sourceViewKey, recordId: accId, body: b };
+    });
+    return runQueue(jobs).then(function (results) {
+      var failed = results.filter(function (r) { return !r.ok; });
+      if (failed.length) {
+        console.warn('[scw-ws-v2-bulk] ' + failed.length + ' of ' + results.length +
+          ' accessories of ' + parentId + ' did not follow ' + Object.keys(body).join(', '),
+          failed);
+      }
+      return results;
+    });
+  }
+
   /** Map each given parent id → its accessory line-item ids (field_2464
    *  back-mirror), read from the source view\'s model. Like collectAccessoryIds
    *  but keyed per-parent, so each accessory can be matched to ITS parent\'s
@@ -1561,16 +1695,30 @@
       seen[r.id] = true;
       var name = accessoryName(r);
       var key  = name.toLowerCase();
-      if (!groups[key]) { groups[key] = { name: name, ids: [] }; order.push(key); }
+      if (!groups[key]) { groups[key] = { name: name, ids: [], disc: 0 }; order.push(key); }
       groups[key].ids.push(r.id);
+      // Discontinued (2026-11-12 — "can the bulk remove modal also reflect which
+      // items are discontinued?"): the worksheet's own verdict (card.js →
+      // the product catalog), so the modal and the ⊘ on the chips agree.
+      try {
+        if (ns.card && typeof ns.card.isDiscontinued === 'function' &&
+            ns.card.isDiscontinued(r, sourceViewKey)) groups[key].disc++;
+      } catch (e) { /* no verdict → not flagged */ }
     }
     var out = order.map(function (k) { return groups[k]; });
+    // Discontinued types first (they are the ones to take off), then by name.
     out.sort(function (a, b) {
-      return String(a.name).localeCompare(String(b.name), undefined,
-        { numeric: true, sensitivity: 'base' });
+      return ((b.disc ? 1 : 0) - (a.disc ? 1 : 0)) ||
+        String(a.name).localeCompare(String(b.name), undefined,
+          { numeric: true, sensitivity: 'base' });
     });
     return out;
   }
+
+  var DISC_SVG =
+    '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" ' +
+    'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<circle cx="12" cy="12" r="10"></circle><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line></svg>';
 
   /** Bulk REMOVE accessories — lets the user pick WHICH accessory types to
    *  delete across the selected parent rows (grouped by product name, one
@@ -1605,13 +1753,25 @@
       return;
     }
 
+    var discTotal = 0;
     var rowsHtml = groups.map(function (g, idx) {
-      return '<label class="scw-ws-v2-bulk-acc-row">' +
+      discTotal += g.disc || 0;
+      // A type whose lines are only partly discontinued says how many.
+      var discTag = g.disc
+        ? '<span class="scw-ws-v2-bulk-acc-disc" title="Product discontinued — no longer available. Replace before it goes out.">' +
+            DISC_SVG + (g.disc === g.ids.length ? 'Discontinued' : g.disc + ' discontinued') + '</span>'
+        : '';
+      return '<label class="scw-ws-v2-bulk-acc-row' + (g.disc ? ' scw-ws-v2-bulk-acc-row--disc' : '') + '">' +
         '<input type="checkbox" class="scw-ws-v2-bulk-acc-cb" data-acc-idx="' + idx + '">' +
-        '<span class="scw-ws-v2-bulk-acc-name">' + escapeHtml(g.name) + '</span>' +
+        '<span class="scw-ws-v2-bulk-acc-name">' + escapeHtml(g.name) + discTag + '</span>' +
         '<span class="scw-ws-v2-bulk-acc-count">× ' + g.ids.length + '</span>' +
       '</label>';
     }).join('');
+    var discNote = discTotal
+      ? '<div class="scw-ws-v2-bulk-acc-discnote">' + DISC_SVG +
+          '<span>' + discTotal + ' of these accessor' + (discTotal === 1 ? 'y is' : 'ies are') +
+          ' discontinued — listed first.</span></div>'
+      : '';
 
     overlay.innerHTML =
       '<div class="scw-ws-v2-bulk-modal scw-ws-v2-bulk-modal--confirm">' +
@@ -1622,6 +1782,7 @@
             '. The line item' + (parentIds.length === 1 ? '' : 's') +
             ' themselves are kept. This cannot be undone.</div>' +
         '</div>' +
+        discNote +
         '<div class="scw-ws-v2-bulk-acc-list">' + rowsHtml + '</div>' +
         '<div class="scw-ws-v2-bulk-modal-status"></div>' +
         '<div class="scw-ws-v2-bulk-modal-actions">' +
@@ -1694,6 +1855,11 @@
     // Accessories first so the parent\'s connections don\'t go stale
     // mid-cascade.
     var jobs = accIds.concat(parentIds);
+    // Their bid lines come off the bids once the deletes land, when they
+    // carry no labor (bid-orphan-cleanup.js). Read before the records go.
+    if (window.SCW && SCW.bidOrphans && typeof SCW.bidOrphans.afterSowLinesDeleted === 'function') {
+      try { SCW.bidOrphans.afterSowLinesDeleted(sourceViewKey, jobs); } catch (e) { /* best-effort */ }
+    }
     runJobQueue(jobs, function (id) {
       return deleteRecordFE(sourceViewKey, id);
     }, function (done, total) {
@@ -2615,26 +2781,9 @@
         });
       });
 
-      // Accessory SOW must ALWAYS match its parent's SOW. When the bulk edit
-      // touches the SOW field (field_2154), propagate each parent's RESULTING
-      // SOW value down to its accessory children (field_2464 back-mirror) so
-      // they don't get left behind on the old SOW. Uses the parent's final
-      // value (post replace/add), and overrides any value the accessory may
-      // have gotten from being selected directly — the match invariant wins.
-      var SOW_FIELD = 'field_2154';
-      if (appliedKeys.indexOf(SOW_FIELD) !== -1) {
-        var accMap = accessoriesByParent(ids, sourceViewKey);
-        ids.forEach(function (rid) {
-          var parentJob = jobsByKey[sourceViewKey + '|' + rid];
-          if (!parentJob || !(SOW_FIELD in parentJob.body)) return;
-          var parentVal = parentJob.body[SOW_FIELD];
-          (accMap[rid] || []).forEach(function (accId) {
-            var jk = sourceViewKey + '|' + accId;
-            if (!jobsByKey[jk]) jobsByKey[jk] = { viewKey: sourceViewKey, recordId: accId, body: {} };
-            jobsByKey[jk].body[SOW_FIELD] = parentVal;
-          });
-        });
-      }
+      // Accessory SOW (and the view's accessoryFollow fields — the survey's
+      // Bid) must ALWAYS match the parent's.
+      propagateToAccessories(jobsByKey, ids, appliedKeys, sourceViewKey);
 
       // Questionnaire answers: merge the applied common fields into each
       // selected record's JSON blob and ride it in that record's PUT (same
@@ -2788,7 +2937,12 @@
     },
     // FE-only delete primitives — callers must pass the view to DELETE through.
     deleteRecordFE:   deleteRecordFE,
-    queuedDeleteFE:   queuedDeleteFE
+    queuedDeleteFE:   queuedDeleteFE,
+    // Accessories follow their parent's SOW / accessoryFollow fields.
+    followParent:     followParent,
+    _propagateToAccessories: propagateToAccessories,  // tests
+    _openRemoveAccessories:  openRemoveAccessoriesConfirm,  // tests
+    _accessoriesGrouped:     collectAccessoriesGrouped      // tests
   };
 })();
 /*** END WORKSHEET V2 — BULK EDIT *********************************************/

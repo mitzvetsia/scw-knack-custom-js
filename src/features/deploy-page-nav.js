@@ -228,6 +228,9 @@
       '  font-variant-numeric: tabular-nums;',
       '}',
       '.scw-deploy-bars b { font-weight: 700; color: #0f172a; }',
+      '.scw-deploy-tile__qa-waiting { background: none; border: 0; padding: 0; margin: 0; font: inherit;',
+      '  color: #b45309; text-decoration: underline dotted; text-underline-offset: 2px; cursor: pointer; }',
+      '.scw-deploy-tile__qa-waiting:hover { color: #92400e; text-decoration-style: solid; }',
       '.scw-deploy-bar {',
       '  display: flex; height: 6px; border-radius: 999px; overflow: hidden;',
       '  background: #e2e8f0;',
@@ -541,6 +544,49 @@
     return null;
   }
 
+  /** The Change Orders SECTION (accordion wrapper): the one inside the
+   *  strip first, else anywhere on the scene (an older build could leave a
+   *  shell at the Builder position — never the one to act on). */
+  function findCoAcc(scene) {
+    var strip = document.getElementById(STRIP_ID);
+    if (strip) {
+      var accs = strip.querySelectorAll('.scw-ktl-accordion');
+      for (var i = 0; i < accs.length; i++) {
+        if (/^change orders?$/i.test(origTitle(accs[i]))) return accs[i];
+      }
+    }
+    return scene ? findAcc(scene, /^change orders?$/i) : null;
+  }
+  /** Ask the accordion engine for a pass NOW. It otherwise runs 80 ms after
+   *  a Knack render — and with no further render a view moved bare stayed
+   *  bare for the whole visit. */
+  function wrapNow() {
+    try {
+      if (window.SCW && SCW.ktlAccordion && typeof SCW.ktlAccordion.refresh === 'function') SCW.ktlAccordion.refresh();
+    } catch (e) { /* the engine's own pass will catch up */ }
+  }
+  function hasBox(el) {
+    if (!el) return false;
+    if (el.offsetHeight > 0) return true;
+    try { return el.getBoundingClientRect().height > 0; } catch (e) { return false; }
+  }
+  /** Re-resolve a stored target at click time. The "Also on this project"
+   *  rows are built on a pass and clicked later: a Change Orders row that
+   *  captured the strip while its grid was still bare (kind 'co') must open
+   *  the SECTION that exists now — wrapping the grid on the spot when the
+   *  engine has not — never scroll to a container with no height. Seen live
+   *  2026-10-21: the click "jumped down a few lines" onto the worksheet's
+   *  scope strip instead of opening the drawer, until a reload. */
+  function liveTarget(t) {
+    if (!t || t.kind !== 'co') return t;
+    var active = activeScene();
+    var scene = active && active.el;
+    if (t.el && t.el.querySelector(':scope > .kn-view')) wrapNow();
+    var acc = findCoAcc(scene);
+    if (acc) return { label: t.label, count: t.count, el: acc, kind: 'accordion' };
+    return t;
+  }
+
   function moveChangeOrders(scene, cfg) {
     var anchor = document.getElementById(cfg.worksheetMount);
     if (!anchor || !anchor.parentNode) return;
@@ -572,14 +618,33 @@
     // its parent is the accordion body INSIDE the strip; a parentNode check
     // would rip the view back out of its wrapper every heartbeat.
     var grid = findCoGridView(scene);
-    if (grid && !strip.contains(grid)) strip.appendChild(grid);
+    if (grid && !strip.contains(grid)) {
+      // Move the grid WITH its wrapper when the engine already built one
+      // (the Project Notes idiom above). Pulling the bare grid out left an
+      // empty "Change orders" shell behind — a second "Also" row opening an
+      // empty drawer — and a bare grid the engine had to re-adopt.
+      var wrap = grid.closest('.scw-ktl-accordion');
+      strip.appendChild(wrap && !wrap.contains(strip) ? wrap : grid);
+      // A bare grid: wrap it NOW. The "Also on this project" row resolves
+      // its target from the wrapper; waiting for the engine's next render
+      // pass left the row pointing at the hidden strip whenever this grid
+      // was the last view to render (2026-10-21).
+      if (!grid.closest('.scw-ktl-accordion')) wrapNow();
+    }
     // Pre-adoption: the moved grid is a bare .kn-view until ktl-accordion
     // wraps it, so neither the curtain's unclassified rule nor parking
     // reaches it — it painted (CO cards and all) and then vanished into the
     // drawer. Keep it out of sight until it is wrapped and classified
     // (parkSections lifts the class); never longer than the curtain max,
     // so a grid ktl-accordion never wraps still shows.
-    if (grid && !grid.closest('.scw-ktl-accordion') && !grid.classList.contains(PREWRAP_CLS)) {
+    // ONCE per grid element. This pass runs on every 3 s heartbeat, and a
+    // grid ktl-accordion never wraps was re-hidden on each tick and shown
+    // again 2.5 s later by the timer: a strip blinking at a 3 s beat and
+    // the worksheet under it jumping with it (seen live 2026-10-15, "the
+    // page is constantly painting and repainting"). A fresh element (a
+    // scene re-render) earns one more pre-wrap, never a second on the same.
+    if (grid && !grid.closest('.scw-ktl-accordion') && !grid.hasAttribute('data-scw-prewrap')) {
+      grid.setAttribute('data-scw-prewrap', '1');
       grid.classList.add(PREWRAP_CLS);
       setTimeout(function () { grid.classList.remove(PREWRAP_CLS); }, CURTAIN_MAX_MS);
     }
@@ -691,7 +756,7 @@
     // the sub scene — matched by link text either way). The strip can hold
     // TWO accordions, so match by title, not first-in-strip.
     mountProxyCta(
-      findAcc(scene, /^change orders?$/i),
+      findCoAcc(scene),
       findMenuLinkView(scene, /create change order/i),
       'scw-deploy-co-actionbar', 'scw-deploy-co-cta');
     // Project Notes ← "Add Project Note" (view_4133; ops scene only today).
@@ -835,10 +900,13 @@
         warn:  acc.hasAttribute('data-scw-attention')
       });
     }
-    // Pre-adoption fallback: the CO grid moved into the strip but
-    // ktl-accordion hasn't wrapped it yet — keep the section reachable.
+    // Pre-adoption fallback: the CO grid moved into the strip but the
+    // accordion engine hasn't wrapped it yet — keep the section reachable.
+    // Only while NO Change Orders section exists (moveChangeOrders wraps the
+    // moved grid at once; this covers a grid the engine never wraps), so
+    // the list never carries two Change Orders rows.
     var strip = document.getElementById(STRIP_ID);
-    if (strip && strip.querySelector(':scope > .kn-view')) {
+    if (strip && strip.querySelector(':scope > .kn-view') && !findCoAcc(scene)) {
       var rows = strip.querySelectorAll(':scope > .kn-view tbody tr[id]').length;
       out.push({ label: 'Change Orders', count: rows ? String(rows) : '', el: strip, kind: 'co' });
     }
@@ -1024,6 +1092,28 @@
             if (shipBtn) {
               e.stopPropagation();
               if (window.SCW && SCW.shipments && typeof SCW.shipments.open === 'function') SCW.shipments.open();
+              return;
+            }
+            // "N waiting" on the Installation tile: open the group(s) that
+            // hold the photos waiting on SCW QA and highlight their cards.
+            var qaBtn = e.target.closest && e.target.closest('[data-scw-tile-qa-waiting]');
+            if (qaBtn) {
+              e.stopPropagation();
+              revealWaitingPhotos(mdl.target && mdl.target.el);
+              return;
+            }
+            // "N items not yet QA passed": hand the click to the scope strip's
+            // own "QA open" segment, whose handler highlights those cards and
+            // opens the group that holds them.
+            var qaOpenBtn = e.target.closest && e.target.closest('[data-scw-tile-qa-open]');
+            if (qaOpenBtn) {
+              e.stopPropagation();
+              var ws0 = mdl.target && mdl.target.el;
+              var seg = ws0 && ws0.querySelector('.scw-ws-v2-scope [data-scw-ws-v2-scope-qa-open="all"]');
+              if (seg) {
+                if (seg.getAttribute('aria-pressed') === 'true') seg.click();   // re-run, never toggle off
+                seg.click();
+              }
               return;
             }
             if (mdl.target.kind === 'worksheet') scrollToTarget(mdl.target);
@@ -1403,9 +1493,13 @@
   }
 
   function openDrawer(target) {
+    target = liveTarget(target);
     var acc = target && target.el;
     if (!acc || !acc.classList || !acc.classList.contains('scw-ktl-accordion')) {
-      if (target) scrollToTarget(target);
+      // Nothing to host: scroll to it — but only to an element with a box.
+      // A pre-wrap container has none, and scrolling to it lands on
+      // whatever follows it (the worksheet's scope strip, 2026-10-21).
+      if (target && hasBox(target.el)) scrollToTarget(target);
       return;
     }
     var d = ensureDrawer();
@@ -1593,14 +1687,101 @@
   function photoStats(ws) {
     var req = ws.querySelectorAll('.scw-ws-v2-photo-card--required').length;
     var missing = ws.querySelectorAll('.scw-ws-v2-photo-card--required.scw-ws-v2-photo-card--missing').length;
+    var pendingChits = ws.querySelectorAll('.scw-ws-v2-photo-qa-chit.is-pending');
     return {
       required: req,
       missing:  missing,
       inCount:  Math.max(0, req - missing),
-      pending:  ws.querySelectorAll('.scw-ws-v2-photo-qa-chit.is-pending').length,
+      pending:  pendingChits.length,
+      pendingItems: waitingItems(pendingChits),
       failed:   ws.querySelectorAll('.scw-ws-v2-photo-qa-chit.is-fail').length,
-      passed:   ws.querySelectorAll('.scw-ws-v2-photo-qa-chit.is-done, .scw-ws-v2-photo-qa-chit.is-half-pass').length
+      passed:   ws.querySelectorAll('.scw-ws-v2-photo-qa-chit.is-done, .scw-ws-v2-photo-qa-chit.is-half-pass').length,
+      qaOpen:   qaOpenItems(ws)
     };
+  }
+  /** The ITEMS the worksheet's scope strip still counts as open on QA (the
+   *  install record's QA passed flag is not Yes) — a different measure from
+   *  the photos waiting on review above, and the two can disagree: every
+   *  photo reviewed while one item is still open (2026-11-06, "the other
+   *  status tile says all are reviewed"). Read off the strip's own "N QA
+   *  open" segment so the tile and the strip can never say different things. */
+  function qaOpenItems(ws) {
+    var seg = ws.querySelector('.scw-ws-v2-scope [data-scw-ws-v2-scope-qa-open="all"]');
+    if (!seg) return { count: 0, title: '' };
+    var ids = (seg.getAttribute('data-scw-ws-v2-scope-ids') || '').split(',').filter(Boolean);
+    return { count: ids.length, title: seg.getAttribute('title') || '' };
+  }
+  function qaOpenHtml(ps) {
+    var n = ps.qaOpen && ps.qaOpen.count;
+    if (!n) return '';
+    return ' · <button type="button" class="scw-deploy-tile__qa-waiting" data-scw-tile-qa-open="1" title="' +
+      esc(ps.qaOpen.title) + '">' + n + (n === 1 ? ' item' : ' items') + ' not yet QA passed</button>';
+  }
+  /** The line items whose photos are waiting on SCW QA, one entry per card:
+   *  { id, label, where, hidden } — `where` is the MDF/IDF group (or
+   *  "Removed by change order"), `hidden` when the card sits in a closed
+   *  group, which is why "1 waiting" can show with nothing on screen
+   *  (2026-11-06: "we're still showing 1 item to QA but there is no item to
+   *  QA" — the photo was on a card nobody could see). */
+  function waitingItems(chits) {
+    var seen = {}, out = [];
+    for (var i = 0; i < chits.length; i++) {
+      var card = chits[i].closest && chits[i].closest('.scw-ws-v2-card');
+      if (!card) continue;
+      var id = card.getAttribute('data-scw-ws-v2-record') || '';
+      if (!id || seen[id]) continue;
+      seen[id] = 1;
+      var labEl = card.querySelector('.scw-ws-v2-cell--label');
+      var label = labEl ? txt(labEl) : '';
+      var l1 = card.closest('.scw-ws-v2-l1');
+      var l1Lab = l1 && l1.querySelector('.scw-ws-v2-l1-label');
+      var where = l1Lab ? txt(l1Lab.firstChild && l1Lab.firstChild.nodeType === 3 ? l1Lab.firstChild : l1Lab) : '';
+      var removed = card.closest('.scw-ws-v2-removedsec');
+      if (removed) where = 'Removed by change order' + (where ? ' · ' + where : '');
+      var hidden = (l1 && !l1.classList.contains('scw-ws-v2-l1--open')) ||
+                   (removed && !removed.classList.contains('scw-ws-v2-removedsec--open'));
+      out.push({ id: id, label: label || '(no label)', where: where, hidden: !!hidden });
+    }
+    return out;
+  }
+  /** Click on "N waiting": open the group(s) holding those cards, highlight
+   *  them (the scope-tile gesture) and scroll to the first. */
+  function revealWaitingPhotos(ws) {
+    if (!ws) return;
+    var items = waitingItems(ws.querySelectorAll('.scw-ws-v2-photo-qa-chit.is-pending'));
+    var all = ws.querySelectorAll('.scw-ws-v2-card--scope-hl');
+    for (var c = 0; c < all.length; c++) all[c].classList.remove('scw-ws-v2-card--scope-hl');
+    var first = null;
+    for (var i = 0; i < items.length; i++) {
+      var cards = ws.querySelectorAll('.scw-ws-v2-card[data-scw-ws-v2-record="' + items[i].id + '"]');
+      for (var k = 0; k < cards.length; k++) {
+        cards[k].classList.add('scw-ws-v2-card--scope-hl');
+        if (!first) first = cards[k];
+      }
+    }
+    if (!first) return;
+    var summary = window.SCW && SCW.worksheetV2 && SCW.worksheetV2.summary;
+    var opened = !!(summary && typeof summary.revealCard === 'function' && summary.revealCard(first));
+    var go = function () {
+      if (typeof first.scrollIntoView === 'function') {
+        try { first.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { /* ignore */ }
+      }
+    };
+    if (opened) setTimeout(go, 80); else go();
+  }
+  function waitingHtml(ps) {
+    if (!ps.pending) return '0 waiting';
+    var hiddenN = 0, names = [];
+    for (var i = 0; i < ps.pendingItems.length; i++) {
+      var it = ps.pendingItems[i];
+      if (it.hidden) hiddenN++;
+      names.push(it.label + (it.where ? ' (' + it.where + ')' : ''));
+    }
+    var title = (names.length ? 'Waiting on SCW QA: ' + names.join(', ') : 'Photos waiting on SCW QA') +
+      (hiddenN ? ' — ' + hiddenN + ' of these ' + (hiddenN === 1 ? 'sits' : 'sit') + ' in a collapsed group' : '') +
+      '. Click to show ' + (names.length === 1 ? 'it' : 'them') + '.';
+    return '<button type="button" class="scw-deploy-tile__qa-waiting" data-scw-tile-qa-waiting="1" title="' +
+      esc(title) + '">' + ps.pending + ' waiting' + (hiddenN ? ' (hidden)' : '') + '</button>';
   }
   function bannerChip(ws, type) {
     var el = ws.querySelector('.scw-ws-v2-banner [data-scw-ws-v2-warn-chip="' + type + '"] .scw-ws-v2-warn-chip-n');
@@ -1651,7 +1832,7 @@
               '<span style="width:' + pct(ps.failed, ps.inCount) + '%;background:#e11d48"></span>' +
             '</span>' +
             '<span>' + (ps.inCount
-              ? (ps.passed + ps.failed) + ' of ' + ps.inCount + ' reviewed · ' + ps.pending + ' waiting'
+              ? (ps.passed + ps.failed) + ' of ' + ps.inCount + ' reviewed · ' + waitingHtml(ps) + qaOpenHtml(ps)
               : 'Nothing to review yet') + '</span>' +
           '</span>';
       }
@@ -1659,7 +1840,9 @@
       if (missingItems) facts.push(missingItems + ' items missing photos');
       if (disconnected) facts.push(disconnected + ' disconnected');
       model.fact = facts.join(' · ');
-      model.sig = [recs, ps.required, ps.missing, ps.pending, ps.failed, ps.passed, missingItems, disconnected].join(',');
+      model.sig = [recs, ps.required, ps.missing, ps.pending, ps.failed, ps.passed, missingItems, disconnected,
+                   ps.pendingItems.map(function (it) { return it.id + (it.hidden ? '!' : ''); }).join('+'),
+                   'qa:' + (ps.qaOpen ? ps.qaOpen.count : 0)].join(',');
       return model;
     }
 

@@ -228,6 +228,13 @@
       '.scw-co-acc-facts{display:flex;flex-wrap:wrap;gap:0 14px;font:12px/1.5 system-ui,-apple-system,sans-serif;color:#475569;}',
       '.scw-co-acc-fact{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;}',
       '.scw-co-acc-fact:before{content:"";width:5px;height:5px;border-radius:50%;background:#cbd5e1;}',
+      // Acceptance / status drift notice (amber: a warning, not a state)
+      '.scw-co-stage-drift{width:100%;max-width:640px;box-sizing:border-box;padding:12px 16px;',
+      'border-radius:12px;background:#fffbeb;border:1px solid #fde68a;border-left:4px solid #d97706;}',
+      '.scw-co-stage-drift-title{font:700 11px/1.3 system-ui,-apple-system,sans-serif;',
+      'letter-spacing:.06em;text-transform:uppercase;color:#92400e;}',
+      '.scw-co-stage-drift-body{margin-top:5px;font:400 13px/1.5 system-ui,-apple-system,sans-serif;color:#78350f;}',
+      '.scw-co-stage-drift-body b{color:#0f172a;}',
       '.scw-co-nb-note{display:block;margin-top:5px;width:100%;box-sizing:border-box;',
       'border:1px solid #cbd5e1;border-radius:7px;padding:7px 9px;resize:vertical;',
       'font:400 12.5px/1.45 system-ui,-apple-system,sans-serif;color:#1e293b;}',
@@ -750,6 +757,7 @@
 
     // ── actions (ops only — the sub strip renders no buttons) ────────────
     function sendToSub() {
+      if (!guardDocLines('send for pricing')) return;
       // Confirm + optional note in one modal. The note is FOLDED INTO the
       // request document (requestHtml/requestText) that already rides the
       // webhook, so the existing Make scenario forwards it to the sub with
@@ -1201,6 +1209,82 @@
       var a = acceptanceInfo();
       return a && a.noSignature && !a.notBillable ? a : null;
     }
+    // { signed, noSignature, notBillable } when the ACCEPTANCE says this CO
+    // was accepted (e-signed, or approved on one of the no-signature paths)
+    // while the SOW's status is still a pre-accepted stage — 13.06b writes
+    // the status in its LAST module and the signed flag in one of its first,
+    // so a run that dies in between leaves exactly this (2026-10-29). Null
+    // for an Accepted / Declined / Void / unknown status, or when no
+    // accepted acceptance is on the grid. Ops only: the sub scene carries no
+    // acceptance grid.
+    function acceptanceDrift() {
+      if (!IS_OPS) return null;
+      var cur = stageIndex(getStatus());
+      if (cur < 0 || cur >= 4) return null;
+      var rec = readAcceptance();
+      if (!rec) return null;
+      var signed = accYes(rec, ACC.signed);
+      var nb     = accYes(rec, ACC.notBill);
+      var nsig   = accYes(rec, ACC.noSig) || nb;
+      if (!signed && !nsig) return null;
+      return { signed: signed, noSignature: nsig, notBillable: nb };
+    }
+    // The acceptance says accepted, the status says otherwise: say so in
+    // amber instead of the stage's verbs (none of them is right for a CO the
+    // client already signed), and name the fix.
+    function driftNoteHtml(dr) {
+      var what = dr.signed ? 'Signed by the client'
+        : dr.notBillable ? 'Authorized as not billable'
+        : 'Approved without a client signature';
+      return '<div class="scw-co-stage-drift">' +
+        '<div class="scw-co-stage-drift-title">' + esc(what) + ' \u2014 status not updated</div>' +
+        '<div class="scw-co-stage-drift-body">The acceptance on file says this change order was ' +
+          'accepted, but its status still reads <b>' + esc(getStatus() || 'unknown') + '</b>. ' +
+          'Make\u2019s apply scenario (13.06b) did not finish: check its run for this CO, confirm ' +
+          'the install records and the invoice landed, then set the CO status to Accepted.</div>' +
+      '</div>';
+    }
+
+    // ── No deployment on the project (2026-11-29) ───────────────────────
+    // A CO changes the project's deployment records (INSTALL_line items). A
+    // project accepted on Knack 1 and not converted yet has none — the
+    // install-items grid on this page (co-deployment-guard.js, view_4086) is
+    // rendered and empty — and a CO on it has nothing to change: SW1890CO was
+    // sent, issued and signed that way. Ops only; 'unknown' never blocks.
+    function noDeployment() {
+      if (!IS_OPS) return false;
+      var g = window.SCW && SCW.coDeployment;
+      if (!g || typeof g.onPage !== 'function') return false;
+      try { return g.onPage().state === 'none'; } catch (e) { return false; }
+    }
+    function noDeployReason() {
+      var g = window.SCW && SCW.coDeployment;
+      return (g && typeof g.reason === 'function') ? g.reason()
+        : 'This project has no deployment records yet. Convert the project first.';
+    }
+    // `cur` = the stage the CO stands on: before Issue the verbs are replaced;
+    // once issued the notice says what to do before the client signs.
+    function noDeployNoteHtml(cur) {
+      var tail = cur === 3
+        ? ' This change order is already out for signature: convert the project before the ' +
+          'client signs, or reopen the change order.'
+        : cur === 1
+          ? ' Recall it from the sub until the project is converted.'
+          : ' It cannot be sent to the sub, issued or authorized until then.';
+      return '<div class="scw-co-stage-drift" data-scw-co-nodeploy>' +
+        '<div class="scw-co-stage-drift-title">No deployment records on this project</div>' +
+        '<div class="scw-co-stage-drift-body">' + esc(noDeployReason()) + esc(tail) + '</div>' +
+      '</div>';
+    }
+    // The click-side twin of the notice: a verb that moves the CO forward is
+    // refused while the project has no deployment (the notice may not have
+    // been on screen yet when the grid arrived late).
+    function guardDeployment() {
+      if (!noDeployment()) return true;
+      alert('This change order can\u2019t move forward yet.\n\n' + noDeployReason());
+      render();
+      return false;
+    }
 
     // Raw-only record snapshot — the exact rule proposal-pdf-export.js
     // stripNonRawFields applies to the preview page's publish payload:
@@ -1249,6 +1333,7 @@
     }
 
     function authorizeNotBillable() {
+      if (!guardDocLines('authorize', true)) return;
       var old = document.getElementById('scw-co-skip-ovl');
       if (old) old.remove();
       var seed = readHeaderValue('field_2198');   // CO notes — usually already the why
@@ -1409,6 +1494,45 @@
     // Lines with no Sub Bid yet — surfaced in the confirm copy so the sub
     // knows what they're about to hand back (informational, not a block:
     // $0/no-charge lines are legitimate).
+    // ── Empty-document guard (2026-10-12) ─────────────────────────────
+    // Every document this strip sends — the pricing request, the sub's
+    // priced submission, the send-back, the not-billable authorization —
+    // is built from the CO worksheet's records on THIS page (readRecords on
+    // CO_VIEW; license lines never ride the labor docs). A page holding no
+    // line produces the "0 adds, 0 removals · Total $0.00" card, and
+    // SW1943CO shipped exactly that: the sub's Submit Pricing ran while
+    // their worksheet view held no line, although the ops grid showed one.
+    // Refuse instead of sending an empty document, and say why.
+    function countDocLines(includeLicenses) {
+      var wsns = window.SCW && window.SCW.worksheetV2;
+      var recs = (wsns && wsns.data && typeof wsns.data.readRecords === 'function')
+        ? wsns.data.readRecords(CO_VIEW) : [];
+      var n = 0;
+      for (var i = 0; i < recs.length; i++) {
+        var r = recs[i];
+        if (!r || !r.id) continue;
+        if (!includeLicenses && isLicenseLine(r)) continue;
+        n++;
+      }
+      return n;
+    }
+    // `what` names the verb for the message ("submit", "send for pricing").
+    // Returns true when the document would carry at least one line.
+    function guardDocLines(what, includeLicenses) {
+      if (countDocLines(includeLicenses) > 0) return true;
+      var msg = IS_OPS
+        ? 'This change order has no line items on this page, so there is nothing to ' +
+          what + '.\n\nAdd the items first. If the line items exist but are not showing ' +
+          'here, this page\u2019s CO worksheet (' + CO_VIEW + ') is not loading them \u2014 ' +
+          'reload the page, and check the view\u2019s source filter in Builder if it stays empty.'
+        : 'No line items are showing on this change order, so there is nothing to ' + what +
+          '.\n\nIf SCW has added items, they are not reaching your page yet \u2014 reload the ' +
+          'page, and contact SCW if it stays empty. An empty submission would come through ' +
+          'as $0.00.';
+      window.alert(msg);
+      return false;
+    }
+
     function countUnpriced() {
       var wsns = window.SCW && window.SCW.worksheetV2;
       var recs = (wsns && wsns.data && typeof wsns.data.readRecords === 'function')
@@ -1438,6 +1562,7 @@
     // basis), notifies SCW + updates both ClickUp tasks. The optimistic flip
     // relocks this page instantly; the status-view refetch confirms.
     function submitToScw() {
+      if (!guardDocLines('submit')) return;
       var blank = countUnpriced();
       confirmThen('Submit pricing to SCW?',
         'Send your pricing back to SCW for review? Your pricing window ' +
@@ -1477,6 +1602,7 @@
     }
 
     function sendBackToSub() {
+      if (!guardDocLines('send back')) return;
       var note = window.prompt(
         'Note to the subcontractor (what needs revisiting):', '');
       if (note === null) return;   // cancelled
@@ -1591,6 +1717,12 @@
 
     function opsActionsHtml(status, cur, nb) {
       var s = String(status || '').toLowerCase();
+      var dr = acceptanceDrift();
+      if (dr) return driftNoteHtml(dr);
+      // No deployment on the project: Draft / Ops Review lose their verbs;
+      // Sub Pricing and Issued keep the way back (Recall / Reopen).
+      var nd = noDeployment();
+      if (nd && (cur === 0 || cur === 2)) return noDeployNoteHtml(cur);
       if (cur === 0) {
         return '<button type="button" class="scw-co-stage-btn scw-co-stage-btn--primary" ' +
           'data-scw-co-act="send">Send to Sub</button>' +
@@ -1610,7 +1742,8 @@
           esc(waitingCopy()) + '</span>' +
           '<button type="button" class="scw-co-stage-btn scw-co-stage-btn--secondary" ' +
           'data-scw-co-act="recall">Recall from Sub</button>' +
-          '<span class="scw-co-stage-note">Recalling closes the sub’s pricing window and unlocks editing here.</span>';
+          '<span class="scw-co-stage-note">Recalling closes the sub’s pricing window and unlocks editing here.</span>' +
+          (nd ? noDeployNoteHtml(1) : '');
         // Nudge sub — shelved 2026-07-14 (nice-to-have; wire later). The
         // 'nudge' handler + webhook mode:'nudge' contract stay in place:
         // + '<button type="button" class="scw-co-stage-btn scw-co-stage-btn--secondary" '
@@ -1649,7 +1782,8 @@
         // proposal + a NEW e-sign agreement).
         return '<span class="scw-co-stage-note">' + copy + '</span>' +
           '<button type="button" class="scw-co-stage-btn scw-co-stage-btn--secondary" ' +
-          'data-scw-co-act="reopen">Reopen for Changes</button>';
+          'data-scw-co-act="reopen">Reopen for Changes</button>' +
+          (nd ? noDeployNoteHtml(3) : '');
       }
       if (cur === 4) {
         var nsig = noSignature();
@@ -1718,6 +1852,10 @@
             if (act === 'sub-submit') submitToScw();
             return;
           }
+          // Forward verbs need a deployment to change (the ways back —
+          // recall, send back, reopen — are never refused).
+          if ((act === 'send' || act === 'skip' || act === 'preview-issue' ||
+               act === 'nb-authorize') && !guardDeployment()) return;
           if (act === 'send')          sendToSub();
           if (act === 'skip')          skipSubPricing();
           if (act === 'nudge')         nudgeSub();
@@ -1788,17 +1926,22 @@
       var pill = form.querySelector('.scw-co-hdr-pill');
       var tag = form.querySelector('.scw-co-hdr-nb');
       var ns = !nb && noSignature();
-      if (!nb && !ns) { if (tag) tag.remove(); return; }
+      var dr = !nb && !ns && acceptanceDrift();
+      if (!nb && !ns && !dr) { if (tag) tag.remove(); return; }
       if (!pill) return;
       if (!tag) {
         tag = document.createElement('span');
         pill.parentNode.insertBefore(tag, pill.nextSibling);
       }
-      tag.className = 'scw-co-hdr-nb' + (ns ? ' scw-co-hdr-nb--nosig' : '');
-      tag.textContent = nb ? 'Not billable' : 'No signature';
+      tag.className = 'scw-co-hdr-nb' + ((ns || dr) ? ' scw-co-hdr-nb--nosig' : '');
+      tag.textContent = nb ? 'Not billable' : ns ? 'No signature'
+        : (dr.signed ? 'Signed \u00b7 status not updated' : 'Approved \u00b7 status not updated');
       tag.title = nb
         ? (nb.reason || 'Authorized without billing the client') + (nb.by ? ' — ' + nb.by : '')
-        : 'Approved and billed on client approval, no e-signature' + (ns.reason ? ' — ' + ns.reason : '');
+        : ns
+          ? 'Approved and billed on client approval, no e-signature' + (ns.reason ? ' — ' + ns.reason : '')
+          : 'The acceptance on file is accepted, but the CO status was never updated \u2014 ' +
+            'the apply scenario (13.06b) did not finish.';
       if (pill.nextSibling !== tag) pill.parentNode.insertBefore(tag, pill.nextSibling);
     }
 
@@ -1844,6 +1987,11 @@
       if (STATUS_VIEW) SCW.onViewRender(STATUS_VIEW, soon, EVENT_NS);
       if (DEP.PUBLISHED_VIEW) SCW.onViewRender(DEP.PUBLISHED_VIEW, soon, EVENT_NS);
       if (IS_OPS && ACC.view) SCW.onViewRender(ACC.view, soon, EVENT_NS);
+      // The install-items grid decides the no-deployment notice; it can
+      // render after the header form.
+      if (IS_OPS && SCW.coDeployment && SCW.coDeployment.CONFIG) {
+        SCW.onViewRender(SCW.coDeployment.CONFIG.installView, soon, EVENT_NS);
+      }
     }
     // The published-proposals source grid is data-only — keep it out of
     // sight (display:none keeps the DOM + model readable).
@@ -1876,9 +2024,18 @@
     window.SCW = window.SCW || {};
     SCW[IS_OPS ? 'coStage' : 'coStageSub'] = {
       getStatus: getStatus, getSnapshot: getSnapshot, refresh: render,
+      // The empty-document guard (tests / tooling): lines the docs would
+      // carry, and the refuse-with-a-message check the senders run.
+      countDocLines: countDocLines, guardDocLines: guardDocLines,
       // { notBillable, noSignature, signed, reason, by, at } or null — the
       // Acceptance read (co-value.js zeroes the client column on it).
-      getAcceptance: acceptanceInfo
+      getAcceptance: acceptanceInfo,
+      // { signed, noSignature, notBillable } or null — accepted on the
+      // acceptance, not yet Accepted on the SOW (ops only).
+      getAcceptanceDrift: acceptanceDrift,
+      // true when the project has no deployment records (ops only) — the
+      // forward verbs are replaced by the notice.
+      hasNoDeployment: noDeployment
     };
   }
 

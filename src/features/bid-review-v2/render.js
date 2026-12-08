@@ -38,6 +38,13 @@
     try { var s = JSON.stringify(obj); return s.length.toString(36) + '.' + hashStr(s); }
     catch (e) { return 'x' + Math.random().toString(36).slice(2); }   // unparseable → always rebuild
   }
+  function nextStepSig(sowId) {
+    try {
+      var v1 = window.SCW && window.SCW.bidReview;
+      if (v1 && typeof v1.nextStepRowSignature === 'function') return v1.nextStepRowSignature(sowId) || '';
+    } catch (e) { /* fall through */ }
+    return '';
+  }
   function indexExistingSections(body) {
     var map = Object.create(null);
     var nodes = body.querySelectorAll('.scw-bid-review-v2__sow[data-sow-id]');
@@ -48,6 +55,27 @@
     return map;
   }
 
+  // The tabs' "one SOW at a time" rule (header.js) hides every section
+  // without this class. A fresh section gets it at BUILD time when the tabs
+  // already know the active SOW, so no layout between the swap and
+  // header.afterRender ever sees the grid fully hidden.
+  var ACTIVE_CLS = 'scw-bid-review-v2__sow--active';
+
+  // Replace body's children with `nodes`, in order, in ONE pass with no
+  // layout read in between — the browser only clamps the scroll at a layout,
+  // and none can run inside a synchronous remove-then-append. Returns false
+  // (and touches nothing) when body already holds exactly these nodes in
+  // this order — a fully reused render leaves the DOM alone.
+  function swapChildren(body, nodes) {
+    var kids = body.children;
+    var same = kids.length === nodes.length;
+    for (var i = 0; same && i < nodes.length; i++) if (kids[i] !== nodes[i]) same = false;
+    if (same) return false;
+    while (body.firstChild) body.removeChild(body.firstChild);
+    for (var j = 0; j < nodes.length; j++) body.appendChild(nodes[j]);
+    return true;
+  }
+
   function hasFocusInPanel(container) {
     var a = document.activeElement;
     if (!a || !container || !a.hasAttribute) return false;
@@ -56,8 +84,13 @@
     // (data-scw-ws-v2-field) inside an expanded row's SOW editor. Without the
     // ws-v2 check, editing a SOW field + tabbing fired a refetch that rebuilt
     // the grid and tore down the panel mid-edit, dropping the in-progress edit.
+    // …or the sub-bid diff panel's reviewer note (data-scw-sbd-note), which
+    // lives inside the SOW section: rebuilding the section while it is
+    // focused replaced the textarea with no blur, so the keystrokes after
+    // that went nowhere and the note "didn't save" (2026-10-20).
     if (!a.hasAttribute('data-scw-br-v2-field') &&
-        !a.hasAttribute('data-scw-ws-v2-field')) return false;
+        !a.hasAttribute('data-scw-ws-v2-field') &&
+        !a.hasAttribute('data-scw-sbd-note')) return false;
     return container.contains(a);
   }
 
@@ -80,6 +113,8 @@
     // SOW items live on the second source view (view_3921). They feed
     // the SOW column on the left side of the comparison grid.
     var sowItems = (snapshot && sourceKeys[1] && snapshot[sourceKeys[1]]) || [];
+    // header.js reads these for the tabs' counts + the scope summary.
+    ns.lastSowItems = sowItems;
     // Bid package records (view_3573) carry status / friendly name / PDF.
     var bidPackages = (snapshot && sourceKeys[2] && snapshot[sourceKeys[2]]) || [];
     if (!ns.transform || typeof ns.transform.buildState !== 'function') {
@@ -104,6 +139,9 @@
                      ns.data.truncationRepairPending());
     container.classList.toggle('scw-bid-review-v2--partial', partial);
     var state = ns.transform.buildState(bidRecords, sowItems, bidPackages);
+    // The state on screen — v1's copy-to-SOW poll reads it to tell when a
+    // sync has landed (bid-review/init.js copySyncRemaining).
+    ns.lastState = state;
 
     // Publish the freshly-built comparison state so co-located consumers
     // (sub-bid-diff, which injects a per-SOW diff into these same sections)
@@ -136,6 +174,9 @@
     if (state.isEmpty) {
       body.innerHTML = '<div class="scw-bid-review-v2-empty">' +
         'No bid records loaded yet.</div>';
+      if (ns.header && typeof ns.header.afterRender === 'function') {
+        try { ns.header.afterRender(body); } catch (eh) { /* fail soft */ }
+      }
       return;
     }
 
@@ -170,33 +211,94 @@
         '|' + pendingSig);
     } catch (e) { globalAuxSig = 'aux'; }
 
+    // ── Scroll-clamp guard (2026-10-21) ────────────────────────────────────
+    // Every re-render of a hidden source grid used to send this page to the
+    // top: not a scroll call (scroll-spy traced none, with every scroll API
+    // and the scrollTop setter patched) but the BROWSER'S CLAMP. The old
+    // swap moved reused sections into a fragment one by one (that detaches
+    // them from the page) and inserted fresh sections without the tabs'
+    // --active class (display:none under .scw-bid-review-v2--tabs until
+    // header.afterRender ran at the very end). Any layout flush inside
+    // either window — reopenExpandedRows' offsetParent probe, the diary's
+    // pageYOffset read — laid the page out ~1260px tall (hero + tabs), and
+    // Chrome clamped scrollY to that short page (y=261 on a 1000px viewport,
+    // twenty times in one capture); the grid came back, the scroll did not.
+    // Three measures, all synchronous with the rebuild:
+    //   1. floor the document's height for the rebuild (body min-height =
+    //      the pre-rebuild scrollHeight, _v2-scroll-anchor.js), so a short
+    //      intermediate layout can never clamp the scroll;
+    //   2. build fresh sections WITH the active class when the tabs know it;
+    //   3. swap the children in one pass with no layout read in between,
+    //      and not at all when the sections are unchanged.
+    var floored = 0;
+    if (window.SCW && SCW.v2ScrollAnchor && typeof SCW.v2ScrollAnchor.floor === 'function') {
+      try { floored = SCW.v2ScrollAnchor.floor() || 0; } catch (eFl) { floored = 0; }
+    }
+    var activeId = '';
+    if (ns.header && typeof ns.header.activeSowId === 'function') {
+      try { activeId = ns.header.activeSowId() || ''; } catch (eAct) { activeId = ''; }
+    }
+
     var existing = indexExistingSections(body);
-    var frag = document.createDocumentFragment();
+    var nodes = [];
     var reused = 0;
     for (var i = 0; i < state.sowGrids.length; i++) {
       var grid = state.sowGrids[i];
       try {
-        var sig = sigOf(grid) + '|' + globalAuxSig;
         var sid = grid && grid.sowId;
+        // The SOW header's survey costs / margin / margin-low buttons are read
+        // off the next-step grid's row (view_3918), not off `grid` — so that
+        // row is part of the signature, or a Survey Costs save (whose refetch
+        // re-renders view_3918 → v1 asks us to repaint) reused the stale header
+        // and the margin only caught up on a page refresh (2026-10-16).
+        var sig = sigOf(grid) + '|' + globalAuxSig + '|' + nextStepSig(sid);
         var ex  = sid && existing[sid];
         if (ex && ex.getAttribute('data-scw-sig') === sig) {
           // Unchanged section — reuse its DOM node verbatim (keeps expanded
-          // rows, group-collapse state, focus-safe). Moving it into frag
-          // detaches it from body before the innerHTML wipe below.
+          // rows, group-collapse state, focus-safe). It stays ATTACHED until
+          // the swap below.
           delete existing[sid];
-          frag.appendChild(ex);
+          nodes.push(ex);
           reused++;
         } else {
           var node = ns.card.buildSowSection(grid);
-          if (node && node.setAttribute) node.setAttribute('data-scw-sig', sig);
-          frag.appendChild(node);
+          if (node && node.setAttribute) {
+            node.setAttribute('data-scw-sig', sig);
+            if (activeId && sid === activeId && node.classList) node.classList.add(ACTIVE_CLS);
+          }
+          if (node) nodes.push(node);
         }
       } catch (e) {
         console.warn('[scw-br-v2] buildSowSection threw', grid && grid.sowId, e);
       }
     }
-    body.innerHTML = '';
-    body.appendChild(frag);
+    var swapped = swapChildren(body, nodes);
+    // Rebuild diary (localStorage.scwScrollSpy = '1'): how much of the grid
+    // this render actually rebuilt and what asked for it — read it next to
+    // data.js's per-view render lines when the page repaints on its own.
+    // After the swap on purpose: its pageYOffset read is a layout flush.
+    try {
+      if (window.localStorage && localStorage.scwScrollSpy === '1') {
+        var _from = String((new Error()).stack || '').split('\n').slice(2, 6).join(' « ').replace(/\s+/g, ' ');
+        console.warn('[scw-br-v2] REBUILD — ' + reused + ' section(s) reused, ' +
+          (state.sowGrids.length - reused) + ' rebuilt — trigger: ' +
+          (ns._lastRenderTrigger || 'notify()') + ' — y=' + Math.round(window.pageYOffset || 0) +
+          ' — floor ' + (floored ? floored + 'px' : 'off (at top)') +
+          (swapped ? ' — sections swapped' : ' — DOM untouched (same sections)') +
+          ' — from: ' + _from);
+      }
+    } catch (eSpy) { /* diagnostics only */ }
+    ns._lastRenderTrigger = '';
+
+    // Discontinued-products bar under each section's status line (warnings.js,
+    // 2026-10-13) — refreshed on reused sections too, since the catalog may
+    // have landed after they were built.
+    if (ns.warnings && typeof ns.warnings.mountDiscontinuedBar === 'function') {
+      var secs = body.querySelectorAll('.scw-bid-review-v2__sow');
+      for (var di = 0; di < secs.length; di++) {
+        try { ns.warnings.mountDiscontinuedBar(secs[di], sowItems); } catch (ed) { /* fail soft */ }
+      }
+    }
 
     // Re-apply persisted MDF/IDF group + subgroup collapse state — the
     // rebuild just reset every group to its default, which re-opened
@@ -223,6 +325,13 @@
     if (ns.search) {
       if (typeof ns.search.mount === 'function') ns.search.mount();
       if (typeof ns.search.apply === 'function') ns.search.apply();
+    }
+
+    // Header rework (header.js): SOW tabs, status line, column cards —
+    // decorates the freshly built sections, keeps reused ones as they are.
+    if (ns.header && typeof ns.header.afterRender === 'function') {
+      try { ns.header.afterRender(body); }
+      catch (eh) { console.warn('[scw-br-v2] header.afterRender threw', eh); }
     }
   }
 

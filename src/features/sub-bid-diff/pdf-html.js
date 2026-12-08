@@ -70,12 +70,27 @@
         if (!byBucket[bkey]) { byBucket[bkey] = { label: row.proposalBucket || '', items: [] }; buckets.push(byBucket[bkey]); }
         var labor = Number(cell.labor) || 0;
         total += labor;
+        var itemLabel = row.displayLabel || cell.productName || row.productName || '(line item)';
         byBucket[bkey].items.push({
-          label: row.displayLabel || cell.productName || row.productName || '(line item)',
+          label: itemLabel,
           qty:   cell.qty != null ? cell.qty : '',
           labor: labor,
           desc:  cell.laborDesc || ''
         });
+        // A 2nd (3rd, …) bid line on the same SOW item is a line of this bid
+        // too — list it and count it, as the column total does.
+        for (var di = 0; cell.dupes && di < cell.dupes.length; di++) {
+          var dp = cell.dupes[di];
+          if (!dp) continue;
+          var dl = Number(dp.labor) || 0;
+          total += dl;
+          byBucket[bkey].items.push({
+            label: itemLabel + ' (2nd bid item)',
+            qty:   dp.qty != null ? dp.qty : '',
+            labor: dl,
+            desc:  dp.laborDesc || ''
+          });
+        }
       }
       if (any) l1s.push({ label: grp.label || '', buckets: buckets, total: total });
     }
@@ -172,7 +187,7 @@
     }
     h.push('<div style="margin:0 0 12px;">' +
       stat(c.added || 0, 'Not bid') +
-      stat(c.orphan || 0, 'Bid only') +
+      stat(c.orphan || 0, 'Not on this SOW') +
       stat(c.material || 0, 'Labor change') +
       stat(c.spec || 0, 'Spec change') +
       '<span style="display:inline-block;white-space:nowrap;">' +
@@ -230,8 +245,9 @@
    *  blob's structured data (counts / exceptions / laborDelta) survives any
    *  read-path mangling because it's plain text — unlike the embedded
    *  bidHtml/diffHtml fragments, which lose their tags when the blob is
-   *  recovered from the rendered DOM. Per-exception notes aren't stored on
-   *  the blob; the coverage-tier ones are derivable. */
+   *  recovered from the rendered DOM. Per-exception notes are stored on the
+   *  blob since 2026-10-16 ("on 1684" / "on no SOW"); older blobs derive
+   *  the coverage-tier ones. */
   function renderDiffFromSnapshot(snap) {
     if (!snap || !snap.basisBidId) return '';
     var res = {
@@ -243,8 +259,9 @@
           tier: e.tier, label: e.label, product: e.product,
           fields: e.fields || [], sowFee: e.sowFee, bidLabor: e.bidLabor,
           delta: e.delta,
-          note: e.tier === 'added' ? 'not on basis bid'
-              : (e.tier === 'orphan' ? 'not on this SOW' : '')
+          note: (e.note != null && e.note !== '') ? e.note
+              : (e.tier === 'added' ? 'not on basis bid'
+              : (e.tier === 'orphan' ? 'on no SOW' : ''))
         };
       })
     };
