@@ -3188,6 +3188,20 @@ leaves Notes alone); the 428 bids were cleared through a temporary read scenario
 `{"field_2417": ""}`; an Update a Record module drops a blank value instead of sending it). PDFs already made keep
 the line until the bid is resubmitted.
 
+## 06.02 accessory pass stopped on a default the SOW lacks (patched live 2026-12-08)
+
+Micah: "looks like I got an error on sync bid to SOW" (K-Bin Plant B 60252821025, bid 536 → SOW 2185, run
+`2cad738f…`, 2026-12-07). The main sync landed (≈312 updates, 3 creates, 20 removals); the accessory pass (route 2 of
+router [69]) then took a sub-added accessory that is one of its parent product's defaults (Electrical Box Mount
+EMB26IDV under camera RA-I-065), [157] searched the SOW for a line under the parent with that product, found none (the
+camera carried only its Wall Mount, already matched), and with no "found one" check [158] ran blank and [159] died on an
+empty record id ("Validation failed for 1 parameter(s)"). Every later accessory on that bid was never reached (a
+Ubiquiti surge kit under a NanoBeam at IDF 06). [158] now carries the filter `157.id exists`, so a default the SOW lacks
+is skipped and left unlinked, as the pass was designed. Micah: "ra-i-065 should have both", so the box mount was added
+under RA-I-065 on SOW 2185 through the add-accessory hook (02.03); a re-run of "Update SOW to match this bid" links it
+and the surge kit. Still open: whether a default the SOW lacks should be CREATED instead of skipped (the pass
+cannot tell "removed on purpose" from "never added").
+
 ## Quote expiration extensions: the AE (or Ops) asks the basis bid's sub directly (bundle 2026-11-05) — `src/features/quote-extension.js`
 
 ClickUp 86ba5wg3f (design locked 2026-10-23; CU rules, the discontinued gate and the Ops surfaces decided 2026-11-05).
