@@ -3157,6 +3157,18 @@ off PENDING** (module 411 writes no status), so a request that produced a survey
 request and running Mark Ready again creates a SECOND survey; check the 04.04 run history first. Test:
 `tests/misc/test-ops-stepper-survey-send.js`.
 
+## Deleting the SOW a pending survey request names strands the request (2026-12-08)
+
+Los Angeles Theatre Center 68715772796 (Andrew Langdon, Slack: "I havent seen this 'REL_scope' before"). 01.01 made one
+empty SOW per floor plus SW2222 (the equipment); Andrew requested the survey from SW2228 "LATC - 5th Floor" (request #2738,
+`field_2329` = SW2228; 04.01a set SW2228's `field_2706` Yes). Ops deleted the empty floor SOWs on 12/08 14:09 UTC, SW2228
+among them, so Knack emptied the request's `field_2329`; Mark Ready on SW2222 (17:38 UTC) then found no linked PENDING row and
+sent nothing (no 04.04 run). The sales card's "Will not send when Ops validates" was right. Fixed by hand: `field_2329` =
+SW2222, then the send hook posted `{ surveyRequestId, branchIds: [SVS 6532a3a5…], sowId }` (SVS = the project's tech group
+`field_673`); 04.04 created SR486 / bid 544 (42 survey items). Repair recipe for the next one: link the request, then post the
+send yourself (Mark Ready is already completed, so the stepper will not offer it again). Not built: the SOW delete window
+(`sow-delete-confirm.js`) could name a PENDING request linked to the SOW and offer to move it to another SOW on the project.
+
 ## A survey sent twice leaves an empty bid the reconcile page defaults to (2026-11-30, diagnosed, NOT fixed)
 
 ClickUp 86bd40um2 (Town of Summerfield, SOW 2133 — Lee: "several items that don't have a sub bid"; the sub: "pricing is all
