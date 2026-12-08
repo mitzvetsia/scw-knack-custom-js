@@ -3059,6 +3059,18 @@ Delete on view_3325, the "Scopes of Work" grid on BUILD SOW (Projects → Projec
   Proposals" (view_3885, BUILD SOW). The 0-unique "Delete SW-x" on the sales SOW page's other-SOWs grid (view_3869) has
   its own window (`import-unique-items-btn.js`).
 - Test: `tests/misc/test-sow-delete-confirm.js`.
+- **Pending survey requests (2026-12-08)**: the window also reads the PENDING survey requests whose REL_scope of work
+  (`field_2329`) is this SOW, off view_4141, the "SOW_OPS_site survey requests" grid on proposal preview (Projects → Project
+  Dashboard → BUILD SOW → Preview Proposal), by that page's address
+  (`/v1/scenes/scene_1096/views/view_4141/records?…&proposal_id=<sowId>`, the cross-page read proven on view_4166). A request
+  found is named (date, who), and a "Move it to" list offers the project's other SOWs off the grid's own rows (change orders
+  left out; "Leave it unlinked" last). The button then reads "Move the request & delete SOW n": each request gets a PUT of
+  `field_2329` = [target] through view_4141 (inline-editable there; 0 / 408 / 429 / 5xx retried), counted only when the reply
+  names the target, and the SOW is deleted only after every move landed; a failed move deletes nothing and says why. A
+  request makes the "I understand" tick required. The delete stays off while the read is out (8 s cap); a failed read
+  warns and does not block. NOT verified live (the read and the PUT under a Projects login). A request moved to a SOW
+  already marked ready will not be offered by Mark Ready there: send it the way the LATC repair did. Test:
+  `tests/misc/test-sow-delete-pending-request.js`.
 
 ## Scene veil (load gating) — `src/features/scene-veil.js`
 
@@ -3166,8 +3178,8 @@ among them, so Knack emptied the request's `field_2329`; Mark Ready on SW2222 (1
 sent nothing (no 04.04 run). The sales card's "Will not send when Ops validates" was right. Fixed by hand: `field_2329` =
 SW2222, then the send hook posted `{ surveyRequestId, branchIds: [SVS 6532a3a5…], sowId }` (SVS = the project's tech group
 `field_673`); 04.04 created SR486 / bid 544 (42 survey items). Repair recipe for the next one: link the request, then post the
-send yourself (Mark Ready is already completed, so the stepper will not offer it again). Not built: the SOW delete window
-(`sow-delete-confirm.js`) could name a PENDING request linked to the SOW and offer to move it to another SOW on the project.
+send yourself (Mark Ready is already completed, so the stepper will not offer it again). The SOW delete window now names such a
+request and moves it first (see "Deleting a SOW asks first", the pending survey request note).
 
 ## A survey sent twice leaves an empty bid the reconcile page defaults to (2026-11-30, diagnosed, NOT fixed)
 
