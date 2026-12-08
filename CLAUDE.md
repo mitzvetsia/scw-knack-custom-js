@@ -3199,8 +3199,13 @@ empty record id ("Validation failed for 1 parameter(s)"). Every later accessory 
 Ubiquiti surge kit under a NanoBeam at IDF 06). [158] now carries the filter `157.id exists`, so a default the SOW lacks
 is skipped and left unlinked, as the pass was designed. Micah: "ra-i-065 should have both", so the box mount was added
 under RA-I-065 on SOW 2185 through the add-accessory hook (02.03); a re-run of "Update SOW to match this bid" links it
-and the surge kit. Still open: whether a default the SOW lacks should be CREATED instead of skipped (the pass
-cannot tell "removed on purpose" from "never added").
+and the surge kit. **Same day — "for default accessories? during a sync? yeah, add 'em"**: a default the SOW lacks is
+now CREATED under its parent like an extra. Router [156] has two routes: route 0 [157] → [158] (filter `157.id exists`)
+→ [159] → [160] → [161] links a default already on the SOW; route 1 [169] searches the SOW for a line under the parent
+with the accessory's product, then [162] (filter: an extra, OR a default [169] did not find) → [163] → [164] → [165] →
+[166] → [167] creates the SOW line under the parent's, links the survey item, adds it to the parent's `field_2207` and
+moves the photos. Consequence: a default someone REMOVED from the SOW comes back on the next sync while its bid line is on
+the bid (take it off the bid too). Not run live yet.
 
 ## Quote expiration extensions: the AE (or Ops) asks the basis bid's sub directly (bundle 2026-11-05) — `src/features/quote-extension.js`
 
