@@ -54,7 +54,12 @@
     'view_4112', 'view_4114', 'view_4116', 'view_4118',
     // proposal-grid-v2 flat data view (duplicate of view_3341, no
     // groupings) — v2 renders the whole grid off this model.
-    'view_4140'
+    'view_4140',
+    // build-SOW MDF/IDF locations grid — the add-item modal's and the
+    // worksheet MDF picker's ONLY candidate source (read off the model).
+    // At Knack's default page size a project with many IDFs (FMM
+    // Statesider, 2026-12-08) lost its HEADEND from both pickers.
+    'view_3577'
   ];
   const LIMIT_VALUE = '1000';
   const LIMIT_NUM = 1000;
@@ -91,7 +96,12 @@
     // Sub portal Manage Change Order views (see VIEW_IDS above)
     'view_4112', 'view_4114', 'view_4116', 'view_4118',
     // proposal-grid-v2 flat data view (see VIEW_IDS above)
-    'view_4140'
+    'view_4140',
+    // build-SOW MDF/IDF locations grid — the add-item modal's and the
+    // worksheet MDF picker's ONLY candidate source (read off the model).
+    // At Knack's default page size a project with many IDFs (FMM
+    // Statesider, 2026-12-08) lost its HEADEND from both pickers.
+    'view_3577'
   ];
 
   (function injectHidePaginationCss() {
