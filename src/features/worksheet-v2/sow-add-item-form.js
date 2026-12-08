@@ -380,6 +380,27 @@
       var label = stripHtml(a[lf + '_raw'] != null ? a[lf + '_raw'] : a[lf]);
       out.push({ id: a.id, name: label || a.id });
     }
+    // Also offer every location this worksheet's line items already sit in.
+    // The locations grid lists only locations connected to THIS project
+    // (field_1648, single connection), but a location can be shared across
+    // projects — FMM Statesider (2026-12-08): the access-control project's
+    // MDF was merged into the cameras project's HEADEND, so its line items
+    // point at a location the grid never lists, and the HEADEND vanished
+    // from the picker though the worksheet groups under it.
+    var seen = {};
+    for (var s = 0; s < out.length; s++) seen[out[s].id] = true;
+    var lis = viewModels(viewKey);
+    for (var j = 0; j < lis.length; j++) {
+      var la = lis[j] && lis[j].attributes;
+      var conns = la && la.field_1946_raw;
+      if (!Array.isArray(conns)) continue;
+      for (var k = 0; k < conns.length; k++) {
+        var c = conns[k];
+        if (!c || !c.id || seen[c.id]) continue;
+        seen[c.id] = true;
+        out.push({ id: c.id, name: stripHtml(c.identifier || '') || c.id });
+      }
+    }
     out.sort(sortByName);
     return out;
   }

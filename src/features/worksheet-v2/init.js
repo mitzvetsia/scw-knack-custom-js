@@ -2656,6 +2656,26 @@
           if (!mdfLabel) continue;
           mdfCandidates.push({ id: mm_attrs.id, name: mdfLabel });
         }
+        // Union the locations this worksheet's own line items already use:
+        // the locations grid lists only locations connected to THIS project
+        // (field_1648, single), and a shared/merged location (FMM Statesider
+        // 2026-12-08 — the AC project's MDF merged into the cameras
+        // project's HEADEND) is otherwise missing from the picker.
+        var _mdfSeen = {};
+        for (var ms = 0; ms < mdfCandidates.length; ms++) _mdfSeen[mdfCandidates[ms].id] = true;
+        var _liRecs = firstViewRecords([viewKey]) || [];
+        for (var li = 0; li < _liRecs.length; li++) {
+          var _la = _liRecs[li].attributes || _liRecs[li] || {};
+          var _lc = _la[fieldKey + '_raw'];
+          if (!Array.isArray(_lc)) continue;
+          for (var lk = 0; lk < _lc.length; lk++) {
+            var _c = _lc[lk];
+            if (!_c || !_c.id || _mdfSeen[_c.id]) continue;
+            _mdfSeen[_c.id] = true;
+            var _cl = String(_c.identifier || '').replace(/<[^>]*>/g, '').trim();
+            if (_cl) mdfCandidates.push({ id: _c.id, name: _cl });
+          }
+        }
         mdfCandidates.sort(function (a, b) {
           return String(a.name).localeCompare(String(b.name), undefined,
             { numeric: true, sensitivity: 'base' });
