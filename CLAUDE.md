@@ -700,6 +700,13 @@ Phase I top section shipped 2026-09-18 on branch `claude/sow-sync-bid-compare-au
   under the list; only-divided reads "Order divided in ShipEdge · no shipments yet". A 24-hex "ship to name" (the
   order-creation scenario puts a Knack record id in ShipEdge's company field) is not shown. The STORED carrier / link
   are unchanged (Make still writes ShipEdge's). Test: the carrier + divided blocks in `tests/deploy-page/test-shipments.js`.
+- **Contents name from the product when the order line has none (Make 4931921 patched live 2026-12-08)** — Micah: "why do these
+  polyguard shipment records show me the sku's instead of the … names?" 00.00 SHIPMENTS [12] wrote each line's `name` from
+  the ShipEdge ORDER LINE's `description`, which is blank on lines the order was built with (autobot_1096_1: the Deputy,
+  Detective, Commander, Scout and the box mounts), so the page printed the SKU (`0235UTNU`). It now writes
+  `trim(first(split(ifempty(description; product.description); newline)))` — the catalog name, first line only (one product
+  description carries `\r\n\r\nTEMP`). Stored records change on their next sync (Re-check shipments, or the next ShipEdge
+  notice). The serial list is ShipEdge's own: one Detective serial there is the model `26DV8-V5`, scanned as a serial.
 - **Shipment records are created when a project order ships (Make 1034291 repurposed live 2026-12-04)**: until then
   they were not. ShipEdge's own `orders/shipped` webhook (hook `fm4k38…`, id 609976) posts to the legacy scenario
   "Shipedge Shipment Webhook: Notification Email + Invoice if PO" (1034291), switched OFF since 2026-08-14 — 351 notices
