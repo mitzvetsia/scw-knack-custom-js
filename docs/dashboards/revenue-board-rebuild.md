@@ -6,12 +6,16 @@ Everything needed to rebuild, republish or recover the revenue dashboard. Compan
 | | |
 |---|---|
 | Live artifact | `https://claude.ai/code/artifact/38f8f30f-7f94-4e19-9751-3d082b4d7cc2` |
-| Source in this repo | `docs/dashboards/revenue-board.html` |
-| Data snapshot | `docs/dashboards/board-data/` |
+| Page source | `revenue-board.html` — **not in this repo**, see §1 |
+| Data snapshot | §9 of this file, or `board-data.json` |
 | Sharing | owner-only, and it must stay that way — see §2 |
 
-The committed source is the page as published at version 34 (2026-12-07). The live
-artifact is the source of truth for *data*; this file is the source of truth for *code*.
+**The page source is not committed here.** SCW's revenue history is embedded in it, so it
+is handed over out of band as `revenue-board.html` (as published at version 34,
+2026-12-07, with the artifact wrapper already stripped). If you were not given that file,
+ask for it — do not write a new dashboard from this description, or it will behave as
+described but look nothing like the board Ben and Matt know. The live artifact is the
+source of truth for both code and data; this file is the map.
 
 ---
 
@@ -24,6 +28,15 @@ To republish the existing board after editing:
 2. edit docs/dashboards/revenue-board.html
 3. Artifact action="publish" url=<artifact url> file_path=<that file>
 ```
+
+**Before rebuilding, check whether you can just read the existing board.** The artifact is
+reachable from any session on Micah's account with `Artifact action="read"` and the URL
+above — a session that has never seen it can still read it, and that is the fix for "I
+cannot see the board", not a rebuild. Rebuild only if that read genuinely fails.
+
+A rebuild publishes a **new artifact with a new link**. The old one is not repaired, the
+team has to be re-sent the link, and anything typed into the live board since your data
+snapshot is lost. Confirm with Micah before doing it.
 
 To stand up a **new** board from scratch (the old one lost, or a second copy):
 

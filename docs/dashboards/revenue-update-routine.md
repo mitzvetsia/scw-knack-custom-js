@@ -195,8 +195,12 @@ January; they sum exactly to the window pair):
 | Nov 2026 | $1,200,000 | $1,420,000 | 19 |
 | Dec 2026 | $1,038,000 | $1,228,000 | 20 |
 | Jan 2027 | $1,023,000 | $1,211,000 | 20 |
-| Feb 2027 | $1,052,000 | $1,245,000 | 20 |
-| Mar 2027 | $1,143,000 | $1,352,000 | 23 |
+| Feb 2027 | $1,105,000 | $1,308,000 | 20 |
+| Mar 2027 | $1,169,000 | $1,383,000 | 23 |
+
+The six modest goals sum to exactly **$6,650,000** and the six stretch goals to exactly
+**$7,850,000**. If a table you are reading does not add up to those two figures it is out
+of date — read the goals off the live month records instead, which are authoritative.
 
 Closed months, 2026 ($K, in `board/history` → `months.2026`):
 
