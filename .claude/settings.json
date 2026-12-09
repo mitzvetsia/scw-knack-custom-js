@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__Gmail__unlabel_thread",
+      "mcp__Gmail__unlabel_message",
+      "mcp__Gmail__update_message_labels",
+      "mcp__Gmail__label_thread"
+    ]
+  }
+}
