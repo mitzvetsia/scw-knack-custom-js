@@ -113,11 +113,14 @@ window.location.hash = '#team-calendar/project-dashboard/6a3ee5eb2a738b603cd839d
 Knack.router.current_scene_key = 'scene_1085';
 pages[2] = []; for (let i = 1000; i < 1070; i++) pages[2].push(rec(i));
 Knack.views.view_3962 = { model: { view: { rows_per_page: 1000 }, url() { return 'https://api.knack.com/v1/scenes/scene_1085/views/view_3962/records?format=both'; }, data: collection(1000, 1070) } };
+const dirtied = [];
+window.SCW.worksheetV2 = { data: { markAllDirty(v) { dirtied.push(v); } } };
 const before = requests.length;
 render('view_3962');
 check('1000 of 1070 with the dropdown already at 1000 → page 2 requested at 1000 per page',
   [requests.length - before, /rows_per_page=1000&page=2$/.test(requests[requests.length - 1])], [1, true]);
 check('the 70 page-2 records join the model', Knack.views.view_3962.model.data.models.length, 1070);
+check('the worksheet data layer is told the record set changed (the add is silent)', dirtied, ['view_3962']);
 render('view_3962');
 check('complete after paging → no further requests', requests.length - before, 1);
 // Knack refetches the grid (inline edit / poll) and serves page 1 again → page through again.

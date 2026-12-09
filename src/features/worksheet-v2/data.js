@@ -133,6 +133,15 @@
       });
     } catch (e) { /* ignore — render falls back to the full-sig path */ }
   }
+  // The model's record SET changed without a Backbone event (change-record-
+  // limit.js adds the pages past Knack's 1,000-row cap with { silent: true }).
+  // Without this the cached array and the idle-rebuild skip both keep the
+  // worksheet on the first page's records.
+  function markAllDirty(viewKey) {
+    if (!viewKey) return;
+    _dirtyAll[viewKey] = true;
+    invalidateRecords(viewKey);
+  }
   // Consumed by render.js at the start of a rebuild; returns what changed since
   // the last render and CLEARS it. all:true → rebuild everything (first render
   // or structural change), so render falls back to the signature path.
@@ -621,6 +630,7 @@
     registerPendingWrite: registerPendingWrite,
     clearPendingWrite:    clearPendingWrite,
     markDirty:       markDirty,
+    markAllDirty:    markAllDirty,
     takeDirty:       takeDirty,
     peekDirty:       peekDirty,
     attachListeners: attachListeners

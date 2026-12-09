@@ -323,6 +323,13 @@
         if (mv) { mv.rows_per_page = LIMIT_NUM; if (mv.source) mv.source.limit = LIMIT_NUM; }
       } catch (e) { console.warn('[scw-record-limit] could not add the paged records to ' + viewId, e); return; }
       console.info('[scw-record-limit] ' + viewId + ': now ' + data.models.length + ' of ' + total + ' — re-rendering');
+      // The add was silent (no Backbone event), so the worksheet's data layer
+      // still holds its cached page-1 array and would skip the rebuild as
+      // "nothing changed". Tell it the record set changed.
+      try {
+        var wsData = window.SCW && SCW.worksheetV2 && SCW.worksheetV2.data;
+        if (wsData && typeof wsData.markAllDirty === 'function') wsData.markAllDirty(viewId);
+      } catch (eDirty) { /* the render event below still fires */ }
       // Paging worked, so release the per-instance latch: when Knack later
       // refetches this grid (an inline edit, a poll) it comes back with page
       // 1 only, and the next render must page through again. A grid whose
