@@ -86,10 +86,14 @@
     noSig:     'field_3309',
     notBill:   'field_3310',
     reason:    'field_3311',  // INPUT_approved not billable reason
-    // FLAG_create equipment order (Builder TBD, 2026-12-09): Yes when the approval asked
-    // for an equipment order (11.06). Blank key = read the same-browser marker only.
+    // A Yes/No "create equipment order" field, if Builder ever adds one. Not needed
+    // (2026-12-09): the choice rides 13.03 -> 13.06b in the payload, and 13.03 stores a "No"
+    // as the NO_EQUIP_SUFFIX on the reason (field_3311), which acceptanceInfo reads.
     equipOrder: ''
   };
+  // Make 13.03 appends this to the acceptance reason when the approval said
+  // "no equipment order" (13.06b then skips 11.06).
+  var NO_EQUIP_SUFFIX = ' \u00b7 No equipment order';
   var NB_LS_PREFIX = 'scw-co-not-billable:';
   var POLL_MS        = 30 * 1000;
 
@@ -1187,17 +1191,22 @@
       var marker = nbMarker();
       if (rec) {
         var eo = null;
+        var recReason = (ACC.reason && readTxt(rec, ACC.reason)) || '';
+        var cut = recReason.indexOf(NO_EQUIP_SUFFIX);
         if (ACC.equipOrder && (ACC.equipOrder in rec || (ACC.equipOrder + '_raw') in rec)) {
           eo = accYes(rec, ACC.equipOrder);
+        } else if (cut >= 0) {
+          eo = false;
         } else if (marker && typeof marker.equipmentOrder === 'boolean') {
           eo = marker.equipmentOrder;
         }
+        if (cut >= 0) recReason = (recReason.slice(0, cut) + recReason.slice(cut + NO_EQUIP_SUFFIX.length)).trim();
         return {
           equipmentOrder: eo,
           notBillable: accYes(rec, ACC.notBill),
           noSignature: accYes(rec, ACC.noSig) || accYes(rec, ACC.notBill),
           signed:      accYes(rec, ACC.signed),
-          reason:      (ACC.reason && readTxt(rec, ACC.reason)) || (marker && marker.reason) || '',
+          reason:      recReason || (marker && marker.reason) || '',
           by:          (marker && marker.by) || '',
           at:          (marker && marker.at) || ''
         };

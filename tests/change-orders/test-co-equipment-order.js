@@ -171,6 +171,22 @@ const EO = window.SCW.coEquipOrder;
   const marker = JSON.parse(window.localStorage.getItem('scw-co-not-billable:6a0000000000000000000c01') || 'null');
   check('the same-browser marker remembers the order choice', marker && marker.equipmentOrder, true);
 
+  // ── The accepted card reads "no equipment order" back off the acceptance reason ──
+  // (no Builder flag: Make 13.03 appends " · No equipment order" to field_3311 on a No).
+  window.localStorage.removeItem('scw-co-not-billable:6a0000000000000000000c01');
+  window.Knack.views.view_4109 = { model: { attributes: { id: '6a0000000000000000000c01', field_2953: 'Accepted' } } };
+  window.Knack.views.view_4125 = { model: { data: { models: [{ id: 'pub1', attributes: { id: 'pub1' } }] } } };
+  const accRow = (reason) => ({ model: { data: { models: [{ attributes: { id: 'acc1',
+    field_2755_raw: [{ id: 'pub1', identifier: 'x' }], field_3310: 'Yes', field_3310_raw: true,
+    field_3309: 'Yes', field_3309_raw: true, field_2766: 'No', field_2766_raw: false, field_3311: reason } }] } } });
+  window.Knack.views.view_4164 = accRow('SCW absorbs the swap \u00b7 No equipment order');
+  let acc = st.getAcceptance();
+  check('a reason ending in the Make suffix reads as no equipment order, the suffix stripped',
+    acc && [acc.equipmentOrder, acc.reason, acc.notBillable], [false, 'SCW absorbs the swap', true]);
+  window.Knack.views.view_4164 = accRow('SCW absorbs the swap');
+  acc = st.getAcceptance();
+  check('no suffix and no marker = not known (an older acceptance)', acc && [acc.equipmentOrder, acc.reason], [null, 'SCW absorbs the swap']);
+
   console.log(fails ? 'RESULT: FAIL (' + fails + ')' : 'RESULT: PASS');
   process.exit(fails ? 1 : 0);
 })().catch(e => { console.log('FAIL harness threw: ' + (e && e.stack || e)); process.exit(1); });

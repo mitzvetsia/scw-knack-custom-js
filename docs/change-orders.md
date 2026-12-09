@@ -709,7 +709,7 @@ unused mount") and it is **not billable**. Both still need the locked Proposal
 + Acceptance records (the audit trail and what 13.06b iterates); neither has an
 esignatures contract.
 
-### Equipment order and contact on the no-signature paths (2026-12-09 — bundle built, Make + Builder pending)
+### Equipment order and contact on the no-signature paths (2026-12-09 — bundle built, Make patched live, no Builder field)
 
 Polyguard SW2188CO was authorized as not billable (63 lines, 33 cameras + 30 mounts, all $0 to the
 client). 13.03 → 13.06b created the install records, then 13.06b [330] called 11.06 (equipment order),
@@ -731,17 +731,25 @@ Bundle (`co-equipment-order.js`, `co-stage-strip.js`, `ops-stepper.js`):
 - Payload keys (all three CO approvals): `approvalPath` (`signed` / `no-signature` / `not-billable`),
   `createEquipmentOrder` (Issue always true), `equipmentOrderLines`, `contactId`, `contactName`.
 - The accepted card on the CO page reads "Accepted · not billable · equipment ordered / · no equipment
-  order" from the acceptance flag (`ACC.equipOrder`, Builder TBD) or the same-browser marker.
+  order" from the " · No equipment order" suffix Make appends to the reason (`field_3311`), else the
+  same-browser marker (`ACC.equipOrder` stays blank: no Builder field).
 - Test: `tests/change-orders/test-co-equipment-order.js`.
 
+Make, patched live 2026-12-09 through the Make connector (NOT run live yet; no Builder field — the flag
+rides the payload):
+- **13.03** (4826518): the two calls to 13.06b, [249] (authorize-not-billable) and [263]
+  (approve-without-signature), send `createEquipmentOrder` beside `acceptedProposalID` / `acceptanceID`;
+  [234] writes `contactId` to the acceptance's `field_1089` and `field_933` ([251] already wrote
+  `recipient.id`); [234] and [251] write the reason `field_3311` = `reason` + " · No equipment order" when the
+  flag is false ([251] wrote no reason before).
+- **13.06b** (4903090): [330] (→ 11.06) has the filter `createEquipmentOrder` is not `false` (case-insensitive).
+  The signed path (the e-sign receiver) sends no flag, so it still orders.
+- **11.06**: unchanged. [118] reads the contact as its second step, so a missing contact stops the run
+  (error + stored incomplete execution) before anything is ordered.
+- First live checks: a not-billable approval with "No" → 13.06b's run shows [330] filtered out, and the
+  acceptance reason ends " · No equipment order"; one with "Yes" + a contact → 11.06 runs with a contact.
+
 Still to do:
-- **Builder**: a Yes/No field on INSTALL_acceptance (object_62), e.g. `FLAG_create equipment order`, and
-  its key in `co-stage-strip.js` `ACC.equipOrder`; add it as a column on view_4164 for the CO page to read.
-- **Make, in this order**: (1) 13.06b [330] calls 11.06 only when the flag is Yes (blank = Yes);
-  (2) 11.06 stops when it is No, and posts to Slack / ClickUp when the acceptance has no contact
-  instead of a silent warning; (3) 13.03 writes `contactId` → `field_1089` and `createEquipmentOrder` →
-  the flag on both no-signature routes, and Yes on the signed path. Writing the contact before (1) is
-  in place would let 11.06 order every line of a not-billable CO.
 - Messages per `approvalPath` (no "Signed" notice on the two no-signature paths; "Equipment: N lines
   ordered" / "not ordered" instead of a $0.00 client figure).
 
