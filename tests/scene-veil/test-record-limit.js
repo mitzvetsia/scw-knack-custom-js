@@ -106,5 +106,24 @@ Knack.views.view_3573 = { model: { view: { rows_per_page: 25 }, data: collection
 render('view_3573');
 check('complete grid → no requests', requests.length, 3);
 
+// ── Dropdown ALREADY at 1000 and still short (a project with 1,070 line items): page through.
+document.body.innerHTML = '<div id="kn-scene_1085"><div id="view_3962"><select name="limit"><option>25</option><option>1000</option></select></div></div>';
+document.querySelector('#view_3962 select').value = '1000';
+window.location.hash = '#team-calendar/project-dashboard/6a3ee5eb2a738b603cd839dc/build-sow/6a3ee5eb2a738b603cd839dc/';
+Knack.router.current_scene_key = 'scene_1085';
+pages[2] = []; for (let i = 1000; i < 1070; i++) pages[2].push(rec(i));
+Knack.views.view_3962 = { model: { view: { rows_per_page: 1000 }, url() { return 'https://api.knack.com/v1/scenes/scene_1085/views/view_3962/records?format=both'; }, data: collection(1000, 1070) } };
+const before = requests.length;
+render('view_3962');
+check('1000 of 1070 with the dropdown already at 1000 → page 2 requested at 1000 per page',
+  [requests.length - before, /rows_per_page=1000&page=2$/.test(requests[requests.length - 1])], [1, true]);
+check('the 70 page-2 records join the model', Knack.views.view_3962.model.data.models.length, 1070);
+render('view_3962');
+check('complete after paging → no further requests', requests.length - before, 1);
+// Knack refetches the grid (inline edit / poll) and serves page 1 again → page through again.
+Knack.views.view_3962.model.data.models.length = 1000;
+render('view_3962');
+check('refetch drops back to 1000 → paged through again', [requests.length - before, Knack.views.view_3962.model.data.models.length], [2, 1070]);
+
 console.log(fails ? 'RESULT: FAIL (' + fails + ')' : 'RESULT: PASS');
 process.exit(fails ? 1 : 0);
