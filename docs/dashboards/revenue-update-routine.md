@@ -27,6 +27,15 @@ Cadence: **Monday, Wednesday, Friday**, late morning Eastern.
 
 ## 2. The board
 
+> **Check your tools before you start.** This routine needs **five** connections: Xero,
+> HubSpot, Slack, and the **`Artifact` / `ArtifactData`** tools. The board lives at a
+> `claude.ai/code/artifact/…` address and **only those two tools can reach it** — a
+> session with a different artifacts connector gets "not found" on every read (the link,
+> the id, a month record, the history record, a search) and the cause is the tool
+> mismatch, not sharing or permissions. If you have Xero, HubSpot and Slack but not
+> `Artifact`/`ArtifactData`, you can still pull and report the figures but you cannot
+> write the board: hand the four numbers to a session that has them, or to Micah.
+
 | | |
 |---|---|
 | Artifact | `https://claude.ai/code/artifact/38f8f30f-7f94-4e19-9751-3d082b4d7cc2` |
