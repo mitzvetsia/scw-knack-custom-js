@@ -890,8 +890,15 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   that incomplete execution with the customer's Xero contact set on [50] (lines already built: 11 × $370, 11 × $15,
   installation $28,393 = $32,628, tax $2,691.81). NEVER replay the whole run again: it would double the 19 install items,
   the equipment order and the notices. The company record (object_1) stores no Xero contact id (`field_1544` is the
-  eSignatures template id), so every change order on a Knack 1 project will stop here until [50] has a fallback (find the
-  Xero contact by company name) — proposed, NOT built. Rule: never hang a scenario's main line on a
+  eSignatures template id), so every change order on a Knack 1 project stopped here. **Fallback built live 2026-12-09**:
+  [332] (Xero Make an API Call, after [63], Resume handler [333] with an empty list) asks `GET /2.0/Contacts` for
+  `Name == <company field_1>` OR `EmailAddress ==` the CO acceptance's billing email `field_1784` / signer email
+  `field_1222` / the email in its contact link `field_1089` (blank ones replaced by an impossible address so they never
+  match blank-email contacts); [50] and [67] take `ifempty(63.Contact.ContactID; <exact-name match from 332>; <first
+  match from 332>)` and the credit note's Date `ifempty(63.Date; now)`. Name alone is not enough (Knack "City of Glenn
+  Heights" vs Xero "Glenn Heights, Texas"); the email catches those. Polyguard's Xero contact is "Polyguard Products"
+  `f5b0e814-948b-4e68-b9ae-4c2b5c0b9dcd`. Not run live yet; the SW1890CO incomplete execution still needs resolving by
+  hand with that contact. Rule: never hang a scenario's main line on a
   search for an optional record; put it on a side route with a "found one" filter.
 - **Why that project had no closeout record, and what the K1 → K2 conversion does to a project with several
   acceptances (2026-11-29, read off Make + ClickUp)**: a closeout record (object_132, project link `field_2893`) is
@@ -940,12 +947,15 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   not exactly one → stop and tell Ops, create nothing. Paid status was NOT checked (the Xero connector was signed out).
   **Patched live 2026-12-09 (Micah: "fix the scenario")** through the Make connector: [125] now matches ALL of
   `field_934` contains the webhook's `ogproposal` AND `field_2755` is blank (the project-link OR is gone); a new router
-  [138] sends the run on only when `ogproposal` exists and `125.__IMTLENGTH__` = 1 (route 0 → the old router [10],
-  everything else unchanged); otherwise route 1 posts ONE Slack notice ([139], True Up Bot, the #installation-deals
-  channel C01FU6A2W4S, Ignore handler [140]) naming the SOW and the count, and creates nothing. The "signed agreement" /
-  "paid invoice" tie-breaks are NOT built: two base acceptances on one quote stop the run for Ops to resolve (delete or
-  detach the withdrawn one, run again). Checked by reading Knack directly with the new filter: Polyguard → #1313 only,
-  39349107809 → #1187 only, Glenn Heights → #1180 + #1188 (stops). Not run live yet.
+  [138] sends only the FIRST bundle on (route 0 → the old router [10], everything else unchanged; [125] sorts by the
+  acceptance number `field_1069` desc, so that is the NEWEST base acceptance for the quote); route 1 [139] posts "conversion
+  stopped, nothing created" when no acceptance (or no `ogproposal`) is found; route 2 [141] posts "converted using the
+  newest #N, skipped the older one(s) — check the skipped one was withdrawn" when there were 2+ (both True Up Bot, the
+  #installation-deals channel C01FU6A2W4S). Newest-wins (Micah: "correct the conversion scenario") stands in for the
+  "signed agreement" rule because Make has no eSignatures "get contract" module and Knack stores no K1 signed flag; on
+  every known case the newest was the signed one (Heritage Park #1188 over withdrawn #1180). Checked by reading Knack
+  directly with the new filter: Polyguard → #1313 only, 39349107809 → #1187 only, Glenn Heights → #1188 (#1180 skipped,
+  notice posted). Not run live yet.
 - **Reading Knack directly (2026-12-09)**: this environment carries a Knack REST key as a network secret for
   api.knack.com (the proxy injects `X-Knack-REST-API-Key`; send any dummy value plus `X-Knack-Application-Id:
   594319f83817c2580c853138`). Use `GET https://api.knack.com/v1/objects/<object>/records?filters=<json>&rows_per_page=…`
