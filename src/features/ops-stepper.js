@@ -473,6 +473,19 @@
       coOnly: true,
       webhookKey: 'MAKE_CO_ISSUE_WEBHOOK',
       readyKey: 'CO_APPROVE_WITHOUT_SIGNATURE_READY',
+      // The client contact who approved (2026-12-09, SW2188CO): it becomes the
+      // acceptance's contact (field_1089), which 11.06 needs to build an equipment
+      // order. Same contacts grid as Issue; no email needed (nothing is e-signed).
+      recipient: {
+        view:     'view_4124',
+        question: 'Client contact who approved',
+        required: true,
+        requireEmail: false,
+        prefillReason: true,
+        fields:   { name: 'field_198', phone: 'field_195', email: 'field_196' }
+      },
+      // "Create an equipment order?" — lines counted off the CO's scope grid.
+      equipmentOrder: { linesView: 'view_4140' },
       modal: {
         title:       'Approve without client signature',
         intro:       'Publishes the change order, invoices the client and ' +
@@ -2486,7 +2499,10 @@
 
       return {
         element:  wrap,
+        select:   sel,
         required: !!config.required,
+        requireEmail: config.requireEmail !== false,
+        prefillReason: !!config.prefillReason,
         getValue: function () {
           if (!current) return null;
           var name = current.nameIsObj
@@ -2585,6 +2601,14 @@
 
     var recipientPicker = buildRecipientPicker(opts.recipient);
     if (recipientPicker) card.appendChild(recipientPicker.element);
+
+    // "Create an equipment order?" (2026-12-09) — opts.equipmentOrder = { linesView }.
+    var equipToggle = null;
+    if (opts.equipmentOrder && window.SCW && SCW.coEquipOrder) {
+      equipToggle = SCW.coEquipOrder.buildToggle(
+        SCW.coEquipOrder.countOnView(opts.equipmentOrder.linesView));
+      card.appendChild(equipToggle.element);
+    }
 
     // Branch / tech-group picker — MULTI-select checkbox list used by
     // Mark Ready when an armed survey will fire. Ops may send the survey
@@ -2830,6 +2854,18 @@
     card.appendChild(ta);
     card.appendChild(err);
 
+    // "<contact> approved by …": the audit line names the person (Approve without signature).
+    if (recipientPicker && recipientPicker.prefillReason && recipientPicker.select) {
+      var lastPrefill = '';
+      recipientPicker.select.addEventListener('change', function () {
+        var rec = recipientPicker.getValue();
+        var cur = (ta.value || '').trim();
+        if (!rec || !rec.name || (cur && cur !== lastPrefill)) return;
+        lastPrefill = rec.name + ' approved by ';
+        ta.value = lastPrefill;
+      });
+    }
+
     if (submissionGroup) {
       if (notePromptEl) notePromptEl.style.display = 'none';
       ta.style.display = 'none';
@@ -2913,7 +2949,7 @@
         showError('Pick who this should go to first.');
         return { blocked: true };
       }
-      if (recipientPicker && recipientPicker.required && rec && !rec.email) {
+      if (recipientPicker && recipientPicker.required && recipientPicker.requireEmail && rec && !rec.email) {
         showError("Add an email for this contact — the CO can't go out for signature without one.");
         return { blocked: true };
       }
@@ -2985,7 +3021,8 @@
           recipient:     gate.recipient || null,
           branches:      bGate.branches || [],
           surveyRequest: requestEditor ? requestEditor.getValue() : null,
-          po:            poInput ? (poInput.value || '').trim() : null
+          po:            poInput ? (poInput.value || '').trim() : null,
+          equipmentOrder: equipToggle ? { create: equipToggle.value(), lines: equipToggle.count } : null
         });
       });
     });
@@ -3346,7 +3383,8 @@
     var modalOpts = $.extend({}, step.modal, {
       submission:    step.submission    || null,
       clickupStatus: step.clickupStatus || null,
-      recipient:     step.recipient     || null
+      recipient:     step.recipient     || null,
+      equipmentOrder: step.equipmentOrder || null
     }, (extra && extra.modal) || {});
     openNotesPromptModal(modalOpts, function (notes, ctx) {
       ctx.setSubmitting(true);
@@ -3369,6 +3407,18 @@
       // Make resolves the full contact record from the id; label/email are
       // convenience copies of what the picker showed.
       if (ctx.recipient)              payload.recipient = ctx.recipient;
+      // Approval path + equipment order (2026-12-09): Make picks the notice wording on
+      // approvalPath and calls 11.06 only when createEquipmentOrder is true.
+      if (step.id === 'approve-without-signature') {
+        payload.approvalPath = 'no-signature';
+        payload.contactId   = ctx.recipient ? ctx.recipient.id : '';
+        payload.contactName = ctx.recipient ? ctx.recipient.name : '';
+        payload.createEquipmentOrder = !!(ctx.equipmentOrder && ctx.equipmentOrder.create);
+        payload.equipmentOrderLines  = ctx.equipmentOrder ? ctx.equipmentOrder.lines : 0;
+      } else if (step.id === 'issue-change-order') {
+        payload.approvalPath = 'signed';
+        payload.createEquipmentOrder = true;
+      }
       // Client PO # (issue-change-order's optional input). Included even
       // when blank IF the modal had the field — a stable key ('' vs
       // missing) keeps the Make mapping unconditional.

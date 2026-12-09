@@ -709,6 +709,42 @@ unused mount") and it is **not billable**. Both still need the locked Proposal
 + Acceptance records (the audit trail and what 13.06b iterates); neither has an
 esignatures contract.
 
+### Equipment order and contact on the no-signature paths (2026-12-09 — bundle built, Make + Builder pending)
+
+Polyguard SW2188CO was authorized as not billable (63 lines, 33 cameras + 30 mounts, all $0 to the
+client). 13.03 → 13.06b created the install records, then 13.06b [330] called 11.06 (equipment order),
+which stopped at [118] (get the acceptance's contact `field_1089`): nobody signs on that path, so there
+is no contact. No order was placed only by accident: 11.06 checks neither price nor billability, and
+with a contact it would have reordered equipment already on site. "Approve without client signature"
+has the same missing contact, so a billable CO approved that way that DOES need equipment got none.
+
+Bundle (`co-equipment-order.js`, `co-stage-strip.js`, `ops-stepper.js`):
+- Both windows ask **"Are we shipping equipment for this change order? Create an equipment order."**,
+  default Yes, with the count of lines 11.06 would order (a product, qty > 0, not Other Services /
+  Assumptions, CO action not Remove; view_4079 on the CO page, view_4140 on the preview page). No such
+  line → "No equipment lines — no order will be created" and both choices disabled.
+- **Approve without client signature** requires the client contact who approved (the Issue step's
+  view_4124 contacts, no email needed) and prefills the reason "<name> approved by …".
+- **Authorize as not billable** shows a "Ship-to contact" picker only when the order is Yes, and then
+  requires it. The CO page has no contacts grid: it reads view_4124 by the preview page's address
+  (`/v1/scenes/scene_1096/views/view_4124/records?…&proposal_id=<coSowId>`).
+- Payload keys (all three CO approvals): `approvalPath` (`signed` / `no-signature` / `not-billable`),
+  `createEquipmentOrder` (Issue always true), `equipmentOrderLines`, `contactId`, `contactName`.
+- The accepted card on the CO page reads "Accepted · not billable · equipment ordered / · no equipment
+  order" from the acceptance flag (`ACC.equipOrder`, Builder TBD) or the same-browser marker.
+- Test: `tests/change-orders/test-co-equipment-order.js`.
+
+Still to do:
+- **Builder**: a Yes/No field on INSTALL_acceptance (object_62), e.g. `FLAG_create equipment order`, and
+  its key in `co-stage-strip.js` `ACC.equipOrder`; add it as a column on view_4164 for the CO page to read.
+- **Make, in this order**: (1) 13.06b [330] calls 11.06 only when the flag is Yes (blank = Yes);
+  (2) 11.06 stops when it is No, and posts to Slack / ClickUp when the acceptance has no contact
+  instead of a silent warning; (3) 13.03 writes `contactId` → `field_1089` and `createEquipmentOrder` →
+  the flag on both no-signature routes, and Yes on the signed path. Writing the contact before (1) is
+  in place would let 11.06 order every line of a not-billable CO.
+- Messages per `approvalPath` (no "Signed" notice on the two no-signature paths; "Equipment: N lines
+  ordered" / "not ordered" instead of a $0.00 client figure).
+
 ### Where the truth lives
 
 The SOW's CO Status is the **stage** only — every accepted path writes the one

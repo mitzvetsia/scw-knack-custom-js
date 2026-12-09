@@ -810,6 +810,19 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   creates Proposal/Acceptance (flags + reason on the Acceptance), writes `Accepted`, calls
   13.06b. The CO strip reads the Acceptance from a hidden grid (`ACC.view`, TBD). Gated by
   `CO_AUTHORIZE_NOT_BILLABLE_READY` / `CO_APPROVE_WITHOUT_SIGNATURE_READY` (false).
+- **Equipment order + contact on the no-signature approvals (2026-12-09, bundle built; Make + one Builder
+  field pending) — `co-equipment-order.js`**: SW2188CO (Polyguard) was authorized as not billable; 13.06b
+  called 11.06, which stopped only because the acceptance had no contact (`field_1089`) and would otherwise
+  have reordered 63 lines already on site. Both windows now ask "Are we shipping equipment for this change
+  order? Create an equipment order." (default Yes; off with a note when no line would be ordered: product,
+  qty > 0, not Services / Assumptions, not Remove), Approve without signature requires the approving contact
+  (view_4124, no email needed; the reason is prefilled "<name> approved by …"), Authorize as not billable
+  requires a ship-to contact only when ordering (view_4124 read by the preview page's address). Payload:
+  `approvalPath`, `createEquipmentOrder`, `equipmentOrderLines`, `contactId`, `contactName` (Issue sends
+  `signed` + `true`). Builder: `FLAG_create equipment order` on object_62 → `co-stage-strip.js ACC.equipOrder`
+  + a column on view_4164. Make, in order: 13.06b [330] gated on the flag (blank = Yes), 11.06 stops on No and
+  fails loudly with no contact, THEN 13.03 writes the contact + flag. Details: docs/change-orders.md.
+  Test: `tests/change-orders/test-co-equipment-order.js`.
 - **CO add form — Mounting Hardware item type (2026-10-15)**: `co-add-item-form.js` offers the
   mounting-hardware bucket (`594a94536877675816984cb9`) as its own chip: a **"Mounts on"** picker
   (`parentCandidates`: this CO's own lines from view_4079 + the project's installed items from

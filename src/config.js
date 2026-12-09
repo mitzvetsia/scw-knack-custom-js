@@ -529,6 +529,18 @@ window.SCW.CONFIG = window.SCW.CONFIG || {
   // invoice, 13.06b true-up, sub + ClickUp.
   // ⚠ READY FLAG: same reason as above.
   CO_APPROVE_WITHOUT_SIGNATURE_READY: true,    // flipped 2026-10-01 — 13.03 route exists
+  // EQUIPMENT ORDER + CONTACT on every CO approval (2026-12-09, SW2188CO — 11.06 reordered
+  // nothing only because the not-billable acceptance had no contact):
+  //   approvalPath          'signed' (Issue) | 'no-signature' | 'not-billable'
+  //   createEquipmentOrder  true | false (Issue always true). Make 13.03 writes it to the
+  //                         acceptance's FLAG_create equipment order (Builder TBD); 13.06b calls
+  //                         11.06 only when that flag is Yes (blank = Yes, older acceptances);
+  //                         11.06 stops on No.
+  //   equipmentOrderLines   the lines 11.06 would order, counted on the page (co-equipment-order.js)
+  //   contactId / contactName  the approving client contact (no-signature, required) or the
+  //                         ship-to contact (not-billable, only when ordering) → acceptance
+  //                         field_1089. ⚠ Write the contact only AFTER 13.06b's flag gate is in:
+  //                         with a contact and no gate, 11.06 orders every line of a not-billable CO.
   // Fires from the published CO page (scene_1279 AND the public token
   // page snippet) when a client clicks "Request the signature copy" on
   // a PRE-ISSUE CO preview. Minimal notify payload:

@@ -65,6 +65,7 @@ cat \
   src/features/proposal-preview-expiration.js \
   src/features/project-address-zip.js \
   src/features/co-deployment-guard.js \
+  src/features/co-equipment-order.js \
   src/features/published-proposal-render.js \
   src/features/accept-proposal-guard.js \
   src/features/secure-proposal-link.js \

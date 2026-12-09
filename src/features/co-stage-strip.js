@@ -85,7 +85,10 @@
     signed:    'field_2766',
     noSig:     'field_3309',
     notBill:   'field_3310',
-    reason:    'field_3311'   // INPUT_approved not billable reason
+    reason:    'field_3311',  // INPUT_approved not billable reason
+    // FLAG_create equipment order (Builder TBD, 2026-12-09): Yes when the approval asked
+    // for an equipment order (11.06). Blank key = read the same-browser marker only.
+    equipOrder: ''
   };
   var NB_LS_PREFIX = 'scw-co-not-billable:';
   var POLL_MS        = 30 * 1000;
@@ -1183,7 +1186,14 @@
       var rec = readAcceptance();
       var marker = nbMarker();
       if (rec) {
+        var eo = null;
+        if (ACC.equipOrder && (ACC.equipOrder in rec || (ACC.equipOrder + '_raw') in rec)) {
+          eo = accYes(rec, ACC.equipOrder);
+        } else if (marker && typeof marker.equipmentOrder === 'boolean') {
+          eo = marker.equipmentOrder;
+        }
         return {
+          equipmentOrder: eo,
           notBillable: accYes(rec, ACC.notBill),
           noSignature: accYes(rec, ACC.noSig) || accYes(rec, ACC.notBill),
           signed:      accYes(rec, ACC.signed),
@@ -1194,6 +1204,7 @@
       }
       if (marker) {
         return {
+          equipmentOrder: typeof marker.equipmentOrder === 'boolean' ? marker.equipmentOrder : null,
           notBillable: marker.kind === 'not-billable',
           noSignature: true, signed: false,
           reason: marker.reason || '', by: marker.by || '', at: marker.at || ''
@@ -1369,6 +1380,29 @@
       var noteIn = ovl.querySelector('.scw-co-nb-note');
       var errEl  = ovl.querySelector('.scw-co-skip-err');
       var goBtn  = ovl.querySelector('[data-nb="go"]');
+
+      // Equipment order + ship-to contact (2026-12-09, SW2188CO): 11.06 orders every
+      // product line and needs the acceptance's contact. Default Yes; the contact is
+      // required only when an order is created.
+      var EO = window.SCW && SCW.coEquipOrder;
+      var eoToggle = null, eoContact = null;
+      if (EO) {
+        var wsns = window.SCW && window.SCW.worksheetV2;
+        var coRecs = (wsns && wsns.data && typeof wsns.data.readRecords === 'function')
+          ? wsns.data.readRecords(CO_VIEW) : [];
+        eoToggle = EO.buildToggle(EO.countOrderLines(coRecs));
+        eoContact = EO.buildContactPicker('Ship-to contact (the equipment order needs one)');
+        eoToggle.element.appendChild(eoContact.element);
+        errEl.parentNode.insertBefore(eoToggle.element, errEl);
+        var syncContact = function (on) { eoContact.element.style.display = on ? '' : 'none'; };
+        syncContact(eoToggle.value());
+        eoToggle.onChange(syncContact);
+        EO.loadContacts(getCoSowId(), function (e, list) {
+          if (!ovl.parentNode) return;
+          eoContact.setContacts(list, e ? 'Could not load the project\u2019s contacts' +
+            (e.status ? ' (' + e.status + ')' : '') : '');
+        });
+      }
       function err(msg) { errEl.hidden = !msg; errEl.textContent = msg || ''; }
       function close() { ovl.remove(); }
 
@@ -1379,6 +1413,12 @@
         if (b.getAttribute('data-nb') === 'cancel') { close(); return; }
         var note = (noteIn.value || '').trim();
         if (!note) { err('Add a note explaining why the client is not being billed.'); return; }
+        var orderEquip = eoToggle ? eoToggle.value() : false;
+        var shipTo = (eoContact && orderEquip) ? eoContact.value() : null;
+        if (orderEquip && !shipTo) {
+          err('Pick the ship-to contact, or choose \u201cNo equipment order\u201d.');
+          return;
+        }
         err('');
         goBtn.setAttribute('disabled', 'disabled');
         goBtn.textContent = 'Saving…';
@@ -1408,7 +1448,7 @@
         // No client-side writes: Make creates the Acceptance with the flags +
         // the reason and writes the SOW status. The marker below keeps this
         // browser honest until the Acceptance grid shows the record.
-        var marker = { kind: 'not-billable', reason: note,
+        var marker = { kind: 'not-billable', reason: note, equipmentOrder: orderEquip,
                        by: who.name || who.email || '', at: new Date().toISOString() };
         (function () {
           goBtn.textContent = 'Authorizing…';
@@ -1436,6 +1476,11 @@
             isChangeOrder:   true,
             notBillable:     true,
             signed:          false,
+            approvalPath:    'not-billable',
+            createEquipmentOrder: orderEquip,
+            equipmentOrderLines:  eoToggle ? eoToggle.count : 0,
+            contactId:       shipTo ? shipTo.id : '',
+            contactName:     shipTo ? shipTo.name : '',
             reason:          note,
             notes:           note,
             status:          NB_STATUS,          // what Make writes to field_2953 ("Accepted")
@@ -1766,8 +1811,12 @@
         // Accepted + FLAG_not billable: ops-authorized, no client chain.
         // Terminal (Proposal + Acceptance records exist, scope applied) —
         // no undo; further changes are a new CO, same as a signed one.
-        return acceptedCard('nb', 'Accepted · not billable', nb,
-          ['No client document', 'No invoice', 'Sub notified', 'Install scope applied']);
+        return acceptedCard('nb', 'Accepted · not billable' +
+            (nb.equipmentOrder === true ? ' · equipment ordered'
+              : nb.equipmentOrder === false ? ' · no equipment order' : ''), nb,
+          ['No client document', 'No invoice', 'Sub notified', 'Install scope applied']
+            .concat(nb.equipmentOrder === true ? ['Equipment order created']
+              : nb.equipmentOrder === false ? ['No equipment order'] : []));
       }
       if (cur === 3) {
         var rcp = readIssuedRecipient();
@@ -2035,7 +2084,9 @@
       getAcceptanceDrift: acceptanceDrift,
       // true when the project has no deployment records (ops only) — the
       // forward verbs are replaced by the notice.
-      hasNoDeployment: noDeployment
+      hasNoDeployment: noDeployment,
+      // test seam — opens the "Authorize as not billable" window.
+      _authorizeNotBillable: authorizeNotBillable
     };
   }
 
