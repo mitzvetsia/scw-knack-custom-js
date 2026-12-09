@@ -192,7 +192,14 @@
         if ($limit.length) {
           if ($limit.val() !== LIMIT_VALUE) {
             $limit.val(LIMIT_VALUE).trigger('change');
+            return;
           }
+          // Dropdown is ALREADY at 1000 and the grid is still short: the
+          // source holds more than Knack's 1000/page ceiling (seen
+          // 2026-12-09 — a project with 1,070 line items lost its last 70,
+          // the tail of the bucket sort, from the Build SOW worksheet while
+          // the proposal still printed them). Page through the rest.
+          forceFullLoad(VIEW_ID);
           return;
         }
 
@@ -316,6 +323,11 @@
         if (mv) { mv.rows_per_page = LIMIT_NUM; if (mv.source) mv.source.limit = LIMIT_NUM; }
       } catch (e) { console.warn('[scw-record-limit] could not add the paged records to ' + viewId, e); return; }
       console.info('[scw-record-limit] ' + viewId + ': now ' + data.models.length + ' of ' + total + ' — re-rendering');
+      // Paging worked, so release the per-instance latch: when Knack later
+      // refetches this grid (an inline edit, a poll) it comes back with page
+      // 1 only, and the next render must page through again. A grid whose
+      // extra pages came back empty keeps the latch (no retry loop).
+      _paging[viewId] = null;
       // Knack's own render event, so every SCW.onViewRender consumer
       // re-reads the (now complete) model. The run-once guard keeps this
       // from looping: the grid is complete, so the next pass returns early.
