@@ -2025,6 +2025,20 @@ handler on its task read: a ClickUp 500 on 11/19 dropped Candlewood's prepare bi
   dates); route 0 still filters out closed-lost, so the new route is the only one that carries it.
 - **Not live-tested** (both patched 2026-12-01 ~20:45 UTC). First moves to watch: an SCW task into sales bid review
   (SVS should go to prepare bid and SCW stay put) and into closed-lost (SVS should follow).
+- **"all the logistics" → Greenlit, and SVS gets "greenlit" (2026-12-09)** — Micah: "We need a 'Greenlit' stage on the
+  SVS side". The SCW status was RENAMED in ClickUp's UI (ID `sc48524051_TYnaHbAL` kept, so 11.01 [85] / 21.03 [22] /
+  21.04 [22], which set it by ID, needed nothing); SVS got `greenlit` between final bid submitted and schedule work
+  (SVS's statuses moved from the "Subcontractor Lists" folder to the SVS list itself, so other lists in that folder
+  do not have it). Rule now: SCW Greenlit = SVS greenlit; getting agreement/payment still = final bid submitted.
+  Patched live: 00.00 [241] (the "all the logistics" → final bid submitted entry removed; greenlit falls through),
+  13.01 [20] (also skips SCW greenlit + SVS final bid submitted, so a lagging SVS task never pulls a won SCW task
+  back), 11.01 [122] (accepts both names), and the Knack 1 writers that typed the name — "CoC, Agreement … is Signed"
+  (1034324) [45] / [69] and "PDF Install Agreement Added … (Dec 2024)" (3410085) [194] / [203] — now write GREENLIT.
+  The 9 SVS tasks of projects already in the stage were moved to greenlit (all 18 verified). The scan for the old
+  name reached 35 ClickUp-using scenarios; a rarely-run one could still type "all the logistics". Never use the API
+  to rename a ClickUp status: list.update replaces the set by name (remove + add = a new ID and a history reset), and
+  folder statuses cannot be edited through it at all. Cards: SCW Process Improvements 1k5my1qn1e0 (QA, Jon), SVS
+  "K2 Requests / Development" 1k5my1qn1e1 (Preston, Aaron).
 - **Also seen, not changed**: "Work Order Status Changed" (1614205) writes "REVIEW BID" and *00 PUBLISH PROPOSAL [98]
   writes "gfe submitted" — neither status exists on the SCW list any more; several HTTP steps carry a ClickUp personal
   token in plain text (13.04 [36]/[37], 1968429 [5], 3333329 [92], 3283881 [32]). 00.00 had 74 stored incomplete runs
