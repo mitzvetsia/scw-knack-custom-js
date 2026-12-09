@@ -926,7 +926,7 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   "Publish CO Preview" stays free. NOT verified live (the cross-page read is the proven view_4166 pattern, not this grid).
   A browser-side block: Make 13.03 does not check. Tests: `tests/change-orders/test-co-deployment-guard.js`,
   `tests/misc/test-ops-stepper-co-deployment.js`.
-- **Which acceptance the conversion should use (2026-11-29, NOT built)**: Micah: "we actually need to use the one that has
+- **Which acceptance the conversion should use (2026-11-29; the one-acceptance gate built 2026-12-09)**: Micah: "we actually need to use the one that has
   whatever invoice connection or agreement connection was paid." A Knack 1 acceptance stores neither: `field_2765` /
   `field_2766` / `field_2767` are blank on them (the K1 flow never wrote them), `field_2758` (Xero invoice id) is blank,
   and its project link `field_932` is junk (#1313 named "Pour Taproom Asheville", the Glenn Heights four name a deleted
@@ -938,6 +938,18 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   through the project. Proposed rule for [125]: only acceptances whose `field_934` is the quote being converted and
   whose `field_2755` is empty; of those, the one whose agreement is signed; a paid Xero invoice as the tie-break;
   not exactly one → stop and tell Ops, create nothing. Paid status was NOT checked (the Xero connector was signed out).
+  **Patched live 2026-12-09 (Micah: "fix the scenario")** through the Make connector: [125] now matches ALL of
+  `field_934` contains the webhook's `ogproposal` AND `field_2755` is blank (the project-link OR is gone); a new router
+  [138] sends the run on only when `ogproposal` exists and `125.__IMTLENGTH__` = 1 (route 0 → the old router [10],
+  everything else unchanged); otherwise route 1 posts ONE Slack notice ([139], True Up Bot, the #installation-deals
+  channel C01FU6A2W4S, Ignore handler [140]) naming the SOW and the count, and creates nothing. The "signed agreement" /
+  "paid invoice" tie-breaks are NOT built: two base acceptances on one quote stop the run for Ops to resolve (delete or
+  detach the withdrawn one, run again). Checked by reading Knack directly with the new filter: Polyguard → #1313 only,
+  39349107809 → #1187 only, Glenn Heights → #1180 + #1188 (stops). Not run live yet.
+- **Reading Knack directly (2026-12-09)**: this environment carries a Knack REST key as a network secret for
+  api.knack.com (the proxy injects `X-Knack-REST-API-Key`; send any dummy value plus `X-Knack-Application-Id:
+  594319f83817c2580c853138`). Use `GET https://api.knack.com/v1/objects/<object>/records?filters=<json>&rows_per_page=…`
+  for record reads instead of building a temporary Make read scenario. Never print or commit the key.
 - **Cleaning up the three converted projects (2026-11-29, approved, NOT run)**: every record each pass made was read off
   the Make runs (348 duplicates: 202 install items, 130 empty photo slots, 8 file requirements, 4 closeouts, 4
   questionnaires). Each pass re-pointed the project's existing photos (`field_2849`) and files (`field_2850`) at ITS OWN
