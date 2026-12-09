@@ -2028,8 +2028,11 @@ handler on its task read: a ClickUp 500 on 11/19 dropped Candlewood's prepare bi
 - **"all the logistics" → Greenlit, and SVS gets "greenlit" (2026-12-09)** — Micah: "We need a 'Greenlit' stage on the
   SVS side". The SCW status was RENAMED in ClickUp's UI (ID `sc48524051_TYnaHbAL` kept, so 11.01 [85] / 21.03 [22] /
   21.04 [22], which set it by ID, needed nothing); SVS got `greenlit` between final bid submitted and schedule work
-  (SVS's statuses moved from the "Subcontractor Lists" folder to the SVS list itself, so other lists in that folder
-  do not have it). Rule now: SCW Greenlit = SVS greenlit; getting agreement/payment still = final bid submitted.
+  — on the "Subcontractor Lists" FOLDER's shared statuses (folder 90140392436), so every list in the folder has it.
+  Adding it in the list's own settings had briefly moved SVS onto list-only statuses; `list.update`
+  `{ override_statuses: false }` put SVS back on the folder set (ClickUp answers 500 to that call but applies it —
+  re-read the list's `status_group`: `cat_<folderId>` = folder statuses, `subcat_<listId>` = the list's own). Status
+  ids are now `c90140392436_…`; Make writes SVS statuses by NAME, so nothing broke. Rule now: SCW Greenlit = SVS greenlit; getting agreement/payment still = final bid submitted.
   Patched live: 00.00 [241] (the "all the logistics" → final bid submitted entry removed; greenlit falls through),
   13.01 [20] (also skips SCW greenlit + SVS final bid submitted, so a lagging SVS task never pulls a won SCW task
   back), 11.01 [122] (accepts both names), and the Knack 1 writers that typed the name — "CoC, Agreement … is Signed"
