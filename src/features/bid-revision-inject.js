@@ -1559,6 +1559,13 @@
     var jsonRef = { data: changeJson };
     var wrap = document.createElement('div');
 
+    // Already sent from this tab: Processing, never offered again.
+    var sendGuard = window.SCW && SCW.revSendGuard;
+    if (sendGuard && sendGuard.isSent(revisionId)) {
+      wrap.appendChild(sendGuard.processingEl());
+      return wrap;
+    }
+
     var actions = document.createElement('div');
     actions.className = P + '-actions';
 
@@ -1651,6 +1658,11 @@
    */
   function submitRevisionAction(revisionId, action, reason, wrapEl, extra) {
     extra = extra || {};
+    var guard = window.SCW && SCW.revSendGuard;
+    if (guard && guard.isSent(revisionId)) {
+      if (wrapEl) { wrapEl.innerHTML = ''; wrapEl.appendChild(guard.processingEl()); }
+      return;
+    }
 
     // Build full item data from the revision record
     var revEntry = null;
@@ -1708,13 +1720,19 @@
     // Update field_2645 directly first, then fire webhook
     var directStatus = {};
     directStatus['field_2645'] = extra.outcome === 'rejected' ? 'Rejected' : 'Accepted';
-    SCW.knackAjax({
-      url: SCW.knackRecordUrl(CFG.revisionView, revisionId),
-      type: 'PUT',
-      data: JSON.stringify(directStatus),
-      success: function () { SCW.debug('[BidRevInject] Status updated:', revisionId); },
-      error: function () { console.warn('[BidRevInject] Status update failed:', revisionId); },
-    });
+    if (guard) {
+      guard.putAll([{ id: revisionId, url: SCW.knackRecordUrl(CFG.revisionView, revisionId), data: directStatus }]);
+      // Mark BEFORE posting: this line is never posted again from this tab.
+      guard.markSent([revisionId]);
+    } else {
+      SCW.knackAjax({
+        url: SCW.knackRecordUrl(CFG.revisionView, revisionId),
+        type: 'PUT',
+        data: JSON.stringify(directStatus),
+        success: function () { SCW.debug('[BidRevInject] Status updated:', revisionId); },
+        error: function () { console.warn('[BidRevInject] Status update failed:', revisionId); },
+      });
+    }
 
     SCW.knackAjax({
       url:  webhookUrl,
@@ -2819,7 +2837,21 @@
     return item;
   }
 
+  var _bulkBusy = false;
   function fireRevisionAction(action, revs, btn) {
+    var guard = window.SCW && SCW.revSendGuard;
+    if (_bulkBusy) return;
+    // Lines already posted from this tab are never posted again.
+    if (guard) {
+      var fresh = guard.unsent(revs);
+      if (!fresh.length) {
+        btn.textContent = 'Already sent \u2014 processing\u2026';
+        btn.disabled = true;
+        return;
+      }
+      revs = fresh;
+    }
+    _bulkBusy = true;
     btn.disabled = true;
     btn.textContent = action === 'accept' ? 'Accepting\u2026' : 'Rejecting\u2026';
 
@@ -2862,8 +2894,14 @@
     var statusDone = 0;
     var statusTotal = revs.length;
 
+    var statusFailed = 0;
+    var ids = revs.map(function (r) { return r.id; });
+
     function fallbackLocalRefresh() {
-      btn.textContent = action === 'accept' ? 'Accepted \u2713' : 'Rejected \u2713';
+      _bulkBusy = false;
+      btn.textContent = statusFailed
+        ? (revs.length + ' sent \u00b7 ' + statusFailed + ' status not updated yet')
+        : (action === 'accept' ? 'Accepted \u2713' : 'Rejected \u2713');
       setTimeout(function () {
         if (Knack.views[CFG.revisionView] && Knack.views[CFG.revisionView].model) {
           Knack.views[CFG.revisionView].model.fetch();
@@ -2882,6 +2920,8 @@
       // in one swoop instead of polling individually. On any other
       // outcome, fall back to the local re-inject path.
       btn.textContent = action === 'accept' ? 'Accepting\u2026' : 'Rejecting\u2026';
+      // Mark BEFORE posting: these ids are never posted again from this tab.
+      if (guard) guard.markSent(ids);
       SCW.knackAjax({
         url: REV_ACTION_WEBHOOK,
         type: 'POST',
@@ -2889,32 +2929,42 @@
         success: function (resp) {
           var ok = !!(resp && (resp.success === true ||
             (typeof resp === 'string' && /"success"\s*:\s*true/.test(resp))));
-          if (ok) {
+          if (ok && !statusFailed) {
             btn.textContent = action === 'accept' ? 'Accepted \u2713' : 'Rejected \u2713';
             window.location.reload();
             return;
           }
           fallbackLocalRefresh();
         },
-        error: function () { fallbackLocalRefresh(); }
+        error: function (xhr) {
+          var st = (xhr && xhr.status) || 0;
+          if (guard && st >= 400 && st < 500 && st !== 408 && st !== 429) guard.unmark(ids);
+          fallbackLocalRefresh();
+        }
       });
     }
 
     var statusData = {};
     statusData['field_2645'] = statusVal;
-    for (var si = 0; si < revs.length; si++) {
-      (function (revId) {
-        SCW.knackAjax({
-          url: SCW.knackRecordUrl(CFG.revisionView, revId),
-          type: 'PUT',
-          data: JSON.stringify(statusData),
-          success: function () { statusDone++; if (statusDone >= statusTotal) onAllStatusUpdated(); },
-          error: function () { statusDone++; if (statusDone >= statusTotal) onAllStatusUpdated(); },
-        });
-      })(revs[si].id);
+    var items = revs.map(function (r) {
+      return { id: r.id, url: SCW.knackRecordUrl(CFG.revisionView, r.id), data: statusData };
+    });
+    if (guard) {
+      guard.putAll(items).then(function (results) {
+        statusDone = results.length;
+        statusFailed = results.filter(function (x) { return !x || !x.ok; }).length;
+        onAllStatusUpdated();
+      });
+    } else {
+      var qi = 0;
+      (function nextPut() {
+        if (qi >= items.length) { onAllStatusUpdated(); return; }
+        var it = items[qi++];
+        SCW.knackAjax({ url: it.url, type: 'PUT', data: JSON.stringify(it.data),
+          success: function () { statusDone++; nextPut(); },
+          error: function () { statusDone++; statusFailed++; nextPut(); } });
+      })();
     }
-
-    if (!statusTotal) onAllStatusUpdated();
   }
 
   /**

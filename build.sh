@@ -170,6 +170,7 @@ cat \
   src/features/sales-change-request/submit.js \
   src/features/sales-change-request/revision-inject.js \
   src/features/sales-change-request/init.js \
+  src/features/revision-send-guard.js \
   src/features/bid-revision-inject.js \
   src/features/sub-variant-bid.js \
   src/features/revision-accept-reject.js \

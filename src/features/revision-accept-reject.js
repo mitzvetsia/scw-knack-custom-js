@@ -150,6 +150,14 @@
 
   function sendAction(action, recordId, pkgName, btn) {
     var label = action === 'accept' ? 'Accept' : 'Reject';
+    // Never answer the same revision request twice from this tab.
+    var guard = window.SCW && SCW.revSendGuard;
+    var guardKey = 'req:' + recordId;
+    if (guard && guard.isSent(guardKey)) {
+      btn.disabled = true;
+      btn.textContent = 'Already sent \u2014 processing\u2026';
+      return;
+    }
 
     if (!window.confirm(label + ' revision for ' + (pkgName || 'this package') + '?')) return;
 
@@ -172,6 +180,7 @@
       if (u) payload.user = { id: u.id || '', name: u.name || '', email: u.email || '' };
     } catch (ex) { /* user attrs unavailable */ }
 
+    if (guard) guard.markSent([guardKey]);
     $.ajax({
       url: WEBHOOK,
       type: 'POST',
@@ -187,6 +196,8 @@
           btn.textContent = label + 'ed \u2713';
           startPolling(action, pkgName);
         } else {
+          var st = (xhr && xhr.status) || 0;
+          if (guard && st >= 400 && st < 500 && st !== 408 && st !== 429) guard.unmark([guardKey]);
           btn.textContent = 'Failed';
           setTimeout(function () { btn.textContent = label; btn.disabled = false; }, 3000);
         }

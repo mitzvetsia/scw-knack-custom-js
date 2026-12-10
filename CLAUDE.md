@@ -1791,6 +1791,26 @@ Make, not on the sub's acceptance (decided 2026-10-22):
   package, the package fallback, the no-SOW report, rerender throwing, the accessory flag, the already-off
   no-op, the "Not on this SOW" targets: one other SOW, two, none, the two-group submit).
 
+## A change-request answer is never posted twice (2026-12-10) — `src/features/revision-send-guard.js`
+
+Cobblestone 63532389446 (SR375, bids 422 / 546): Make 07.06 "Subcontractor Revision Response: INDIVIDUAL accept / reject"
+(4676986) ran twice 10 s apart on 2026-12-07 for one revision request (16 ADD items, then 6 of the same), and six cameras
+were created twice on the survey (RA-E-002's two copies are the +$725 on bid 546). Read off the code: worksheet-v2
+`fireBulkAction` fired one status PUT per line at once, counted a refused (429) PUT as done, and posted the webhook; the
+lines whose PUT failed still read Pending after the refetch, "Accept all" was offered again, and the second click posted
+them again. `SCW.revSendGuard` (loaded before bid-revision-inject.js): `putAll` = the status PUTs through a capped queue
+(2 in flight, 150 ms apart, 429 / 408 / 5xx / network retried ×4 with backoff, settles to `{ ok, id, status }`); a SENT
+set (module + sessionStorage `scwRevSent`, 10 min TTL) marked just BEFORE the webhook POST. Every answer path checks it:
+worksheet-v2/change-requests.js (card Approve / Reject, the bar's Accept / Reject All and per-type buttons),
+bid-revision-inject.js (`submitRevisionAction`, `fireRevisionAction`) and revision-accept-reject.js (whole-request,
+keyed `req:<id>`). A sent line renders "⏳ Processing…" instead of its buttons and is filtered out of any later payload;
+a refused webhook (4xx other than 408 / 429) un-marks so it can be retried; a status PUT that finally fails is said
+("N sent; M status not updated yet") instead of leaving the line actionable. **Make 07.06 patched live the same day**:
+on the ADD route [142] searches SITE SURVEY_line items for `field_2404` = the SOW line AND `field_2415` = the request's
+bid (limit 1), and the create [33] runs only when it found nothing (`142.id` not exist), so a resend from another tab or
+user cannot duplicate either (status can't be the guard: the page sets Accepted before the webhook). Not run live yet.
+The Cobblestone duplicates are being cleaned up in the FMM session. Test: `tests/worksheet-v2/test-rev-double-accept.js`.
+
 ## Bid / SOW filter choice: per tab, never erased by a rebuild (2026-10-22) — `worksheet-v2/sow-filter.js`
 
 Slack (SVS, survey / bid page view_3505): "as I am reviewing the different variants … Knack is resetting

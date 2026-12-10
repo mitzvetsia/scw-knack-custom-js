@@ -740,6 +740,13 @@
 
     var wrap = document.createElement('div');
     wrap.setAttribute('data-scw-ws-v2-rev-wrap', revisionId);
+    // Already sent from this tab (single or bulk): show Processing, never
+    // offer the answer again until the record stops reading Pending.
+    var guard = window.SCW && SCW.revSendGuard;
+    if (guard && guard.isSent(revisionId)) {
+      wrap.appendChild(guard.processingEl());
+      return wrap;
+    }
     var actions = document.createElement('div');
     actions.className = P + '-actions';
 
@@ -933,6 +940,11 @@
     // time (the success path refetches + re-injects, which would clobber a
     // second in-flight submit anyway).
     if (_busy) { showToast('A change request is already being submitted…', 'work'); return; }
+    var guard = window.SCW && SCW.revSendGuard;
+    if (guard && guard.isSent(revisionId)) {
+      showToast('Already sent — waiting for it to update.', 'work'); hideToast(3000);
+      return;
+    }
     _busy = true;
     var outcomeLabel = extra.outcome === 'rejected' ? 'Rejecting' :
       extra.outcome === 'accepted with changes' ? 'Approving (with changes)' : 'Approving';
@@ -969,9 +981,13 @@
 
     var directStatus = {};
     directStatus[CFG.fields.status.key] = extra.outcome === 'rejected' ? 'Rejected' : 'Accepted';
-    SCW.knackAjax({ url: SCW.knackRecordUrl(CFG.revisionView, revisionId), type: 'PUT',
+    var statusItem = { id: revisionId, url: SCW.knackRecordUrl(CFG.revisionView, revisionId), data: directStatus };
+    if (guard) guard.putAll([statusItem]);
+    else SCW.knackAjax({ url: statusItem.url, type: 'PUT',
       data: JSON.stringify(directStatus), success: function () {}, error: function () {} });
 
+    // Mark BEFORE posting: from here on this line is never posted again.
+    if (guard) guard.markSent([revisionId]);
     SCW.knackAjax({
       url: webhookUrl, type: 'POST', data: JSON.stringify(payload), timeout: 90000,
       success: function (resp) {
@@ -1021,6 +1037,10 @@
       },
       error: function (xhr) {
         console.error('[ws-v2-rev]', action, 'failed', revisionId, xhr.status);
+        // A refused request (4xx, not 408/429) never reached the scenario:
+        // allow a retry. Anything else (timeout, 5xx, opaque 0) may have run.
+        var st = (xhr && xhr.status) || 0;
+        if (guard && st >= 400 && st < 500 && st !== 408 && st !== 429) guard.unmark([revisionId]);
         _busy = false;
         showToast('Submit failed — please reload and try again.', 'err');
         hideToast(5000);
@@ -1329,6 +1349,21 @@
   function fireBulkAction(action, revs, btn) {
     if (!revs.length) return;
     if (_busy) { showToast('A change request is already being submitted…', 'work'); return; }
+    var guard = window.SCW && SCW.revSendGuard;
+    // Lines already posted from this tab are never posted again (the
+    // Cobblestone double-accept: a second "Accept all" re-sent the lines
+    // whose status PUT had failed).
+    var skipped = 0;
+    if (guard) {
+      var fresh = guard.unsent(revs);
+      skipped = revs.length - fresh.length;
+      revs = fresh;
+    }
+    if (!revs.length) {
+      showToast('Already sent — waiting for ' + skipped + ' item' + (skipped === 1 ? '' : 's') + ' to update.', 'work');
+      hideToast(3500);
+      return;
+    }
     _busy = true;
     btn.disabled = true;
     btn.textContent = action === 'accept' ? 'Accepting…' : 'Rejecting…';
@@ -1357,37 +1392,59 @@
 
     var statusVal = action === 'accept' ? 'Accepted' : 'Rejected';
     var statusData = {}; statusData[CFG.fields.status.key] = statusVal;
-    var done = 0, total = revs.length;
+    var statusFailed = 0;
 
     function refreshAll() {
       _busy = false;
       btn.textContent = action === 'accept' ? 'Accepted ✓' : 'Rejected ✓';
-      showToast(revs.length + ' change request' + (revs.length === 1 ? '' : 's') +
-        ' ' + (action === 'accept' ? 'approved' : 'rejected') + ' ✓', 'ok');
-      hideToast(3000);
+      var verb = action === 'accept' ? 'approved' : 'rejected';
+      if (statusFailed) {
+        showToast(revs.length + ' item' + (revs.length === 1 ? '' : 's') + ' sent (' + verb + '); ' +
+          statusFailed + ' status not updated yet — they show as Processing and will not be sent again.', 'work');
+        hideToast(7000);
+      } else {
+        showToast(revs.length + ' change request' + (revs.length === 1 ? '' : 's') +
+          ' ' + verb + ' ✓', 'ok');
+        hideToast(3000);
+      }
       setTimeout(function () {
         if (Knack.views[CFG.revisionView] && Knack.views[CFG.revisionView].model) Knack.views[CFG.revisionView].model.fetch();
         if (Knack.views[CFG.targetView] && Knack.views[CFG.targetView].model) Knack.views[CFG.targetView].model.fetch();
         setTimeout(inject, 1500);
       }, 800);
     }
+    var ids = revs.map(function (r) { return r.id; });
     function fireWebhook() {
+      // Mark BEFORE posting: these ids are never posted again from this tab.
+      if (guard) guard.markSent(ids);
       SCW.knackAjax({
         url: webhookUrl, type: 'POST', data: JSON.stringify(payload), timeout: 90000,
         success: function () { refreshAll(); },
-        error:   function () { refreshAll(); }
+        error:   function (xhr) {
+          var st = (xhr && xhr.status) || 0;
+          if (guard && st >= 400 && st < 500 && st !== 408 && st !== 429) guard.unmark(ids);
+          refreshAll();
+        }
       });
     }
-    for (var si = 0; si < revs.length; si++) {
-      (function (revId) {
-        SCW.knackAjax({
-          url: SCW.knackRecordUrl(CFG.revisionView, revId), type: 'PUT', data: JSON.stringify(statusData),
-          success: function () { done++; if (done >= total) fireWebhook(); },
-          error:   function () { done++; if (done >= total) fireWebhook(); }
-        });
-      })(revs[si].id);
+    var items = revs.map(function (r) {
+      return { id: r.id, url: SCW.knackRecordUrl(CFG.revisionView, r.id), data: statusData };
+    });
+    if (guard) {
+      guard.putAll(items).then(function (results) {
+        statusFailed = results.filter(function (x) { return !x || !x.ok; }).length;
+        fireWebhook();
+      });
+    } else {
+      // No guard loaded (should not happen): one at a time, never 16 at once.
+      var qi = 0;
+      (function nextPut() {
+        if (qi >= items.length) { fireWebhook(); return; }
+        var it = items[qi++];
+        SCW.knackAjax({ url: it.url, type: 'PUT', data: JSON.stringify(it.data),
+          success: nextPut, error: function () { statusFailed++; nextPut(); } });
+      })();
     }
-    if (!total) fireWebhook();
   }
 
   var _barSig = '';
@@ -1424,7 +1481,8 @@
 
     // Rebuild only when the revision set changes — otherwise keep the live bar
     // (and its click handler) so frequent re-injects don't swallow clicks.
-    var sig = all.map(function (r) { return r.id + ':' + actionOf([r]); }).sort().join('|');
+    var _g = window.SCW && SCW.revSendGuard;
+    var sig = all.map(function (r) { return r.id + ':' + actionOf([r]) + (_g && _g.isSent(r.id) ? ':s' : ''); }).sort().join('|');
     if (existing && sig === _barSig) return;
     if (existing) existing.remove();
     _barSig = sig;
@@ -1467,8 +1525,10 @@
     rejectAll.textContent = 'Reject All';
     rejectAll.addEventListener('click', function (e) {
       e.stopPropagation();
-      if (!window.confirm('Reject all ' + all.length + ' change request(s)?')) return;
-      fireBulkAction('reject', all, rejectAll);
+      var act = _g ? _g.unsent(all) : all;
+      if (!act.length) { fireBulkAction('reject', all, rejectAll); return; }
+      if (!window.confirm('Reject all ' + act.length + ' change request(s)?')) return;
+      fireBulkAction('reject', act, rejectAll);
     });
     var acceptAll = document.createElement('button');
     acceptAll.type = 'button';
@@ -1476,8 +1536,10 @@
     acceptAll.textContent = 'Accept All';
     acceptAll.addEventListener('click', function (e) {
       e.stopPropagation();
-      if (!window.confirm('Accept all ' + all.length + ' change request(s)?')) return;
-      fireBulkAction('accept', all, acceptAll);
+      var act = _g ? _g.unsent(all) : all;
+      if (!act.length) { fireBulkAction('accept', all, acceptAll); return; }
+      if (!window.confirm('Accept all ' + act.length + ' change request(s)?')) return;
+      fireBulkAction('accept', act, acceptAll);
     });
     head.appendChild(rejectAll);
     head.appendChild(acceptAll);
@@ -1949,6 +2011,6 @@
       setTimeout(boot, 300);
     });
 
-  ns.changeRequests = { inject: inject, boot: boot };
+  ns.changeRequests = { inject: inject, boot: boot, _fireBulkAction: fireBulkAction, _buildActionButtons: buildActionButtons };
 })();
 /*** END WORKSHEET V2 — CHANGE REQUESTS **************************************/
