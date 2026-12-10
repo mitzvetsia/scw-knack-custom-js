@@ -277,6 +277,7 @@ cat \
   src/features/customer-questionnaire.js \
   src/features/customer-account-link.js \
   src/features/customer-questionnaire-scene.js \
+  src/features/config-field-form-help.js \
   src/features/client-questionnaire-list.js \
   src/features/client-sites-list.js \
   src/features/send-coc-button.js \

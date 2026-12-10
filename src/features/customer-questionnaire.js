@@ -48,7 +48,7 @@
       'Short Text': 'text', 'Text': 'text',
       'Long Text': 'textarea', 'Paragraph': 'textarea', 'Paragraph Text': 'textarea', 'Rich Text': 'textarea',
       'Number': 'number',
-      'Yes-No': 'yesno', 'Yes/No': 'yesno', 'Boolean': 'yesno',
+      'Yes-No': 'yesno', 'Yes/No': 'yesno', 'Boolean': 'yesno', 'Checkbox': 'yesno',
       'Single Select': 'select', 'Dropdown': 'select',
       'Multi Select': 'multiselect', 'Multi-Select': 'multiselect',
       'Date': 'date'
