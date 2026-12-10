@@ -79,7 +79,12 @@
     return String(rec[key] == null ? '' : rec[key]).trim().toLowerCase() === 'yes';
   }
 
-  function fetchPage(page) {
+  // Retry a failed page (2026-12-10 — one refused request on page load left
+  // the catalog missing for the whole visit, and every add-item product list
+  // fell back to the SOW's own rows): 0 / 408 / 429 / 5xx, up to 4 tries.
+  var MAX_TRIES = 4;
+  function fetchPage(page, attempt) {
+    attempt = attempt || 1;
     $.ajax({
       url: 'https://api.knack.com/v1/objects/' + PRODUCT_OBJECT +
            '/records?rows_per_page=1000&filters=' + filters + '&page=' + page,
@@ -138,7 +143,15 @@
         }
       },
       error: function (xhr) {
-        console.warn('[product-catalog-loader] fetch failed', xhr && xhr.status);
+        var st = xhr ? xhr.status : 0;
+        var transient = st === 0 || st === 408 || st === 429 || st >= 500;
+        if (transient && attempt < MAX_TRIES) {
+          var wait = 1000 * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 400);
+          console.warn('[product-catalog-loader] page ' + page + ' failed (HTTP ' + st + '), retry ' + attempt + ' in ' + wait + ' ms');
+          setTimeout(function () { fetchPage(page, attempt + 1); }, wait);
+          return;
+        }
+        console.warn('[product-catalog-loader] fetch failed', st);
         if (_ready) _ready(productMap);
       }
     });

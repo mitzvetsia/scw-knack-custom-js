@@ -1459,6 +1459,18 @@ modal inherits from 05.01 (pre-existing, not changed): License qty is ignored (o
 product), exterior/plenum come from the PRODUCT not the toggles, Materials accessories (`field_2206`)
 create SOW Line Items (object_105), not survey items. Test: `tests/worksheet-v2/test-survey-add-item-form.js`.
 
+**No catalog on the page (2026-12-10 — Graham, sales SOW 69400120371: "adding cams or NVRs is only giving me these
+default options"; Lee: "the camera field should not populate assumptions")**: the product lists come from
+`SCW.productMap` (the Builder snippet `knack-snippets/product-catalog-loader.snippet.js`). When it has not loaded, the modal
+fell back to the products already on the page's rows and ignored the item type, so a new SOW whose only rows were its default
+assumptions offered "Default: Site Access…" under Camera or Reader and typing a model found nothing. The catalog itself was
+fine (296 enabled products read back on 2026-12-10); the snippet fetches ONCE with no retry, so one refused request at page
+load leaves it missing for the visit. Now: the fallback lists only rows of the chosen bucket (`rowBucketId`: `field_2219`,
+survey `field_2366`); an amber note says the catalog has not loaded ("…reload the page"); the open modal rebuilds itself,
+type and picks kept, on `scw-mounting-box-products-ready`. The snippet file retries a failed page (0 / 408 / 429 / 5xx, four
+tries, backoff) — **re-paste it into Builder** (fill the key at paste time) for that half. Test:
+`tests/worksheet-v2/test-sow-add-no-catalog.js`.
+
 ## Services productized in the add-item modals (2026-10-23) — `worksheet-v2/sow-add-item-form.js`
 
 "I need to be able to productize services just like assumptions on the add-to-SOW and add-to-survey

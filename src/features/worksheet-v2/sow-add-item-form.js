@@ -601,6 +601,24 @@
     for (var i = 0; i < buckets.length; i++) if (buckets[i].id === mine) return buckets[i];
     return null;
   }
+  /** True once the Builder snippet has published the catalog (an empty map
+   *  counts as not loaded, the product-catalog.js rule). */
+  function catalogLoaded() {
+    var pmap = (window.SCW && SCW.productMap) || null;
+    if (!pmap) return false;
+    for (var k in pmap) if (Object.prototype.hasOwnProperty.call(pmap, k)) return true;
+    return false;
+  }
+  /** A worksheet row's own bucket id (SOW field_2219, survey field_2366). */
+  function rowBucketId(a) {
+    var keys = ['field_2219_raw', 'field_2366_raw'];
+    for (var i = 0; i < keys.length; i++) {
+      var raw = a && a[keys[i]];
+      if (Array.isArray(raw) && raw[0] && raw[0].id) return raw[0].id;
+      if (raw && raw.id) return raw.id;
+    }
+    return '';
+  }
   // Products: ONE list, filtered to the chosen bucket via SCW.productMap /
   // SCW.productBucketMap (Builder-snippet globals). Falls back to the
   // products already on the worksheet's rows when the catalog is absent.
@@ -629,6 +647,11 @@
       var models = viewModels(viewKey);
       for (var i = 0; i < models.length; i++) {
         var a = models[i] && models[i].attributes;
+        // The fallback honours the item type too: a row of another bucket
+        // never offers its product (2026-12-10 — "the camera field should
+        // not populate assumptions": with no catalog, a new SOW's only rows
+        // were its default assumptions, and the Camera list showed them).
+        if (bucketId && rowBucketId(a) !== bucketId) continue;
         var raw = a && (a.field_1949_raw || a.field_2627_raw);
         if (!Array.isArray(raw)) continue;
         for (var j = 0; j < raw.length; j++) {
@@ -1168,8 +1191,16 @@
     var errEl = modal.querySelector('.scw-sowadd__err');
     var combos = {};
 
+    // The catalog may land after the modal opened (cold load, or the
+    // snippet's retry): rebuild the form with the user's picks kept.
+    function onCatalog() {
+      if (!overlay.parentNode) return;
+      render(st.productIds.slice());
+    }
+    document.addEventListener('scw-mounting-box-products-ready', onCatalog);
     function close() {
       document.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('scw-mounting-box-products-ready', onCatalog);
       if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
       if (typeof callerOpts.onClose === 'function') callerOpts.onClose();
     }
@@ -1378,6 +1409,13 @@
       if (subCanAddNotice) {
         chipRow.insertAdjacentHTML('beforeend', '<p class="scw-sowadd__note">Products aren’t filtered to “subcontractor can add” on this page ' +
           '(no flag source loaded) — showing every product.</p>');
+      }
+      if (!catalogLoaded()) {
+        chipRow.insertAdjacentHTML('beforeend', '<p class="scw-sowadd__note" data-scw-sowadd-nocatalog>' +
+          'The product catalog hasn’t loaded on this page yet, so the product lists hold only products already on this ' +
+          (survey ? 'survey' : 'SOW') + '. They fill in by themselves once it arrives. If nothing changes within a few ' +
+          'seconds, reload the page.</p>');
+        try { console.warn('[scw-sow-add] SCW.productMap is not loaded (Builder snippet product-catalog-loader) — product lists fall back to this page\'s own rows.'); } catch (e) { /* ignore */ }
       }
       body.appendChild(chipRow);
       chipRow.querySelector('.scw-sowadd__chips').addEventListener('click', function (e) {
