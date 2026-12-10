@@ -12,7 +12,7 @@ document.body.innerHTML = '<div id="view_4017"><form>' +
   inp('field_2924', '<select><option>IP Cameras</option></select>') +
   inp('field_2925', '<input type="text" value="">') +
   inp('field_2922', '<input type="text" value="">') +
-  inp('field_2923', '<select><option>Short text</option><option>Single Select</option><option>Multi Select</option><option>yes-no</option><option>Checkbox</option></select>') +
+  inp('field_2923', '<select><option value="">Select...</option><option>Short text</option><option>Single Select</option><option>Multi Select</option><option>yes-no</option><option>Checkbox</option></select>') +
   inp('field_2929', '<textarea></textarea>') +
   inp('field_2926', '<select><option>No</option></select>') +
   inp('field_2927', '<input type="text">') +
@@ -37,6 +37,13 @@ function set(fk, val) {
   else el.value = val;
   el.dispatchEvent(new window.Event('input', { bubbles: true }));
 }
+const box = view.querySelector('#kn-input-field_2929 textarea');
+ok(box.placeholder === '', 'no placeholder before a type is picked');
+ok(!view.querySelector('#kn-input-field_2929').classList.contains('scw-cfh-dim'), 'choices not dimmed while no type is picked');
+set('field_2923', 'Single Select');
+ok(/one choice per line/i.test(box.placeholder) && /Continuous\nMotion only/.test(box.placeholder), 'Single Select puts the instructions in the box');
+set('field_2923', 'Short text');
+ok(box.placeholder === '', 'a non-select type takes them out again');
 set('field_2922', 'Recording Schedule');
 ok(/recording_schedule/.test(live('field_2925')), 'blank key shows the key the label makes');
 set('field_2925', 'Rec Sched');

@@ -54,6 +54,9 @@
     'questionnaire. It does not show on the deployment pages yet.';
 
   var SELECT_TYPES = { 'single select': 1, 'multi select': 1 };
+  var CHOICES_PLACEHOLDER = 'Type one choice per line, for example:\n' +
+    'Continuous\nMotion only\nScheduled\n\n' +
+    'Press Enter between choices. No commas, no bullets.';
 
   function injectCss() {
     if (document.getElementById(STYLE_ID)) return;
@@ -71,7 +74,8 @@
       '.' + P + '-warn{color:#b45309}',
       '.' + P + '-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}',
       '.' + P + '-chip{border:1px solid #94a3b8;border-radius:999px;padding:1px 9px;background:#fff;font-size:11.5px}',
-      '.' + P + '-dim{opacity:.45}'
+      '.' + P + '-dim{opacity:.45}',
+      '.' + P + '-choices-box::placeholder{color:#94a3b8;opacity:1;font-style:italic}'
     ].join('\n');
     var s = document.createElement('style');
     s.id = STYLE_ID;
@@ -134,6 +138,8 @@
   function typeOf(view) {
     var el = inputOf(view, F.type);
     var v = el ? (el.value || '') : '';
+    // Knack's empty option ("Select...") has a blank value: nothing chosen yet.
+    if (!v || v === 'kn-blank') return '';
     if (el && el.tagName === 'SELECT' && el.selectedIndex >= 0 && el.options[el.selectedIndex]) {
       v = el.options[el.selectedIndex].text || v;
     }
@@ -165,6 +171,13 @@
     var choices = choicesEl ? parseChoices(choicesEl.value) : [];
     var cw = wrapOf(view, F.choices);
     if (cw) cw.classList.toggle(P + '-dim', !!type && !isSelect && !choices.length);
+    // Instructions inside the box, only for the select types: grayed placeholder text that
+    // goes away as soon as anything is typed (and comes back if the box is emptied).
+    if (choicesEl && 'placeholder' in choicesEl) {
+      choicesEl.classList.add(P + '-choices-box');
+      var ph = isSelect ? CHOICES_PLACEHOLDER : '';
+      if (choicesEl.placeholder !== ph) choicesEl.placeholder = ph;
+    }
     var html = '';
     if (choices.length && !isSelect && type) {
       html = '<span class="' + P + '-warn">These choices are ignored: only Single Select and Multi Select use them.</span>';

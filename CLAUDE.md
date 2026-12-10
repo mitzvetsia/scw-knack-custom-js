@@ -3160,7 +3160,7 @@ Delete on view_3325, the "Scopes of Work" grid on BUILD SOW (Projects → Projec
 Manage Config Fields (scene_1343): a "How this form works" panel above the form, a hint under every input (what the
 deliverables worksheet / customer questionnaire actually do with that column) and live checks — the key a blank SYS_key will
 get, a malformed key, the parsed choices as chips (ONE PER LINE; a single line with commas is called out), choices on a
-non-select type, a select with none, a default that is not a choice / not Yes-No / not a number. Facts the hints state:
+non-select type, a select with none, a default that is not a choice / not Yes-No / not a number. On Single / Multi Select the choices box carries the instructions as grayed placeholder text (gone as soon as anything is typed; none for other types); "Select..." with nothing picked dims nothing. Facts the hints state:
 INPUT_required is an asterisk only (nothing enforces it); FLAG_show to subcontractor (`field_2989`) and FLAG_include in qa
 checklist (`field_3276`) are read by nothing; the tooltip (`field_2938`) shows only in the customer questionnaire's field
 guide. Same day: the INPUT_type option "Checkbox" was silently dropped by both readers (no INPUT_TYPES entry) and now maps to
