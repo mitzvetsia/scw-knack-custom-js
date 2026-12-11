@@ -699,7 +699,12 @@
     var sowLine = (s.sowRefs && s.sowRefs.length)
       ? '<span class="' + CARDS_CLS + '-sow">For SOW <b>' + esc(s.sowRefs.join(', ')) + '</b></span>'
       : (s.grid ? '<span class="' + CARDS_CLS + '-sow ' + CARDS_CLS + '-warn">No SOW from SCW</span>' : '');
-    return '<button type="button" role="tab" class="' + CARDS_CLS + '-tab' + (on ? ' is-on' : '') + '" ' +
+    // A div, not a button: the card carries its own "Preview bid" link, and a
+    // link inside a <button> is invalid markup. Keyboard: tabindex + the
+    // Enter / Space handler in bind().
+    var cfg = ctxCfg(viewKey);
+    var preview = (cfg && s.grid) ? bidPageHref(cfg, s.id) : '';
+    return '<div role="tab" tabindex="0" class="' + CARDS_CLS + '-tab' + (on ? ' is-on' : '') + '" ' +
       'data-scw-ws-v2-sowctx-tab="' + esc(s.id) + '" aria-selected="' + (on ? 'true' : 'false') + '" ' +
       'title="' + esc(stripHtml(s.label || '') + ' · click: only this bid · shift-click: add to the view') + '">' +
       '<span class="' + CARDS_CLS + '-l1">' + dot(s.idx) +
@@ -714,7 +719,9 @@
         (s.total ? '<b>' + esc(s.total) + '</b>' : '') +
         (s.expires ? '<span>expires ' + esc(s.expires) + '</span>' : '') + '</span>' : '') +
       (s.extAsked ? '<span class="' + CARDS_CLS + '-ext">SCW asked to extend' + (s.extDate ? ' to ' + esc(s.extDate) : '') + '</span>' : '') +
-    '</button>';
+      (preview ? '<a class="' + CARDS_CLS + '-preview" data-scw-bidtabs-preview="' + esc(s.id) + '" href="' + esc(preview) + '" ' +
+        'title="Open this bid\'s Preview Bid page">Preview bid ›</a>' : '') +
+    '</div>';
   }
   /** The BIDs grid row's own element (its link / delete live there). */
   function gridRowEl(cfg, bidId) {
@@ -751,7 +758,6 @@
     if (!s) return '';
     var row = gridRowEl(cfg, s.id);
     var canDelete = !!(row && row.querySelector('a.kn-link-delete'));
-    var preview = bidPageHref(cfg, s.id);
     var notice = (s.grid && !(s.sowRefs && s.sowRefs.length))
       ? '<div class="' + CARDS_CLS + '-notice"><b>This bid has no scope of work from SCW.</b> Its items are what was on it before. ' +
         'If you expected new items on it, ask SCW to send the scope to this bid.</div>'
@@ -766,7 +772,6 @@
       '<span class="' + CARDS_CLS + '-acts">' +
         (canDelete ? '<button type="button" class="' + CARDS_CLS + '-btn ' + CARDS_CLS + '-btn--del" data-scw-bidtabs-delete="' + esc(s.id) + '">Delete bid</button>' : '') +
         (s.grid ? '<button type="button" class="scw-svb-bid-btn ' + CARDS_CLS + '-btn" data-bid-id="' + esc(s.id) + '">Create variant bid</button>' : '') +
-        (preview && s.grid ? '<a class="' + CARDS_CLS + '-btn ' + CARDS_CLS + '-btn--pri" href="' + esc(preview) + '">Preview bid</a>' : '') +
       '</span>' +
     '</div>';
   }
@@ -835,6 +840,10 @@
       C + '-money { display: flex !important; gap: 10px !important; flex-wrap: wrap !important; }',
       C + '-money b { color: #0f172a !important; font-variant-numeric: tabular-nums !important; }',
       C + '-ext { color: #b45309 !important; font-weight: 600 !important; }',
+      C + '-preview { align-self: flex-start !important; margin-top: 4px !important; font: 700 12.5px/1.2 system-ui, sans-serif !important; color: #fff !important;',
+      '  background: #163c6e !important; border-radius: 5px !important; padding: 5px 10px !important; text-decoration: none !important; white-space: nowrap !important; }',
+      C + '-preview:hover { background: #0f2d55 !important; }',
+      C + '-tab:not(.is-on) ' + C + '-preview { background: transparent !important; color: #163c6e !important; padding-left: 0 !important; }',
       C + '-detail { display: flex !important; flex-wrap: wrap !important; align-items: center !important; gap: 8px 16px !important; padding: 10px 14px !important; border-bottom: 1px solid #e2e8f0 !important; }',
       C + '-detail--mixed { background: #fffbeb !important; color: #92400e !important; }',
       C + '-detail--pick { background: #f8fafc !important; }',
@@ -992,6 +1001,8 @@
         confirmDelete(dbar && dbar.getAttribute('data-scw-ws-v2-sowctx-view'), del.getAttribute('data-scw-bidtabs-delete'));
         return;
       }
+      // The card's own "Preview bid" link navigates; it never picks the tab.
+      if (e.target && e.target.closest && e.target.closest('[data-scw-bidtabs-preview]')) return;
       var t = e.target && e.target.closest && e.target.closest('[data-scw-ws-v2-sowctx-tab], [data-scw-ws-v2-sowctx-choose]');
       if (!t) return;
       var bar = t.closest('.' + BAR_CLS);
@@ -1021,6 +1032,14 @@
         next = [id];
       }
       choose(viewKey, next);
+    }, true);
+    // Bid cards are role="tab" divs: Enter / Space pick them like a click.
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      var t = e.target;
+      if (!t || !t.getAttribute || t.getAttribute('role') !== 'tab' || !t.hasAttribute('data-scw-ws-v2-sowctx-tab')) return;
+      e.preventDefault();
+      t.click();
     }, true);
   }
 

@@ -3,7 +3,7 @@
 // folded in: one card per bid (B-number, Base / Variant, status, friendly name, matching SOW or an
 // amber "No SOW from SCW", items, total, expiration, the extension ask), "Not on any bid", "All ·
 // mixed", the "Add Alternative Bid" menu link as the last tab; under the open tab the notes, PDF,
-// Delete bid (asks first), Create variant bid (sub-variant-bid's button) and Preview bid. The grid
+// Delete bid (asks first) and Create variant bid (sub-variant-bid's button); Preview bid is ON each card. The grid
 // and the menu are hidden while the cards show (html.scw-bidtabs-on). Real FMM Towers ids.
 const fs = require('fs');
 const path = require('path');
@@ -108,14 +108,17 @@ ns.sowFilter.mount('view_3505');
 const on = cards().filter(c => c.classList.contains('is-on')).map(c => txt(c.querySelector('.scw-bidtabs-num')));
 check('a click works on that bid: its card is the open tab, the panel is released', [on, P.classList.contains('scw-ws-v2--sow-unchosen')], [['B223'], false]);
 const det = P.querySelector('.scw-bidtabs-detail');
-check('under B223: the no-SOW notice, the PDF link off the formatted cell, Delete | Create variant | Preview (destructive first, primary last)',
+check('under B223: the no-SOW notice, the PDF link off the formatted cell, Delete | Create variant (destructive first)',
   [/no scope of work from SCW/.test(txt(det.querySelector('.scw-bidtabs-notice'))), det.querySelector('.scw-bidtabs-facts a').getAttribute('href'),
    Array.from(det.querySelectorAll('.scw-bidtabs-acts > *')).map(b => txt(b))],
-  [true, 'https://x/b223.pdf', ['Delete bid', 'Create variant bid', 'Preview bid']]);
+  [true, 'https://x/b223.pdf', ['Delete bid', 'Create variant bid']]);
 check('Create variant bid is sub-variant-bid\'s own button (its capture handler opens the modal)',
   [det.querySelector('.scw-svb-bid-btn').getAttribute('data-bid-id')], [B223]);
-check('Preview bid goes to the bid page the grid row links to',
-  det.querySelector('.scw-bidtabs-btn--pri').getAttribute('href'),
+check('every bid card carries its own Preview bid link (none on the synthetic tabs); the detail row has none',
+  [cards().map(c => !!c.querySelector('[data-scw-bidtabs-preview]')), !!det.querySelector('[data-scw-bidtabs-preview]')],
+  [[true, true, true, false, false, false], false]);
+check('a card\'s Preview bid goes to the bid page the grid row links to',
+  cards()[1].querySelector('[data-scw-bidtabs-preview]').getAttribute('href'),
   '#subcontractor-portal/site-survey-request-details/6a42dee01c276a3e931d89d1/edit-bid-package/' + B223 + '/');
 
 // Delete asks first; Keep it does nothing; the confirm clicks the row's own delete link.
@@ -134,10 +137,21 @@ check('the confirm clicks the grid row\'s own delete link', [!!dlg(), deleted], 
 click(cards()[0]); ns.sowFilter.mount('view_3505');
 check('B148: no Delete (the grid offers none), its SOW means no notice',
   [Array.from(P.querySelectorAll('.scw-bidtabs-acts > *')).map(b => txt(b)), !!P.querySelector('.scw-bidtabs-notice')],
-  [['Create variant bid', 'Preview bid'], false]);
+  [['Create variant bid'], false]);
 click(cards()[2]); ns.sowFilter.mount('view_3505');
 check('B477: its notes and "No bid PDF yet" under the tab',
   [/Notes Alternative bid\. SOW 2041\./.test(txt(P.querySelector('.scw-bidtabs-facts'))), /No bid PDF yet/.test(txt(P.querySelector('.scw-bidtabs-facts')))], [true, true]);
+
+// ── the card's Preview link never switches the tab; Enter on a card does ──────────────────────
+const before = cards().filter(c => c.classList.contains('is-on')).map(c => txt(c.querySelector('.scw-bidtabs-num')));
+const pv = cards()[0].querySelector('[data-scw-bidtabs-preview]');
+pv.addEventListener('click', e => e.preventDefault());   // jsdom: no navigation
+click(pv); ns.sowFilter.mount('view_3505');
+check('clicking B148\'s Preview link leaves the open tab alone', cards().filter(c => c.classList.contains('is-on')).map(c => txt(c.querySelector('.scw-bidtabs-num'))), before);
+check('cards are focusable tabs (div role=tab, tabindex 0)', [cards()[0].tagName, cards()[0].getAttribute('role'), cards()[0].getAttribute('tabindex')], ['DIV', 'tab', '0']);
+cards()[0].dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+ns.sowFilter.mount('view_3505');
+check('Enter on a card picks it', cards().filter(c => c.classList.contains('is-on')).map(c => txt(c.querySelector('.scw-bidtabs-num'))), ['B148']);
 
 // ── All · mixed ────────────────────────────────────────────────────────────────────────────────
 click(cards()[4]); ns.sowFilter.mount('view_3505');

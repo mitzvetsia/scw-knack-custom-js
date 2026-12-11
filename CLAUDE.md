@@ -2480,10 +2480,14 @@ true, and nothing said "you are on SW1589 — Alternate"). A **sticky bar above 
   total · expiration · "SCW asked to extend to …" off `field_3316` / `field_3317`), then "Not on any bid", "All ·
   mixed" (kept on the sub page — Micah) and the "Add Alternative Bid" menu's own link as a dashed last tab. Under the
   open tab: a no-SOW notice ("This bid has no scope of work from SCW … ask SCW to send the scope"), status, notes,
-  the PDF link, and `Delete bid | Create variant bid | Preview bid` — Delete only where the grid row has a delete
+  the PDF link, and `Delete bid | Create variant bid` — Delete only where the grid row has a delete
   link, and it asks first (delete-intercept answers Knack's own prompt, so the native trash was one click), then
-  clicks that link; Create variant is sub-variant-bid.js's own `.scw-svb-bid-btn`; Preview = the row's
-  edit-bid-package link. Unchosen = the cards plus "Which bid are you working on?" (the body stays hidden). The bid
+  clicks that link; Create variant is sub-variant-bid.js's own `.scw-svb-bid-btn`. **"Preview bid ›" sits ON each
+  card** (same day — "preview should probably go ON the tab"): the row's edit-bid-package link; the card is a
+  `div role="tab" tabindex="0"` (a link inside a `<button>` is invalid), Enter / Space pick it, and a click on the
+  link navigates without switching the tab. "Add Alternative Bid" (view_3571 → scene_1154 form view_3572) makes an
+  EMPTY bid (friendly name + notes only, connected to the survey and the request's tech group, no items, no SOW);
+  "Create variant bid" copies the open bid with the items ticked (Make webhook). Unchosen = the cards plus "Which bid are you working on?" (the body stays hidden). The bid
   SCW chose as the basis is NEVER shown on this page (Micah). The grid (`.scw-acc-for-view_3507`) and the menu
   (view_3571) are hidden by `html.scw-bidtabs-on` while the cards show — the bar sets it, a scene render with no
   cards clears it; both stay in the DOM as sources (quote-extension, sub-variant-bid, the add-item modal read them).
