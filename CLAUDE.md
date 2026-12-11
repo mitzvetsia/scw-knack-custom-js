@@ -2478,11 +2478,10 @@ true, and nothing said "you are on SW1589 — Alternate"). A **sticky bar above 
   now reads the deal-prefixed id "61625280134-SR136-B148" — · status chip toned Submitted / Revisions / Draft ·
   friendly name · "For SOW 1388", or amber "No SOW from SCW" when `field_2387` is empty · items + family counts ·
   total · expiration · "SCW asked to extend to …" off `field_3316` / `field_3317`), then "Not on any bid", "All ·
-  mixed" (kept on the sub page — Micah) and a dashed last tab **"+ Create variant bid"** (same day — "create variant is
-  the only one that we want … I like doing it from the top tab section"): with one bid open it IS sub-variant-bid.js's
-  own `.scw-svb-bid-btn` for that bid ("copy of B223"); with none / several open it opens a small "Copy which bid?"
-  menu of those buttons (`openVariantMenu`, fixed-position, Esc / outside click closes). "Add Alternative Bid" (an
-  EMPTY bid) is no longer offered anywhere on the page. Under the open tab: a no-SOW notice ("This bid has no scope of
+  mixed" (kept on the sub page — Micah) and a dashed last tab **"+ New bid"** that ALWAYS asks how to start (same day — "let's always walk through 'pick a
+  bid to copy' or 'start blank'"): a small menu (`openVariantMenu`, fixed-position, Esc / outside click closes) lists
+  "Copy a bid" — one sub-variant-bid.js `.scw-svb-bid-btn` per bid, the open one tagged "· open" — then "Start blank",
+  the native add-bid link read off view_3571 (`addBidHref`; omitted when the menu is not on the page). Under the open tab: a no-SOW notice ("This bid has no scope of
   work from SCW … ask SCW to send the scope"), status, notes, the PDF link, and `Delete bid` — only where the grid row
   has a delete link, and it asks first (delete-intercept answers Knack's own prompt, so the native trash was one
   click), then clicks that link. **"Preview bid ›" sits ON each
@@ -2490,7 +2489,8 @@ true, and nothing said "you are on SW1589 — Alternate"). A **sticky bar above 
   `div role="tab" tabindex="0"` (a link inside a `<button>` is invalid), Enter / Space pick it, and a click on the
   link navigates without switching the tab. "Add Alternative Bid" (view_3571 → scene_1154 form view_3572) made an
   EMPTY bid (friendly name + notes only, connected to the survey and the request's tech group, no items, no SOW) and
-  stays hidden; "Create variant bid" copies a bid with the items ticked (Make webhook). Builder can delete view_3571. Unchosen = the cards plus "Which bid are you working on?" (the body stays hidden). The bid
+  stays hidden as the source of the "Start blank" link — keep it in Builder; copying a bid makes the variant with the
+  items ticked (Make webhook). Unchosen = the cards plus "Which bid are you working on?" (the body stays hidden). The bid
   SCW chose as the basis is NEVER shown on this page (Micah). The grid (`.scw-acc-for-view_3507`) and the menu
   (view_3571) are hidden by `html.scw-bidtabs-on` while the cards show — the bar sets it, a scene render with no
   cards clears it; both stay in the DOM as sources (quote-extension, sub-variant-bid, the add-item modal read them).

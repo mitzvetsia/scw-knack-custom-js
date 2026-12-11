@@ -3,8 +3,8 @@
 // folded in: one card per bid (B-number, Base / Variant, status, friendly name, matching SOW or an
 // amber "No SOW from SCW", items, total, expiration, the extension ask), "Not on any bid", "All ·
 // mixed", the "Add Alternative Bid" menu link as the last tab; under the open tab the notes, PDF,
-// Delete bid (asks first); Preview bid is ON each card; the dashed last tab is "+ Create variant bid" (a copy of the
-// open bid, or a pick-a-bid menu). "Add Alternative Bid" (an empty bid) is not offered. The grid
+// Delete bid (asks first); Preview bid is ON each card; the dashed last tab is "+ New bid", which ALWAYS asks how
+// to start: copy a bid (sub-variant-bid's buttons) or start blank (the native add-bid link). The grid
 // and the menu are hidden while the cards show (html.scw-bidtabs-on). Real FMM Towers ids.
 const fs = require('fs');
 const path = require('path');
@@ -88,15 +88,17 @@ check('cards render inside the bar; the grid-hiding class is on <html>; the bar 
   [true, true, true, true]);
 check('one card per bid in B-number order, then "Not on any bid", "All · mixed", the create-variant tab',
   cards().map(c => c.classList.contains('scw-bidtabs-tab--add') ? txt(c) : txt(c.querySelector('.scw-bidtabs-num'))),
-  ['B148', 'B223', 'B477', 'Not on any bid', 'All · mixed', '+ Create variant bidpick a bid to copy']);
-check('no "Add alternative bid" link anywhere (an empty bid is not offered)', /Add alternative bid/i.test(txt(bar())), false);
-// No bid open: the tab opens a "Copy which bid?" menu of sub-variant-bid buttons.
+  ['B148', 'B223', 'B477', 'Not on any bid', 'All · mixed', '+ New bidcopy a bid or start blank']);
+check('no "Add alternative bid" link anywhere in the strip', /Add alternative bid/i.test(txt(bar())), false);
+// No bid open: the tab opens the "how to start" menu — one variant button per bid, then Start blank.
 click(P.querySelector('[data-scw-bidtabs-variant-menu]'));
 await new Promise(r => setTimeout(r, 5));
 const vmenu = () => document.querySelector('.scw-bidtabs-menu');
-check('with no bid open, + Create variant bid asks which bid to copy (one variant button per bid)',
-  [!!vmenu(), txt(vmenu().querySelector('.scw-bidtabs-menu-q')), Array.from(vmenu().querySelectorAll('.scw-svb-bid-btn')).map(b => b.getAttribute('data-bid-id'))],
-  [true, 'Copy which bid?', [B148, B223, B477]]);
+check('with no bid open, + New bid asks: copy a bid (one variant button per bid) or start blank (the native add-bid link)',
+  [!!vmenu(), txt(vmenu().querySelector('.scw-bidtabs-menu-q')), Array.from(vmenu().querySelectorAll('.scw-svb-bid-btn')).map(b => b.getAttribute('data-bid-id')),
+   vmenu().querySelector('[data-scw-bidtabs-blank]').getAttribute('href'), /^Start blank/.test(txt(vmenu().querySelector('[data-scw-bidtabs-blank]'))),
+   vmenu().querySelectorAll('.scw-bidtabs-menu-open').length],
+  [true, 'How do you want to start the new bid?', [B148, B223, B477], '#subcontractor-portal/site-survey-request-details/6a42dee01c276a3e931d89d1/add-bid/', true, 0]);
 document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 await new Promise(r => setTimeout(r, 5));
 check('Esc closes the menu', !!vmenu(), false);
@@ -124,8 +126,15 @@ check('under B223: the no-SOW notice, the PDF link off the formatted cell, Delet
    Array.from(det.querySelectorAll('.scw-bidtabs-acts > *')).map(b => txt(b))],
   [true, 'https://x/b223.pdf', ['Delete bid']]);
 const addTab = P.querySelector('.scw-bidtabs-tab--add');
-check('with B223 open, the dashed tab IS sub-variant-bid\'s button for B223 ("copy of B223")',
-  [addTab.classList.contains('scw-svb-bid-btn'), addTab.getAttribute('data-bid-id'), txt(addTab)], [true, B223, '+ Create variant bidcopy of B223']);
+check('with B223 open, the dashed tab still asks (it is not a variant button itself)',
+  [addTab.classList.contains('scw-svb-bid-btn'), addTab.hasAttribute('data-scw-bidtabs-variant-menu'), txt(addTab)], [false, true, '+ New bidcopy a bid or start blank']);
+click(addTab);
+await new Promise(r => setTimeout(r, 5));
+check('the menu marks B223 as the open bid and still offers Start blank',
+  [Array.from(vmenu().querySelectorAll('.scw-svb-bid-btn')).filter(b => b.querySelector('.scw-bidtabs-menu-open')).map(b => b.getAttribute('data-bid-id')),
+   !!vmenu().querySelector('[data-scw-bidtabs-blank]')], [[B223], true]);
+document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+await new Promise(r => setTimeout(r, 5));
 check('every bid card carries its own Preview bid link (none on the synthetic tabs); the detail row has none',
   [cards().map(c => !!c.querySelector('[data-scw-bidtabs-preview]')), !!det.querySelector('[data-scw-bidtabs-preview]')],
   [[true, true, true, false, false, false], false]);
