@@ -130,7 +130,18 @@
         nameField:    c.nameField || 'field_2126',
         typeField:    c.typeField || 'field_2952',
         statusField:  c.statusField || '',
-        pdfField:     c.pdfField || ''
+        pdfField:     c.pdfField || '',
+        // Bid tab CARDS (survey page, 2026-12-11): the BIDs grid folded into
+        // the tab strip. Off unless `cards: true`.
+        cards:        !!c.cards,
+        sowField:     c.sowField || '',
+        totalField:   c.totalField || '',
+        expField:     c.expField || '',
+        notesField:   c.notesField || '',
+        extFlagField: c.extFlagField || '',
+        extDateField: c.extDateField || '',
+        pageSlug:     c.pageSlug || '',
+        addMenuView:  c.addMenuView || ''
       };
     } catch (e) { return null; }
   }
@@ -145,10 +156,13 @@
   var BD_RE   = /\bBD-?\s?(\d+)\b/i;
   var BARE_RE = /^\s*(\d{2,6})\s*(CO)?(?:\s*$|\s*[-–—:·(])/i;
   var BARE_BID_RE = /^\s*(\d{1,6})\s*(?:$|[-–—:·(])/;
+  // The live bid id is deal-prefixed: "61625280134-SR136-B148".
+  var SR_BID_RE = /(?:^|[-\s])B-?(\d+)\s*$/i;
   function parseRef(label, name, kind) {
     var m;
     if (kind === 'bid') {
       m = String(label || '').match(BD_RE) || String(name || '').match(BD_RE) ||
+          String(label || '').match(SR_BID_RE) ||
           String(label || '').match(BARE_BID_RE) || String(name || '').match(BARE_BID_RE);
       return { num: m ? parseInt(m[1], 10) : NaN, isCo: false };
     }
@@ -323,6 +337,53 @@
                             (typeof pr === 'string' && pr) || stripHtml(a[cfg.pdfField]));
       }
       if (!sows[k].name && cfg.nameField) sows[k].name = stripHtml(a[cfg.nameField]);
+      if (cfg.cards) stampCardMeta(sows[k], a, cfg);
+    }
+  }
+  function cellText(a, key) {
+    if (!key || !a) return '';
+    var raw = a[key + '_raw'];
+    if (raw != null && typeof raw !== 'object') return stripHtml(raw);
+    return stripHtml(a[key]);
+  }
+  /** The BIDs grid row's facts the tab card shows (cards mode only). */
+  function stampCardMeta(s, a, cfg) {
+    s.grid = true;
+    var sr = cfg.sowField ? a[cfg.sowField + '_raw'] : null;
+    s.sowRefs = [];
+    if (Array.isArray(sr)) {
+      for (var i = 0; i < sr.length; i++) if (sr[i] && sr[i].id) s.sowRefs.push(stripHtml(sr[i].identifier || ''));
+    }
+    s.total = cellText(a, cfg.totalField);
+    var ex = cfg.expField ? a[cfg.expField + '_raw'] : null;
+    s.expires = (ex && typeof ex === 'object' && ex.date) ? String(ex.date) : cellText(a, cfg.expField);
+    s.notes = cellText(a, cfg.notesField);
+    var pr = cfg.pdfField ? a[cfg.pdfField + '_raw'] : null;
+    var url = (pr && typeof pr === 'object' && pr.url) ? pr.url : '';
+    if (!url && cfg.pdfField) {
+      var m = String(a[cfg.pdfField] || '').match(/href="([^"]+)"/i);
+      if (m) url = m[1].replace(/&amp;/g, '&');
+    }
+    s.pdfUrl = url;
+    s.pdfName = (pr && typeof pr === 'object' && pr.filename) ? String(pr.filename) : '';
+    var fl = cfg.extFlagField ? a[cfg.extFlagField + '_raw'] : null;
+    s.extAsked = fl === true || /^yes$/i.test(cellText(a, cfg.extFlagField));
+    var ed = cfg.extDateField ? a[cfg.extDateField + '_raw'] : null;
+    s.extDate = (ed && typeof ed === 'object' && ed.date) ? String(ed.date) : cellText(a, cfg.extDateField);
+  }
+  /** Bids the BIDs grid lists that the filter list lacks (a bid nobody's
+   *  item connects to yet, before listAll catches up) are added so every bid
+   *  has a card. */
+  function addGridOnlyBids(sows, cfg) {
+    var rows = gridRows(cfg.listView);
+    var have = Object.create(null);
+    for (var i = 0; i < sows.length; i++) have[sows[i].id] = true;
+    for (var r = 0; r < rows.length; r++) {
+      var a = rows[r];
+      if (!a || !a.id || have[a.id]) continue;
+      var idRaw = a[cfg.idField + '_raw'];
+      sows.push({ id: a.id, label: (idRaw != null && typeof idRaw !== 'object') ? String(idRaw) : stripHtml(a[cfg.idField]),
+                  name: stripHtml(a[cfg.nameField]), count: 0 });
     }
   }
 
@@ -331,6 +392,7 @@
     var sf = ns.sowFilter;
     if (!sf || typeof sf.collectSowList !== 'function') return null;
     var sows = sf.collectSowList(viewKey) || [];
+    if (cfg.cards && cfg.listView) addGridOnlyBids(sows, cfg);
     if (!sows.length) return null;
     var tally = countBySow(viewKey);
     for (var i = 0; i < sows.length; i++) {
@@ -577,6 +639,267 @@
     return h;
   }
 
+  // ── Bid tab CARDS (survey page) ─────────────────────────────────────
+  // The reconcile page's SOW tab strip, re-cut for a survey request's bids,
+  // with the BIDs grid (view_3507) folded in: status, matching SOW, total,
+  // expiration, notes, PDF, Preview / Create variant / Delete, and the
+  // "Add Alternative Bid" menu link as the dashed last tab. The grid and the
+  // menu stay on the page as hidden sources (html.scw-bidtabs-on). The
+  // basis SCW chose is never shown to the sub.
+  var CARDS_CLS = 'scw-bidtabs';
+  var CARDS_STYLE_ID = 'scw-bidtabs-css';
+  function shortBid(s) {
+    var label = stripHtml(s.label || '');
+    var m = label.match(SR_BID_RE);
+    if (m) return 'B' + m[1];
+    return token(s, VOCAB.bid);
+  }
+  function familyCounts(viewKey, bidId) {
+    var sum = ns.summary;
+    if (!sum || typeof sum.aggregateScope !== 'function') return '';
+    var fk = connFieldKey(viewKey) + '_raw';
+    var recs = readRecords(viewKey).filter(function (r) {
+      var raw = r && r[fk];
+      if (!Array.isArray(raw)) return false;
+      for (var i = 0; i < raw.length; i++) if (raw[i] && raw[i].id === bidId) return true;
+      return false;
+    });
+    if (!recs.length) return '';
+    var a;
+    try {
+      a = sum.aggregateScope(recs, { viewKey: viewKey, hideMoney: true, records: recs,
+                                     fields: (ns.cfg && ns.cfg.fields) ? ns.cfg.fields(viewKey) : {} });
+    } catch (e) { return ''; }
+    if (!a) return '';
+    var parts = [];
+    if (a.cam && a.cam.count) {
+      var camLabel = String(a.title || 'Cameras').toLowerCase();
+      if (a.cam.count === 1) camLabel = camLabel === 'readers' ? 'reader' : 'camera';
+      parts.push(a.cam.count + ' ' + camLabel);
+    }
+    if (a.mounts && a.mounts.count)     parts.push(a.mounts.count + ' ' + plural(a.mounts.count, 'mount'));
+    if (a.headend && a.headend.count)   parts.push(a.headend.count + ' headend');
+    if (a.other && a.other.count)       parts.push(a.other.count + ' other');
+    if (a.services && a.services.count) parts.push(a.services.count + ' ' + plural(a.services.count, 'service'));
+    return parts.join(' · ');
+  }
+  function statusTone(status, hasPdf) {
+    var t = String(status || '').toLowerCase();
+    if (/revision/.test(t)) return 'rev';
+    if (/draft/.test(t)) return 'draft';
+    if (/submit|accept|award|won/.test(t) || (!t && hasPdf)) return 'sub';
+    return 'plain';
+  }
+  function cardHtml(s, on, viewKey) {
+    var V = VOCAB.bid;
+    var kl = kindLabel(V, s.kind);
+    var status = s.status || (s.hasPdf ? 'Submitted' : '');
+    var nm = cleanName(s);
+    var fam = familyCounts(viewKey, s.id);
+    var sowLine = (s.sowRefs && s.sowRefs.length)
+      ? '<span class="' + CARDS_CLS + '-sow">For SOW <b>' + esc(s.sowRefs.join(', ')) + '</b></span>'
+      : (s.grid ? '<span class="' + CARDS_CLS + '-sow ' + CARDS_CLS + '-warn">No SOW from SCW</span>' : '');
+    return '<button type="button" role="tab" class="' + CARDS_CLS + '-tab' + (on ? ' is-on' : '') + '" ' +
+      'data-scw-ws-v2-sowctx-tab="' + esc(s.id) + '" aria-selected="' + (on ? 'true' : 'false') + '" ' +
+      'title="' + esc(stripHtml(s.label || '') + ' · click: only this bid · shift-click: add to the view') + '">' +
+      '<span class="' + CARDS_CLS + '-l1">' + dot(s.idx) +
+        '<span class="' + CARDS_CLS + '-num">' + esc(shortBid(s)) + '</span>' +
+        (kl ? '<span class="' + CARDS_CLS + '-kind ' + CARDS_CLS + '-kind--' + esc(s.kind) + '">' + esc(kl) + '</span>' : '') +
+        (status ? '<span class="' + CARDS_CLS + '-stat ' + CARDS_CLS + '-stat--' + statusTone(s.status, s.hasPdf) + '">' + esc(status) + '</span>' : '') +
+      '</span>' +
+      '<span class="' + CARDS_CLS + '-name">' + (nm ? esc(nm) : '<i>No friendly name</i>') + '</span>' +
+      sowLine +
+      '<span class="' + CARDS_CLS + '-counts">' + s.count + ' ' + plural(s.count, 'item') + (fam ? ' · ' + esc(fam) : '') + '</span>' +
+      ((s.total || s.expires) ? '<span class="' + CARDS_CLS + '-money">' +
+        (s.total ? '<b>' + esc(s.total) + '</b>' : '') +
+        (s.expires ? '<span>expires ' + esc(s.expires) + '</span>' : '') + '</span>' : '') +
+      (s.extAsked ? '<span class="' + CARDS_CLS + '-ext">SCW asked to extend' + (s.extDate ? ' to ' + esc(s.extDate) : '') + '</span>' : '') +
+    '</button>';
+  }
+  /** The BIDs grid row's own element (its link / delete live there). */
+  function gridRowEl(cfg, bidId) {
+    var grid = document.getElementById(cfg.listView);
+    return grid ? grid.querySelector('tr[id="' + bidId + '"]') : null;
+  }
+  function bidPageHref(cfg, bidId) {
+    var row = gridRowEl(cfg, bidId);
+    var a = row && cfg.pageSlug && row.querySelector('a[href*="' + cfg.pageSlug + '"]');
+    if (a && a.getAttribute('href')) return a.getAttribute('href');
+    if (!cfg.pageSlug) return '';
+    var base = String(window.location.hash || '#').replace(/\/+$/, '');
+    return base + '/' + cfg.pageSlug + '/' + bidId + '/';
+  }
+  function addBidHref(cfg) {
+    var menu = cfg.addMenuView && document.getElementById(cfg.addMenuView);
+    var a = menu && menu.querySelector('a[href]');
+    return a ? a.getAttribute('href') : '';
+  }
+  function detailHtml(inf, cfg) {
+    if (inf.mode === 'blank') {
+      return '<div class="' + CARDS_CLS + '-detail"><span class="' + CARDS_CLS + '-facts">' + inf.blankCount + ' ' +
+        plural(inf.blankCount, 'item') + ' taken off every bid. Put one back on a bid from the item\'s Bid field.</span></div>';
+    }
+    if (inf.mode === 'all' || inf.mode === 'multi') {
+      return '<div class="' + CARDS_CLS + '-detail ' + CARDS_CLS + '-detail--mixed"><span class="' + CARDS_CLS + '-facts">' +
+        'Showing ' + (inf.mode === 'all' ? 'every bid' : 'these bids') + ' together: counts and totals combine them. Click one bid to work on it.</span></div>';
+    }
+    if (inf.mode === 'unchosen') {
+      return '<div class="' + CARDS_CLS + '-detail ' + CARDS_CLS + '-detail--pick"><span class="' + CARDS_CLS + '-facts">' +
+        '<b>Which bid are you working on?</b> This survey has ' + inf.sows.length + ' bids. Pick one so counts, totals and edits stay in the right bid.</span></div>';
+    }
+    var s = inf.mode === 'only' ? inf.sows[0] : inf.active[0];
+    if (!s) return '';
+    var row = gridRowEl(cfg, s.id);
+    var canDelete = !!(row && row.querySelector('a.kn-link-delete'));
+    var preview = bidPageHref(cfg, s.id);
+    var notice = (s.grid && !(s.sowRefs && s.sowRefs.length))
+      ? '<div class="' + CARDS_CLS + '-notice"><b>This bid has no scope of work from SCW.</b> Its items are what was on it before. ' +
+        'If you expected new items on it, ask SCW to send the scope to this bid.</div>'
+      : '';
+    return '<div class="' + CARDS_CLS + '-detail">' + notice +
+      '<span class="' + CARDS_CLS + '-facts">' +
+        (s.status ? '<span>Status <b>' + esc(s.status) + '</b></span>' : '') +
+        (s.notes ? '<span>Notes <b>' + esc(s.notes) + '</b></span>' : '') +
+        (s.pdfUrl ? '<a href="' + esc(s.pdfUrl) + '" target="_blank" rel="noopener">Bid PDF</a>'
+                  : (s.grid ? '<span>No bid PDF yet</span>' : '')) +
+      '</span>' +
+      '<span class="' + CARDS_CLS + '-acts">' +
+        (canDelete ? '<button type="button" class="' + CARDS_CLS + '-btn ' + CARDS_CLS + '-btn--del" data-scw-bidtabs-delete="' + esc(s.id) + '">Delete bid</button>' : '') +
+        (s.grid ? '<button type="button" class="scw-svb-bid-btn ' + CARDS_CLS + '-btn" data-bid-id="' + esc(s.id) + '">Create variant bid</button>' : '') +
+        (preview && s.grid ? '<a class="' + CARDS_CLS + '-btn ' + CARDS_CLS + '-btn--pri" href="' + esc(preview) + '">Preview bid</a>' : '') +
+      '</span>' +
+    '</div>';
+  }
+  function cardsHtml(inf, viewKey, cfg) {
+    var sows = inf.sows.slice().sort(function (a, b) {
+      var an = isNaN(a.num) ? Infinity : a.num, bn = isNaN(b.num) ? Infinity : b.num;
+      return an - bn;
+    });
+    var activeIds = Object.create(null);
+    for (var a = 0; a < inf.active.length; a++) activeIds[inf.active[a].id] = true;
+    var single = inf.mode === 'only';
+    var h = '<div class="' + CARDS_CLS + '-strip" role="tablist" aria-label="Bids on this survey">';
+    for (var i = 0; i < sows.length; i++) {
+      var on = single || (inf.mode !== 'all' && !!activeIds[sows[i].id]);
+      h += cardHtml(sows[i], on, viewKey);
+    }
+    if (inf.blankCount) {
+      h += '<button type="button" role="tab" class="' + CARDS_CLS + '-tab ' + CARDS_CLS + '-tab--syn' + (inf.blankActive ? ' is-on' : '') + '" ' +
+        'data-scw-ws-v2-sowctx-tab="' + BLANK + '" aria-selected="' + (inf.blankActive ? 'true' : 'false') + '" title="Items on no bid">' +
+        '<span class="' + CARDS_CLS + '-num">Not on any bid</span>' +
+        '<span class="' + CARDS_CLS + '-counts">' + inf.blankCount + ' ' + plural(inf.blankCount, 'item') + '</span></button>';
+    }
+    if (sows.length > 1) {
+      h += '<button type="button" role="tab" class="' + CARDS_CLS + '-tab ' + CARDS_CLS + '-tab--syn ' + CARDS_CLS + '-tab--all' + (inf.mode === 'all' ? ' is-on' : '') + '" ' +
+        'data-scw-ws-v2-sowctx-tab="' + ALL + '" aria-selected="' + (inf.mode === 'all' ? 'true' : 'false') + '" title="' + esc(VOCAB.bid.allTitle) + '">' +
+        '<span class="' + CARDS_CLS + '-num">All · mixed</span>' +
+        '<span class="' + CARDS_CLS + '-counts">' + inf.total + ' ' + plural(inf.total, 'item') + '</span></button>';
+    }
+    var add = addBidHref(cfg);
+    if (add) h += '<a class="' + CARDS_CLS + '-tab ' + CARDS_CLS + '-tab--add" href="' + esc(add) + '">+ Add alternative bid</a>';
+    h += '</div>';
+    return h + detailHtml(inf, cfg);
+  }
+  function injectCardStyles() {
+    if (document.getElementById(CARDS_STYLE_ID)) return;
+    var C = '.' + CARDS_CLS;
+    var css = [
+      // The grid + the add menu stay on the page as sources only.
+      'html.scw-bidtabs-on #view_3507, html.scw-bidtabs-on .scw-acc-for-view_3507, html.scw-bidtabs-on #view_3571 { display: none !important; }',
+      '.scw-ws-v2-sowctx.scw-ws-v2-sowctx--cards { position: static !important; background: #fff !important; border-bottom: 0 !important; padding: 0 !important; }',
+      C + '-strip { display: flex !important; gap: 6px !important; padding: 10px 10px 0 !important; overflow-x: auto !important; border-bottom: 1px solid #163c6e !important; align-items: stretch !important; }',
+      C + '-tab { flex: 1 1 0 !important; min-width: 210px !important; max-width: 330px !important; display: flex !important; flex-direction: column !important; gap: 3px !important;',
+      '  padding: 9px 12px 10px !important; border: 1px solid #e2e8f0 !important; border-bottom: 0 !important; border-radius: 8px 8px 0 0 !important;',
+      '  background: #f8fafc !important; color: #64748b !important; cursor: pointer !important; text-align: left !important; font: 500 12.5px/1.35 system-ui, sans-serif !important; text-decoration: none !important; }',
+      C + '-tab:hover { background: #fff !important; }',
+      C + '-tab:focus-visible { outline: 2px solid #163c6e !important; outline-offset: -2px !important; }',
+      C + '-tab.is-on { background: #fff !important; border-color: #163c6e !important; color: #0f172a !important; margin-bottom: -1px !important; padding-bottom: 11px !important; }',
+      C + '-tab--syn { flex: 0 0 auto !important; min-width: 120px !important; max-width: 170px !important; justify-content: center !important; }',
+      C + '-tab--all.is-on { border-color: #d97706 !important; background: #fffbeb !important; }',
+      C + '-tab--add { flex: 0 0 auto !important; min-width: 150px !important; max-width: 180px !important; border-style: dashed !important; justify-content: center !important; align-items: center !important;',
+      '  background: transparent !important; color: #163c6e !important; font-weight: 700 !important; }',
+      C + '-l1 { display: flex !important; align-items: center !important; gap: 7px !important; flex-wrap: wrap !important; }',
+      C + '-l1 .scw-ws-v2-sowctx-dot { width: 9px !important; height: 9px !important; }',
+      C + '-num { font: 700 14px/1.2 system-ui, sans-serif !important; color: #0f172a !important; }',
+      C + '-kind { font: 700 10px/1 system-ui, sans-serif !important; letter-spacing: .04em !important; text-transform: uppercase !important; padding: 2px 6px !important; border-radius: 4px !important; }',
+      C + '-kind--original { background: #e0e7ff !important; color: #3730a3 !important; }',
+      C + '-kind--alternate { background: #fef3c7 !important; color: #92400e !important; }',
+      C + '-stat { margin-left: auto !important; font: 600 11px/1 system-ui, sans-serif !important; padding: 3px 7px !important; border-radius: 10px !important; white-space: nowrap !important; background: #f1f5f9 !important; color: #334155 !important; }',
+      C + '-stat--sub { background: #dcfce7 !important; color: #166534 !important; }',
+      C + '-stat--rev { background: #fef3c7 !important; color: #92400e !important; }',
+      C + '-stat--draft { background: #ffe4e6 !important; color: #9f1239 !important; }',
+      C + '-name { font: 600 13px/1.3 system-ui, sans-serif !important; color: #0f172a !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; }',
+      C + '-name i { font-style: normal !important; font-weight: 400 !important; color: #94a3b8 !important; }',
+      C + '-sow b { color: #0f172a !important; font-weight: 600 !important; }',
+      C + '-warn { color: #b45309 !important; font-weight: 600 !important; }',
+      C + '-money { display: flex !important; gap: 10px !important; flex-wrap: wrap !important; }',
+      C + '-money b { color: #0f172a !important; font-variant-numeric: tabular-nums !important; }',
+      C + '-ext { color: #b45309 !important; font-weight: 600 !important; }',
+      C + '-detail { display: flex !important; flex-wrap: wrap !important; align-items: center !important; gap: 8px 16px !important; padding: 10px 14px !important; border-bottom: 1px solid #e2e8f0 !important; }',
+      C + '-detail--mixed { background: #fffbeb !important; color: #92400e !important; }',
+      C + '-detail--pick { background: #f8fafc !important; }',
+      C + '-notice { flex: 1 0 100% !important; background: #fef3c7 !important; color: #92400e !important; border-radius: 6px !important; padding: 8px 12px !important; font: 500 13px/1.4 system-ui, sans-serif !important; }',
+      C + '-facts { display: flex !important; flex-wrap: wrap !important; gap: 4px 16px !important; font: 500 13px/1.4 system-ui, sans-serif !important; color: #475569 !important; flex: 1 1 auto !important; }',
+      C + '-facts b { color: #0f172a !important; font-weight: 600 !important; }',
+      C + '-facts a { color: #163c6e !important; }',
+      C + '-acts { display: flex !important; flex-wrap: wrap !important; gap: 8px !important; margin-left: auto !important; }',
+      C + '-btn { appearance: none !important; font: 600 12.5px/1.2 system-ui, sans-serif !important; padding: 7px 12px !important; border-radius: 6px !important; border: 1px solid #cbd5e1 !important;',
+      '  background: #fff !important; color: #0f172a !important; cursor: pointer !important; white-space: nowrap !important; text-decoration: none !important; }',
+      C + '-btn:hover { background: #f8fafc !important; }',
+      C + '-btn--del { color: #be123c !important; }',
+      C + '-btn--pri { background: #163c6e !important; border-color: #163c6e !important; color: #fff !important; }',
+      C + '-btn--pri:hover { background: #0f2d55 !important; }',
+      // Delete confirm
+      '.scw-bidtabs-ov { position: fixed !important; inset: 0 !important; background: rgba(15,23,42,.45) !important; z-index: 100010 !important; display: flex !important; align-items: center !important; justify-content: center !important; padding: 16px !important; }',
+      '.scw-bidtabs-dlg { background: #fff !important; border-radius: 10px !important; border-top: 4px solid #be123c !important; max-width: 440px !important; width: 100% !important; padding: 18px 20px !important; box-shadow: 0 20px 50px rgba(15,23,42,.3) !important; font: 500 13.5px/1.45 system-ui, sans-serif !important; color: #334155 !important; }',
+      '.scw-bidtabs-dlg h3 { margin: 0 0 8px !important; font: 700 16px/1.3 system-ui, sans-serif !important; color: #0f172a !important; }',
+      '.scw-bidtabs-dlg-acts { display: flex !important; justify-content: flex-end !important; gap: 8px !important; margin-top: 16px !important; }'
+    ].join('\n');
+    var st = document.createElement('style');
+    st.id = CARDS_STYLE_ID;
+    st.textContent = css;
+    document.head.appendChild(st);
+  }
+  /** "Delete bid" asks first: delete-intercept.js answers Knack's own prompt
+   *  for every view, so without this the native trash is one click. */
+  function confirmDelete(viewKey, bidId) {
+    var cfg = ctxCfg(viewKey);
+    if (!cfg) return;
+    var inf = info(viewKey);
+    var s = null;
+    for (var i = 0; inf && i < inf.sows.length; i++) if (inf.sows[i].id === bidId) s = inf.sows[i];
+    var label = s ? shortBid(s) : 'this bid';
+    var n = s ? s.count : 0;
+    var ov = document.createElement('div');
+    ov.className = 'scw-bidtabs-ov';
+    ov.innerHTML = '<div class="scw-bidtabs-dlg" role="alertdialog" aria-modal="true" aria-labelledby="scw-bidtabs-dlg-h">' +
+      '<h3 id="scw-bidtabs-dlg-h">Delete bid ' + esc(label) + '?</h3>' +
+      '<div>' + (n ? 'Its ' + n + ' ' + plural(n, 'item') + ' stay on the survey but leave this bid. ' : '') +
+        'The bid record is deleted. This cannot be undone.</div>' +
+      '<div class="scw-bidtabs-dlg-acts">' +
+        '<button type="button" class="' + CARDS_CLS + '-btn" data-scw-bidtabs-keep>Keep it</button>' +
+        '<button type="button" class="' + CARDS_CLS + '-btn ' + CARDS_CLS + '-btn--del" data-scw-bidtabs-confirm>Delete bid ' + esc(label) + '</button>' +
+      '</div></div>';
+    function close() {
+      document.removeEventListener('keydown', onKey, true);
+      if (ov.parentNode) ov.parentNode.removeChild(ov);
+    }
+    function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); close(); } }
+    ov.addEventListener('click', function (e) {
+      if (e.target === ov || e.target.closest('[data-scw-bidtabs-keep]')) { close(); return; }
+      if (e.target.closest('[data-scw-bidtabs-confirm]')) {
+        var row = gridRowEl(cfg, bidId);
+        var link = row && row.querySelector('a.kn-link-delete');
+        close();
+        if (link) link.click();
+      }
+    });
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(ov);
+    var keep = ov.querySelector('[data-scw-bidtabs-keep]');
+    if (keep) keep.focus();
+  }
+
   // position:sticky resolves against the nearest ancestor whose overflow is
   // anything but visible — and KTL wraps every view in section.ktlBoxWithBorder
   // { overflow: hidden }. Inside such a box the bar can never reach the
@@ -612,6 +935,7 @@
     var bar = container.querySelector(':scope > .' + BAR_CLS);
     var inf = cfg ? info(viewKey) : null;
     if (!inf) {
+      if (cfg && cfg.cards) setCardsOn(false);
       if (bar && bar.parentNode) bar.parentNode.removeChild(bar);
       container.classList.remove('scw-ws-v2--sowctx', 'scw-ws-v2--sow-unchosen', 'scw-ws-v2--sow-mixed', 'scw-ws-v2--sow-blank');
       return;
@@ -629,11 +953,24 @@
     bar.setAttribute('data-scw-ws-v2-sowctx-view', viewKey);
     bar.setAttribute('data-scw-ws-v2-sowctx-mode', inf.mode);
     bar.setAttribute('data-scw-ws-v2-sowctx-kind', inf.kind);
-    bar.style.setProperty('--scw-sowctx-top', stickyTop(bar) + 'px');
-    var html = '<div class="' + BAR_CLS + '-row">' + barHtml(inf, viewKey) + '</div>';
-    if (inf.mode === 'unchosen') html += chooserHtml(inf, viewKey);
+    var html;
+    if (cfg.cards && inf.page === 'project' && inf.kind === 'bid') {
+      injectCardStyles();
+      bar.className += ' ' + BAR_CLS + '--cards';
+      html = cardsHtml(inf, viewKey, cfg);
+      setCardsOn(true);
+    } else {
+      bar.style.setProperty('--scw-sowctx-top', stickyTop(bar) + 'px');
+      html = '<div class="' + BAR_CLS + '-row">' + barHtml(inf, viewKey) + '</div>';
+      if (inf.mode === 'unchosen') html += chooserHtml(inf, viewKey);
+    }
     if (bar.innerHTML !== html) bar.innerHTML = html;
     bind();
+  }
+  /** html.scw-bidtabs-on hides the BIDs grid + add menu while the cards show. */
+  function setCardsOn(on) {
+    var root = document.documentElement;
+    if (root && root.classList) root.classList.toggle('scw-bidtabs-on', !!on);
   }
 
   /** Apply a selection through the SOW / Bid filter (it re-renders and re-mounts the bar). */
@@ -647,6 +984,14 @@
     if (_bound) return;
     _bound = true;
     document.addEventListener('click', function (e) {
+      var del = e.target && e.target.closest && e.target.closest('[data-scw-bidtabs-delete]');
+      if (del) {
+        var dbar = del.closest('.' + BAR_CLS);
+        e.preventDefault();
+        e.stopPropagation();
+        confirmDelete(dbar && dbar.getAttribute('data-scw-ws-v2-sowctx-view'), del.getAttribute('data-scw-bidtabs-delete'));
+        return;
+      }
       var t = e.target && e.target.closest && e.target.closest('[data-scw-ws-v2-sowctx-tab], [data-scw-ws-v2-sowctx-choose]');
       if (!t) return;
       var bar = t.closest('.' + BAR_CLS);
@@ -686,7 +1031,7 @@
     for (var i = 0; i < views.length; i++) {
       var v = views[i];
       if (!v || !v.enabled || !v.sowContext) continue;
-      var srcs = [v.sowContext.detailView, v.sowContext.siblingsView, v.sowContext.listView];
+      var srcs = [v.sowContext.detailView, v.sowContext.siblingsView, v.sowContext.listView, v.sowContext.addMenuView];
       for (var k = 0; k < srcs.length; k++) {
         if (!srcs[k] || !window.SCW || typeof SCW.onViewRender !== 'function') continue;
         (function (worksheetKey, srcKey) {
@@ -696,6 +1041,12 @@
     }
   }
   try { bindSources(); } catch (e) { /* config not ready */ }
+  // Leaving the survey page: the grid-hiding class goes with the strip.
+  if (window.jQuery) {
+    window.jQuery(document).off('knack-scene-render.any.scwBidTabs').on('knack-scene-render.any.scwBidTabs', function () {
+      if (!document.querySelector('.' + BAR_CLS + '--cards')) setCardsOn(false);
+    });
+  }
 
   ns.sowContext = {
     mount:            mount,
@@ -707,6 +1058,7 @@
     vocab:            vocabOf,
     isChangeOrderRef: isChangeOrderRef,
     canStickToViewport: canStickToViewport,
+    confirmDelete:    confirmDelete,
     ALL:              ALL
   };
 })();

@@ -526,9 +526,18 @@
         // filter's selection (per survey request). listView = the BIDs grid
         // the names / status / PDF come from; statusField is read only when
         // view_3507 serves that column.
+        // cards (2026-12-11): the bid tabs are cards carrying the BIDs grid's
+        // columns (status, matching SOW, total, expiration, notes, PDF,
+        // Preview / Create variant / Delete, the extension ask) and the
+        // "Add Alternative Bid" menu (view_3571) as the last tab; the grid
+        // and the menu stay on the page hidden as sources.
         sowContext:        { kind: 'bid', requireChoice: true, listView: 'view_3507',
                              idField: 'field_2414', nameField: 'field_2636',
-                             statusField: 'field_2550', pdfField: 'field_2626' },
+                             statusField: 'field_2550', pdfField: 'field_2626',
+                             cards: true, sowField: 'field_2387', totalField: 'field_2407',
+                             expField: 'field_2635', notesField: 'field_2417',
+                             extFlagField: 'field_3316', extDateField: 'field_3317',
+                             pageSlug: 'edit-bid-package', addMenuView: 'view_3571' },
         noAccessories:     true,            // the sub never adds / removes accessories
         // …but can RE-PARENT one (2026-10-28): the card's Parent picker
         // (buildDetail_survey) re-links an orphan, and the parent's read-only

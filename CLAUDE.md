@@ -2471,6 +2471,25 @@ true, and nothing said "you are on SW1589 — Alternate"). A **sticky bar above 
   Knack's server total, no native `view_XXXX_filters` / `_search` in the address), so a retired pick cannot
   take the page over the day a line loses its SOW, and a partial load never clears a live one.
 - Tests: `tests/worksheet-v2/test-sow-context.js`, `tests/worksheet-v2/test-bid-context.js`.
+- **Bid tab CARDS on the survey page (2026-12-11 — "I like this way of presenting the bid choices that's on the
+  reconcile page … get rid of / integrate the bids view")**: view_3505's `sowContext` carries `cards: true` (+ the
+  BIDs grid's field keys, `pageSlug: 'edit-bid-package'`, `addMenuView: 'view_3571'`), and the bid bar renders as
+  the reconcile page's tab strip instead: one card per bid in B-number order (B148 · Base / Variant — `parseRef`
+  now reads the deal-prefixed id "61625280134-SR136-B148" — · status chip toned Submitted / Revisions / Draft ·
+  friendly name · "For SOW 1388", or amber "No SOW from SCW" when `field_2387` is empty · items + family counts ·
+  total · expiration · "SCW asked to extend to …" off `field_3316` / `field_3317`), then "Not on any bid", "All ·
+  mixed" (kept on the sub page — Micah) and the "Add Alternative Bid" menu's own link as a dashed last tab. Under the
+  open tab: a no-SOW notice ("This bid has no scope of work from SCW … ask SCW to send the scope"), status, notes,
+  the PDF link, and `Delete bid | Create variant bid | Preview bid` — Delete only where the grid row has a delete
+  link, and it asks first (delete-intercept answers Knack's own prompt, so the native trash was one click), then
+  clicks that link; Create variant is sub-variant-bid.js's own `.scw-svb-bid-btn`; Preview = the row's
+  edit-bid-package link. Unchosen = the cards plus "Which bid are you working on?" (the body stays hidden). The bid
+  SCW chose as the basis is NEVER shown on this page (Micah). The grid (`.scw-acc-for-view_3507`) and the menu
+  (view_3571) are hidden by `html.scw-bidtabs-on` while the cards show — the bar sets it, a scene render with no
+  cards clears it; both stay in the DOM as sources (quote-extension, sub-variant-bid, the add-item modal read them).
+  `cards: false` restores the compact bar. Why it matters: FMM Towers' B223 was reopened with no SOW (SOW 2076's
+  lines never reached the survey) and SVS read it as "the locksets are missing"; the card says so. Test:
+  `tests/worksheet-v2/test-bid-tab-cards.js` (test-bid-context.js turns `cards` off to keep testing the bar).
 
 ## Reconcile Bids header rework (live 2026-10-09) — `src/features/bid-review-v2/header.js`
 

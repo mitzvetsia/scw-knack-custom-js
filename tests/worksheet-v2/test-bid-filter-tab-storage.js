@@ -44,6 +44,9 @@ for (const f of ['config.js', 'card.js', 'groups.js', 'summary.js', 'sow-filter.
     fs.readFileSync(path.join(__dirname, '../../src/features/worksheet-v2/' + f), 'utf8'))(window, document, jq, window.Knack, window.SCW);
 }
 const ns = window.SCW.worksheetV2;
+// Storage is tested through the compact bar's chooser; the bid tab CARDS (cards: true live since
+// 2026-12-11) have their own test, test-bid-tab-cards.js.
+for (const v of ns.CONFIG.views) if (v.sourceViewKey === 'view_3505' && v.sowContext) v.sowContext.cards = false;
 ns.data = { readRecords: vk => (vk === 'view_3505' ? survey : []) };
 ns.render = { renderView: () => {} };
 let fails = 0;
