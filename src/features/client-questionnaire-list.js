@@ -24,6 +24,19 @@
  * paths above as fallback. The view description (which leaks the "_oln="
  * keyword text to clients) is hidden whenever the cards are live.
  *
+ * Empty state (2026-12-11): with no rows the customer used to see Knack's raw
+ * grid (column headers, "No Pending System Setup Questionnaires") and the
+ * "_oln=Quote" keyword leaking from the description. Now the native grid and
+ * description are hidden there too and one calm card says "Nothing needs your
+ * attention right now".
+ *
+ * Submitted questionnaires (2026-12-11): both grids were filtered in Builder
+ * to STATUS (field_1772) = PENDING CUSTOMER SIGNOFF with no STATUS column.
+ * Once the filter is removed and the column added, rows split into "Needs your
+ * input" (the CTA cards above) and "Submitted" (a status badge + "View your
+ * answers" → the details page, read-only for customers past their sign-off).
+ * Without a field_1772 cell the module behaves exactly as before.
+ *
  * SPA-navigation safety nets: the portal's Vue-rendered pages can miss the
  * legacy knack-*-render events or wipe injected DOM on in-app navigation
  * (raw grid until refresh without this) — a hashchange retry sweep plus a
@@ -44,8 +57,11 @@
     quote:             'field_1768',   // Quote (connection)
     site:              'field_1771',   // Site (connection)
     address:           'field_22',     // Address (connection, multi-line)
-    project:           'field_1770'    // Installation Project (connection)
+    project:           'field_1770',   // Installation Project (connection)
+    status:            'field_1772'    // STATUS (multiple choice) — optional column
   };
+  var EMPTY_TITLE = 'Nothing needs your attention right now';
+  var EMPTY_SUB   = 'When SCW sends you a System Setup Questionnaire to complete, it will appear here.';
   // Fallback hash paths (used only when the native link cells are absent).
   var LINK_PROPOSAL = '#client-login/install-system-setup-questionnairre-details/{id}/';
   var LINK_QUOTE    = '#client-login/edit-system-setup-questionnaire/{id}/';
@@ -99,6 +115,19 @@
           'text-decoration:none !important;transition:background .12s;cursor:pointer;}' +
         V + ' .scw-cq-cta:hover{background:#0a3a63;color:#fff;}' +
         V + ' .scw-cq-cta-arrow{font-size:15px;line-height:1;}' +
+        V + ' .scw-cq-sec{font:700 12px/1.3 system-ui,sans-serif;letter-spacing:.05em;' +
+          'text-transform:uppercase;color:#64748b;margin:8px 0 -4px;}' +
+        V + ' .scw-cq-card--done{border-left-color:#94a3b8;}' +
+        V + ' .scw-cq-card--done .scw-cq-site svg{color:#64748b;}' +
+        V + ' .scw-cq-badge--done{color:#334155;background:#f1f5f9;border-color:#cbd5e1;}' +
+        V + ' .scw-cq-badge--complete{color:#166534;background:#f0fdf4;border-color:#bbf7d0;}' +
+        V + ' .scw-cq-cta--ghost{color:#0f4c75 !important;background:#fff;border-color:#bcd6ef;}' +
+        V + ' .scw-cq-cta--ghost:hover{background:#eef5fc;color:#0f4c75 !important;}' +
+        V + ' .scw-cq-empty{background:#fff;border:1px solid #dbe4ee;border-radius:12px;' +
+          'padding:18px 20px;display:flex;gap:12px;align-items:flex-start;}' +
+        V + ' .scw-cq-empty svg{color:#15803d;flex:none;margin-top:1px;}' +
+        V + ' .scw-cq-empty-title{font:700 15px/1.35 system-ui,sans-serif;color:#0f172a;}' +
+        V + ' .scw-cq-empty-sub{font:400 13px/1.5 system-ui,sans-serif;color:#64748b;margin-top:3px;}' +
         '@media (max-width:640px){' +
           V + ' .scw-cq-card{padding:16px;}' +
           V + ' .scw-cq-cta{display:flex;justify-content:center;width:100%;}' +
@@ -154,6 +183,55 @@
     return fallbackTpl.replace('{id}', id);
   }
 
+  var CHECK_SVG =
+    '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" ' +
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<circle cx="12" cy="12" r="10"></circle><path d="m8 12 3 3 5-6"></path></svg>';
+
+  function emptyHtml() {
+    return '<div class="scw-cq-empty" data-scw-cq-empty="1">' + CHECK_SVG +
+      '<div><div class="scw-cq-empty-title">' + esc(EMPTY_TITLE) + '</div>' +
+      '<div class="scw-cq-empty-sub">' + esc(EMPTY_SUB) + '</div></div></div>';
+  }
+  /** STATUS → { pending, label, kind } for a row (field_1772 cell text). */
+  function statusOf(tr) {
+    var t = cellText(tr, F.status);
+    var low = t.toLowerCase();
+    if (!t || (/customer/.test(low) && /sign\s*off|signoff/.test(low))) return { pending: true, label: '', kind: '' };
+    if (/complete/.test(low)) return { pending: false, label: 'Complete', kind: 'complete' };
+    return { pending: false, label: 'Submitted · with SCW for review', kind: 'done' };
+  }
+  /** Rendered data rows (Knack's own "no data" row has no record id). */
+  function dataRows(view) {
+    var all = view.querySelectorAll('tbody tr[id]'), out = [];
+    for (var i = 0; i < all.length; i++) if (/^[0-9a-f]{24}$/i.test(all[i].id)) out.push(all[i]);
+    return out;
+  }
+  /** True once Knack has rendered the grid (rows, or its empty row). */
+  function gridRendered(view) {
+    return !!view.querySelector('table tbody');
+  }
+  function mount(view, wrap) {
+    var header = view.querySelector('.view-header');
+    if (header && header.parentNode) header.parentNode.insertBefore(wrap, header.nextSibling);
+    else view.insertBefore(wrap, view.firstChild);
+    view.classList.add(ON_CLS);
+  }
+
+  function submittedCardHtml(tr, st) {
+    var site    = cellText(tr, F.site) || 'Your Installation';
+    var project = cellText(tr, F.project);
+    var href = cellHasConnection(tr, F.publishedProposal)
+      ? nativeHref(tr, SLUG_PROPOSAL, LINK_PROPOSAL, tr.id) : '';
+    return '<span class="scw-cq-badge scw-cq-badge--' + st.kind + '">' + esc(st.label) + '</span>' +
+      '<div class="scw-cq-site">' + CLIP_SVG + '<span>' + esc(site) + '</span></div>' +
+      (project ? '<div class="scw-cq-project">' + esc(project) + '</div>' : '') +
+      (href
+        ? '<a class="scw-cq-cta scw-cq-cta--ghost" href="' + esc(href) + '">' +
+            '<span>View your answers</span><span class="scw-cq-cta-arrow">&rarr;</span></a>'
+        : '');
+  }
+
   function transform(viewKey) {
     var view = document.getElementById(viewKey);
     if (!view) return;
@@ -163,16 +241,29 @@
     if (old && old.parentNode) old.parentNode.removeChild(old);
     view.classList.remove(ON_CLS);
 
-    var rows = view.querySelectorAll('tbody tr[id]');
-    if (!rows.length) return;   // native empty state stays visible
-
+    var rows = dataRows(view);
     var wrap = document.createElement('div');
     wrap.className = WRAP_CLS;
+
+    if (!rows.length) {
+      // Empty state: only once Knack has drawn the grid, so a list still
+      // loading never flashes "nothing to do".
+      if (!gridRendered(view)) return;
+      wrap.innerHTML = emptyHtml();
+      mount(view, wrap);
+      return;
+    }
+
+    var hasStatus = !!view.querySelector('td.' + F.status + ', th.' + F.status);
+    var submitted = [];
     var built = 0;
 
     for (var r = 0; r < rows.length; r++) {
       var tr = rows[r];
-      if (!/^[0-9a-f]{24}$/i.test(tr.id)) continue;
+      if (hasStatus) {
+        var st = statusOf(tr);
+        if (!st.pending) { submitted.push({ tr: tr, st: st }); continue; }
+      }
 
       // Dynamic CTA: published proposal wins, else quote, else no button.
       var href = '';
@@ -208,11 +299,30 @@
       built++;
     }
 
+    if (hasStatus) {
+      // Two sections: what still needs the customer, then what they sent.
+      var head = document.createElement('div');
+      head.className = 'scw-cq-sec';
+      head.textContent = 'Needs your input';
+      wrap.insertBefore(head, wrap.firstChild);
+      if (!built) wrap.insertAdjacentHTML('beforeend', emptyHtml());
+      if (submitted.length) {
+        wrap.insertAdjacentHTML('beforeend', '<div class="scw-cq-sec">Submitted</div>');
+        for (var k = 0; k < submitted.length; k++) {
+          var sc = document.createElement('div');
+          sc.className = 'scw-cq-card scw-cq-card--done';
+          sc.setAttribute('data-scw-cq-record', submitted[k].tr.id);
+          sc.setAttribute('data-scw-cq-status', submitted[k].st.kind);
+          sc.innerHTML = submittedCardHtml(submitted[k].tr, submitted[k].st);
+          wrap.appendChild(sc);
+        }
+      }
+      mount(view, wrap);
+      return;
+    }
+
     if (!built) return;
-    var header = view.querySelector('.view-header');
-    if (header && header.parentNode) header.parentNode.insertBefore(wrap, header.nextSibling);
-    else view.insertBefore(wrap, view.firstChild);
-    view.classList.add(ON_CLS);
+    mount(view, wrap);
   }
 
   function transformAll() {
@@ -236,7 +346,7 @@
     var view = document.getElementById(viewKey);
     if (!view) return false;
     if (view.querySelector('.' + WRAP_CLS)) return false;
-    return !!view.querySelector('tbody tr[id]');
+    return gridRendered(view);
   }
   function runNeeded() {
     for (var i = 0; i < VIEWS.length; i++) {

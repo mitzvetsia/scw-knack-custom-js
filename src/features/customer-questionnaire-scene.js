@@ -115,6 +115,13 @@
       S + ' .scw-cq-pm-status { margin-left: 10px; font: 600 12px system-ui, sans-serif; color: #94a3b8; }',
       S + ' .scw-cq-pm-status.is-saving { color: #2563eb; }',
       S + ' .scw-cq-pm-status.is-ok { color: #15803d; }',
+      // Keyword-only view descriptions ("_oln" on view_4024) are Builder config,
+      // never copy for the reader (2026-12-11 — it printed as text to Romo).
+      '#view_4024 .kn-description { display: none !important; }',
+      S + ' .scw-cq-kw-desc { display: none !important; }',
+      // view_4047 ("Your Questionnaire has been Submitted") with no signature,
+      // signer or date: three blank labels, hidden (hideEmptySignoff).
+      '#view_4047.scw-cq-signoff-empty { display: none !important; }',
       // view_4031 native table + header hidden (customer-questionnaire renders cards)
       '#view_4031 .view-header { display: none !important; }',
       // Per-field auto-save status pill
@@ -760,6 +767,7 @@
   // Console diagnostic: run SCW.cqDebugRoles() to see exactly what role names
   // resolve for the current user and whether the read-only gate fires.
   window.SCW = window.SCW || {};
+  window.SCW.cqScene = { lockMessage: function (st, r) { return lockMessage(st, r); }, signoffInfo: function () { return signoffInfo(); }, run: function () { run(); } };
   window.SCW.cqDebugRoles = function () {
     var info = {
       resolvedRoleNames: getRoleNames(),
@@ -789,6 +797,67 @@
     if (isReadOnlyRole()) return false;
     return isInternal() || statusIsCustomerSignoff();
   }
+  /** The customer sign-off as view_4047 shows it: { signed, date, name }.
+   *  `signed` only when the record carries a signature image, a signer or a
+   *  date — a status can be advanced past "Pending Customer Sign off" by staff
+   *  with none of them (Romo, 2026-12-11), and that is not a client sign-off. */
+  function signoffInfo() {
+    var v = document.getElementById('view_4047');
+    if (!v) return { present: false, signed: false, date: '', name: '' };
+    function body(f) {
+      var el = v.querySelector('.' + f + ' .kn-detail-body');
+      return el ? el.textContent.replace(/\s+/g, ' ').trim() : '';
+    }
+    var img = v.querySelector('.field_1776 img');
+    var name = body('field_1781'), date = body('field_1782');
+    return { present: true, signed: !!(img || name || date), date: date, name: name };
+  }
+  function hideEmptySignoff() {
+    var v = document.getElementById('view_4047');
+    if (!v) return;
+    v.classList.toggle('scw-cq-signoff-empty', !signoffInfo().signed);
+  }
+  /** Hide any view description on the scene that is only a Builder keyword
+   *  ("_oln", "_nbo=…"): no spaces, starts with "_". */
+  function hideKeywordDescriptions() {
+    var scene = document.getElementById('kn-' + SCENE);
+    if (!scene) return;
+    var ds = scene.querySelectorAll('.kn-view .kn-description');
+    for (var i = 0; i < ds.length; i++) {
+      var t = (ds[i].textContent || '').trim();
+      if (/^_[a-z]/i.test(t) && !/\s/.test(t)) ds[i].classList.add('scw-cq-kw-desc');
+    }
+  }
+  /** Customers (non-@getscw.com) go back to the client portal. Since Builder
+   *  moved scene_1347 under client-login the native link may already say so;
+   *  only a link pointing anywhere else is rewritten. Staff keep the native one. */
+  function fixBackLink() {
+    if (isInternal()) return;
+    var links = document.querySelectorAll('.kn-back-link a');
+    for (var i = 0; i < links.length; i++) {
+      var a = links[i];
+      var href = a.getAttribute('href') || '';
+      if (/^#client-login\/?$/.test(href) && /client portal/i.test(a.textContent || '')) continue;
+      if (!document.getElementById('kn-' + SCENE)) continue;
+      a.setAttribute('href', '#client-login');
+      a.textContent = 'Back to Client Portal';
+    }
+  }
+  /** The lock banner's sentence: what the STATUS means for the reader. A
+   *  client sign-off is claimed only when view_4047 actually shows one. */
+  function lockMessage(status, roleLocked) {
+    if (roleLocked) return 'Your role has view-only access to the project questionnaire.';
+    var contact = 'Contact your SCW representative if changes are needed.';
+    var s = String(status || '').toLowerCase();
+    var so = signoffInfo();
+    if (/complete/.test(s)) return 'Completed. ' + contact;
+    if (so.signed) {
+      return 'Client sign-off received' + (so.date ? ' on ' + esc(so.date) : '') +
+        ' — with SCW for review. ' + contact;
+    }
+    if (/project\s*manager|tech\s*support/.test(s)) return 'Submitted — with SCW for review. ' + contact;
+    return contact;
+  }
   function toggleLockBanner(locked, status, roleLocked) {
     var scene = document.getElementById('kn-' + SCENE);
     var existing = document.getElementById('scw-cq-lock-banner');
@@ -803,10 +872,7 @@
     if (scene.firstChild !== existing) scene.insertBefore(existing, scene.firstChild);
     // Role-locked (Tech Group) gets a role-appropriate message; otherwise the
     // default client-signoff message.
-    var sub = roleLocked
-      ? 'Your role has view-only access to the project questionnaire.'
-      : 'Client sign-off received on the Questionnaire. ' +
-        'Contact your SCW representative if changes are needed.';
+    var sub = lockMessage(status, roleLocked);
     existing.innerHTML =
       '<svg class="scw-cq-lock-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
         'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
@@ -928,6 +994,7 @@
 
   function run() {
     injectCss(); initFields(); wire();
+    hideEmptySignoff(); hideKeywordDescriptions(); fixBackLink();
     applyLock(); addCopyButtons(); syncPmButton();
   }
 
@@ -940,6 +1007,10 @@
     SCW.onViewRender(STATUS_VIEW, function () { setTimeout(applyLock, 30); }, NS);
     // Deliverables grid (view_4031) rebuilds its own cards — re-apply readOnly.
     SCW.onViewRender(DEELIV, function () { setTimeout(applyLock, 60); }, NS);
+    // Sign-off details may render after the banner — re-judge both.
+    SCW.onViewRender('view_4047', function () {
+      setTimeout(function () { hideEmptySignoff(); applyLock(); }, 30);
+    }, NS);
   }
   setTimeout(run, 400);
 })();

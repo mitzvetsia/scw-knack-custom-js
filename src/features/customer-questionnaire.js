@@ -339,12 +339,25 @@
     });
     return map;
   }
+  // The rail shows at most PHOTO_RAIL_MAX thumbnails, then a "+N more" tile
+  // (2026-12-11 — Romo: door cards with 13–18 photos were ~2,000px tall beside
+  // two fields). Every photo stays reachable: the strip carries the full list
+  // and the lightbox pages through all of them.
+  var PHOTO_RAIL_MAX = 3;
   function photoStripHtml(list) {
-    return '<div class="' + PREFIX + '-photos">' +
-      list.map(function (p) {
-        return '<button type="button" class="' + PREFIX + '-photo" data-full="' + esc(p.full) + '">' +
+    var shown = list.slice(0, PHOTO_RAIL_MAX);
+    var more = list.length - shown.length;
+    var all = JSON.stringify(list.map(function (p) { return p.full; }));
+    return '<div class="' + PREFIX + '-photos" data-all="' + esc(all) + '">' +
+      shown.map(function (p, i) {
+        return '<button type="button" class="' + PREFIX + '-photo" data-full="' + esc(p.full) +
+          '" data-index="' + i + '" aria-label="Open photo ' + (i + 1) + ' of ' + list.length + '">' +
           '<img src="' + esc(p.thumb) + '" alt="" loading="lazy"></button>';
       }).join('') +
+      (more > 0
+        ? '<button type="button" class="' + PREFIX + '-photo ' + PREFIX + '-photo-more" data-index="' +
+            shown.length + '" aria-label="Show all ' + list.length + ' photos">+' + more + ' more</button>'
+        : '') +
       '</div>';
   }
   /** Insert / refresh the photo strip on every mounted card. Runs on each
@@ -367,18 +380,53 @@
       if (list.length) card.insertAdjacentHTML('beforeend', photoStripHtml(list));
     }
   }
-  function openLightbox(url) {
+  /** Lightbox over a list of photo URLs, starting at `start`. With more than
+   *  one photo it pages (‹ › buttons, arrow keys) and shows "4 / 18". A click
+   *  on the backdrop or the photo closes it, as before; Esc too. */
+  function openLightbox(urls, start) {
+    if (typeof urls === 'string') urls = [urls];
+    urls = (urls || []).filter(Boolean);
+    if (!urls.length) return;
+    var idx = Math.max(0, Math.min(urls.length - 1, start || 0));
+    var many = urls.length > 1;
     var box = document.createElement('div');
     box.className = PREFIX + '-lightbox';
-    box.innerHTML = '<img src="' + esc(url) + '" alt="">';
+    box.innerHTML = '<img src="" alt="">' +
+      (many
+        ? '<button type="button" class="' + PREFIX + '-lb-nav ' + PREFIX + '-lb-prev" aria-label="Previous photo">&#8249;</button>' +
+          '<button type="button" class="' + PREFIX + '-lb-nav ' + PREFIX + '-lb-next" aria-label="Next photo">&#8250;</button>' +
+          '<div class="' + PREFIX + '-lb-count"></div>'
+        : '');
+    var img = box.querySelector('img');
+    var count = box.querySelector('.' + PREFIX + '-lb-count');
+    function show(i) {
+      idx = (i + urls.length) % urls.length;
+      img.setAttribute('src', urls[idx]);
+      if (count) count.textContent = (idx + 1) + ' / ' + urls.length;
+    }
     function close() {
       if (box.parentNode) box.parentNode.removeChild(box);
       document.removeEventListener('keydown', onKey);
     }
-    function onKey(e) { if (e.key === 'Escape') close(); }
-    box.addEventListener('click', close);
+    function onKey(e) {
+      if (e.key === 'Escape') close();
+      else if (many && e.key === 'ArrowLeft') show(idx - 1);
+      else if (many && e.key === 'ArrowRight') show(idx + 1);
+    }
+    box.addEventListener('click', function (e) {
+      var nav = e.target.closest && e.target.closest('.' + PREFIX + '-lb-nav');
+      if (nav) { e.stopPropagation(); show(idx + (nav.classList.contains(PREFIX + '-lb-prev') ? -1 : 1)); return; }
+      close();
+    });
     document.addEventListener('keydown', onKey);
     document.body.appendChild(box);
+    show(idx);
+  }
+  function stripUrls(strip) {
+    try { var a = JSON.parse(strip.getAttribute('data-all') || '[]'); if (Array.isArray(a)) return a; } catch (e) {}
+    var out = [], btns = strip.querySelectorAll('[data-full]');
+    for (var i = 0; i < btns.length; i++) out.push(btns[i].getAttribute('data-full'));
+    return out;
   }
 
   /* ── build / collect / save ── */
@@ -566,7 +614,9 @@
     container.addEventListener('click', function (e) {
       var photo = e.target.closest('.' + PREFIX + '-photo');
       if (photo) {
-        openLightbox(photo.getAttribute('data-full'));
+        var strip = photo.closest('.' + PREFIX + '-photos');
+        var urls = strip ? stripUrls(strip) : [photo.getAttribute('data-full')];
+        openLightbox(urls, parseInt(photo.getAttribute('data-index'), 10) || 0);
         return;
       }
       if (e.target.closest('.' + PREFIX + '-bulkbar-clear')) {
@@ -904,6 +954,19 @@
         'display:flex;align-items:center;justify-content:center;padding:24px;cursor:zoom-out;}' +
       '.' + PREFIX + '-lightbox img{max-width:95%;max-height:95%;object-fit:contain;border-radius:8px;' +
         'box-shadow:0 8px 40px rgba(0,0,0,.5);}' +
+      // "+N more" tile: same box as a thumbnail, a label instead of an image.
+      '.' + PREFIX + '-photo-more{display:flex !important;align-items:center;justify-content:center;' +
+        'font:700 15px/1.2 system-ui,sans-serif;color:#0f4c75;background:#eef5fc !important;' +
+        'border-color:#bcd6ef !important;cursor:pointer;}' +
+      '.' + PREFIX + '-photo-more:hover{background:#dceafa !important;}' +
+      '.' + PREFIX + '-lb-nav{position:fixed;top:50%;transform:translateY(-50%);width:48px;height:64px;' +
+        'border:0;border-radius:10px;background:rgba(255,255,255,.14);color:#fff;font:400 40px/1 system-ui,sans-serif;' +
+        'cursor:pointer;display:flex;align-items:center;justify-content:center;}' +
+      '.' + PREFIX + '-lb-nav:hover{background:rgba(255,255,255,.28);}' +
+      '.' + PREFIX + '-lb-prev{left:14px;}' +
+      '.' + PREFIX + '-lb-next{right:14px;}' +
+      '.' + PREFIX + '-lb-count{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);' +
+        'color:#fff;font:600 13px/1 system-ui,sans-serif;background:rgba(15,23,42,.6);padding:6px 12px;border-radius:999px;}' +
       // Select checkbox + selected card highlight
       '.' + PREFIX + '-select{width:17px;height:17px;flex:0 0 auto;cursor:pointer;accent-color:#2563eb;margin-top:2px;}' +
       '.' + PREFIX + '-card.is-selected{border-color:#2563eb;box-shadow:0 0 0 2px rgba(37,99,235,.18);}' +
@@ -956,6 +1019,8 @@
 
   /* ── diagnostic (silent unless called) ── */
   window.SCW = window.SCW || {};
+  // Test seams (photo rail cap + paging lightbox).
+  window.SCW.customerQ = { _photoStripHtml: photoStripHtml, _openLightbox: openLightbox, _stripUrls: stripUrls };
   window.SCW.customerQDebug = function () {
     var g = window.SCW && window.SCW.deliverablesFields;
     var bySchema = loadSchemaFields();

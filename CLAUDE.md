@@ -3178,6 +3178,33 @@ checklist (`field_3276`) are read by nothing; the tooltip (`field_2938`) shows o
 guide. Same day: the INPUT_type option "Checkbox" was silently dropped by both readers (no INPUT_TYPES entry) and now maps to
 yes/no. The inline-edit grid view_4018 below the form gets no hints. Test: `tests/misc/test-config-field-form-help.js`.
 
+## Client portal + System Setup Questionnaire fixes (2026-12-11, Romo) — `customer-questionnaire*.js`, `client-questionnaire-list.js`
+
+Tim Lazanich (Romo) on the client portal and the questionnaire page (scene_1347, "INSTALL_system setup questionnairre
+Details", now under Client Portal → client-login). Diagnosed by another session from the schema and pasted HTML, not
+seen rendered:
+- **Photo rail capped** (`customer-questionnaire.js photoStripHtml`): 3 thumbnails + a "+N more" tile; the strip carries
+  every URL (`data-all`) and the lightbox pages through all of them (‹ ›, arrow keys, "4 / 18"). Door cards with 13–18
+  photos were ~2,000px tall. Seams `SCW.customerQ._photoStripHtml / _openLightbox / _stripUrls`.
+- **Lock banner never claims a sign-off that is not there** (`customer-questionnaire-scene.js lockMessage`): "Client
+  sign-off received [on <date>] — with SCW for review" only when view_4047 shows a signature (`field_1776`), signer
+  (`field_1781`) or date (`field_1782`); else PM / tech support pending → "Submitted — with SCW for review", COMPLETE →
+  "Completed", each + "Contact your SCW representative…". Romo's record (object_99 6b1170da…) was advanced to PENDING TECH
+  SUPPORT SIGNOFF with none of them.
+- **view_4047 hidden when all three are empty** (`hideEmptySignoff`); **keyword-only descriptions hidden** ("_oln" on
+  view_4024; any "_xxx" description on the scene).
+- **Customer back link** → `#client-login` "Back to Client Portal" (`fixBackLink`, non-@getscw.com only; left alone when it
+  already says so).
+- **Portal lists view_4145 / view_4146** (`client-questionnaire-list.js`): an empty grid renders "Nothing needs your
+  attention right now" (native grid + "_oln=Quote" description hidden). When a `field_1772` STATUS cell is served the rows
+  split into "Needs your input" (unchanged cards) and "Submitted" (badge "Submitted · with SCW for review" / "Complete",
+  "View your answers" → the details page). **Builder, to turn the split on**: remove the "STATUS is PENDING CUSTOMER
+  SIGNOFF" filter on both views and add `field_1772` as a column. Without the column the cards are as before.
+- **Open (Builder)**: scene_1347's chain now ends at scene_989's login (view_2928, Customer only), and staff / sub grids
+  link into it (view_4015 deploy, view_4053 sub deployment dashboard, view_4170 Project Questionnaire). Staff and subs are
+  likely locked out of the page. scene_1347 also has no per-record restriction (a customer with another record's id opens it).
+- Test: `tests/client-portal/test-questionnaire-portal.js`.
+
 ## Scene veil (load gating) — `src/features/scene-veil.js`
 
 Heavy ops scenes are hidden behind a spinner until Knack's render stream goes quiet (600ms)
