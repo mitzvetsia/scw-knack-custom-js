@@ -3,7 +3,8 @@
 // folded in: one card per bid (B-number, Base / Variant, status, friendly name, matching SOW or an
 // amber "No SOW from SCW", items, total, expiration, the extension ask), "Not on any bid", "All ·
 // mixed", the "Add Alternative Bid" menu link as the last tab; under the open tab the notes, PDF,
-// Delete bid (asks first) and Create variant bid (sub-variant-bid's button); Preview bid is ON each card. The grid
+// Delete bid (asks first); Preview bid is ON each card; the dashed last tab is "+ Create variant bid" (a copy of the
+// open bid, or a pick-a-bid menu). "Add Alternative Bid" (an empty bid) is not offered. The grid
 // and the menu are hidden while the cards show (html.scw-bidtabs-on). Real FMM Towers ids.
 const fs = require('fs');
 const path = require('path');
@@ -57,6 +58,7 @@ const txt = el => el ? el.textContent.replace(/\s+/g, ' ').trim() : null;
 const click = (el, init) => el.dispatchEvent(new window.MouseEvent('click', Object.assign({ bubbles: true, cancelable: true }, init || {})));
 try { window.localStorage.clear(); window.sessionStorage.clear(); } catch (e) {}
 
+(async () => {
 // The native BIDs grid + the Add Alternative Bid menu, as Knack renders them.
 const grid = document.createElement('div'); grid.id = 'view_3507';
 grid.innerHTML = '<table><tbody>' + bidRows.map(r =>
@@ -84,11 +86,20 @@ check('cards render inside the bar; the grid-hiding class is on <html>; the bar 
   [!!bar(), bar().classList.contains('scw-ws-v2-sowctx--cards'), document.documentElement.classList.contains('scw-bidtabs-on'),
    !!document.getElementById('scw-bidtabs-css') && /scw-bidtabs-on #view_3507/.test(document.getElementById('scw-bidtabs-css').textContent)],
   [true, true, true, true]);
-check('one card per bid in B-number order, then "Not on any bid", "All · mixed", the add tab',
+check('one card per bid in B-number order, then "Not on any bid", "All · mixed", the create-variant tab',
   cards().map(c => c.classList.contains('scw-bidtabs-tab--add') ? txt(c) : txt(c.querySelector('.scw-bidtabs-num'))),
-  ['B148', 'B223', 'B477', 'Not on any bid', 'All · mixed', '+ Add alternative bid']);
-check('the add tab links to the menu\'s own page', P.querySelector('.scw-bidtabs-tab--add').getAttribute('href'),
-  '#subcontractor-portal/site-survey-request-details/6a42dee01c276a3e931d89d1/add-bid/');
+  ['B148', 'B223', 'B477', 'Not on any bid', 'All · mixed', '+ Create variant bidpick a bid to copy']);
+check('no "Add alternative bid" link anywhere (an empty bid is not offered)', /Add alternative bid/i.test(txt(bar())), false);
+// No bid open: the tab opens a "Copy which bid?" menu of sub-variant-bid buttons.
+click(P.querySelector('[data-scw-bidtabs-variant-menu]'));
+await new Promise(r => setTimeout(r, 5));
+const vmenu = () => document.querySelector('.scw-bidtabs-menu');
+check('with no bid open, + Create variant bid asks which bid to copy (one variant button per bid)',
+  [!!vmenu(), txt(vmenu().querySelector('.scw-bidtabs-menu-q')), Array.from(vmenu().querySelectorAll('.scw-svb-bid-btn')).map(b => b.getAttribute('data-bid-id'))],
+  [true, 'Copy which bid?', [B148, B223, B477]]);
+document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+await new Promise(r => setTimeout(r, 5));
+check('Esc closes the menu', !!vmenu(), false);
 const c148 = cards()[0], c223 = cards()[1], c477 = cards()[2];
 check('B148: Base, status tone, "For SOW 1388", item count, total + expiry',
   [txt(c148.querySelector('.scw-bidtabs-kind')), c148.querySelector('.scw-bidtabs-stat').className.split(' ').pop(),
@@ -108,12 +119,13 @@ ns.sowFilter.mount('view_3505');
 const on = cards().filter(c => c.classList.contains('is-on')).map(c => txt(c.querySelector('.scw-bidtabs-num')));
 check('a click works on that bid: its card is the open tab, the panel is released', [on, P.classList.contains('scw-ws-v2--sow-unchosen')], [['B223'], false]);
 const det = P.querySelector('.scw-bidtabs-detail');
-check('under B223: the no-SOW notice, the PDF link off the formatted cell, Delete | Create variant (destructive first)',
+check('under B223: the no-SOW notice, the PDF link off the formatted cell, Delete bid (variant moved to the tab strip)',
   [/no scope of work from SCW/.test(txt(det.querySelector('.scw-bidtabs-notice'))), det.querySelector('.scw-bidtabs-facts a').getAttribute('href'),
    Array.from(det.querySelectorAll('.scw-bidtabs-acts > *')).map(b => txt(b))],
-  [true, 'https://x/b223.pdf', ['Delete bid', 'Create variant bid']]);
-check('Create variant bid is sub-variant-bid\'s own button (its capture handler opens the modal)',
-  [det.querySelector('.scw-svb-bid-btn').getAttribute('data-bid-id')], [B223]);
+  [true, 'https://x/b223.pdf', ['Delete bid']]);
+const addTab = P.querySelector('.scw-bidtabs-tab--add');
+check('with B223 open, the dashed tab IS sub-variant-bid\'s button for B223 ("copy of B223")',
+  [addTab.classList.contains('scw-svb-bid-btn'), addTab.getAttribute('data-bid-id'), txt(addTab)], [true, B223, '+ Create variant bidcopy of B223']);
 check('every bid card carries its own Preview bid link (none on the synthetic tabs); the detail row has none',
   [cards().map(c => !!c.querySelector('[data-scw-bidtabs-preview]')), !!det.querySelector('[data-scw-bidtabs-preview]')],
   [[true, true, true, false, false, false], false]);
@@ -137,7 +149,7 @@ check('the confirm clicks the grid row\'s own delete link', [!!dlg(), deleted], 
 click(cards()[0]); ns.sowFilter.mount('view_3505');
 check('B148: no Delete (the grid offers none), its SOW means no notice',
   [Array.from(P.querySelectorAll('.scw-bidtabs-acts > *')).map(b => txt(b)), !!P.querySelector('.scw-bidtabs-notice')],
-  [['Create variant bid'], false]);
+  [[], false]);
 click(cards()[2]); ns.sowFilter.mount('view_3505');
 check('B477: its notes and "No bid PDF yet" under the tab',
   [/Notes Alternative bid\. SOW 2041\./.test(txt(P.querySelector('.scw-bidtabs-facts'))), /No bid PDF yet/.test(txt(P.querySelector('.scw-bidtabs-facts')))], [true, true]);
@@ -160,3 +172,4 @@ check('"All · mixed" is the open tab and the detail says the counts combine',
 
 console.log(fails ? 'RESULT: FAIL (' + fails + ')' : 'RESULT: PASS');
 process.exit(fails ? 1 : 0);
+})();

@@ -736,11 +736,6 @@
     var base = String(window.location.hash || '#').replace(/\/+$/, '');
     return base + '/' + cfg.pageSlug + '/' + bidId + '/';
   }
-  function addBidHref(cfg) {
-    var menu = cfg.addMenuView && document.getElementById(cfg.addMenuView);
-    var a = menu && menu.querySelector('a[href]');
-    return a ? a.getAttribute('href') : '';
-  }
   function detailHtml(inf, cfg) {
     if (inf.mode === 'blank') {
       return '<div class="' + CARDS_CLS + '-detail"><span class="' + CARDS_CLS + '-facts">' + inf.blankCount + ' ' +
@@ -771,7 +766,6 @@
       '</span>' +
       '<span class="' + CARDS_CLS + '-acts">' +
         (canDelete ? '<button type="button" class="' + CARDS_CLS + '-btn ' + CARDS_CLS + '-btn--del" data-scw-bidtabs-delete="' + esc(s.id) + '">Delete bid</button>' : '') +
-        (s.grid ? '<button type="button" class="scw-svb-bid-btn ' + CARDS_CLS + '-btn" data-bid-id="' + esc(s.id) + '">Create variant bid</button>' : '') +
       '</span>' +
     '</div>';
   }
@@ -800,8 +794,21 @@
         '<span class="' + CARDS_CLS + '-num">All · mixed</span>' +
         '<span class="' + CARDS_CLS + '-counts">' + inf.total + ' ' + plural(inf.total, 'item') + '</span></button>';
     }
-    var add = addBidHref(cfg);
-    if (add) h += '<a class="' + CARDS_CLS + '-tab ' + CARDS_CLS + '-tab--add" href="' + esc(add) + '">+ Add alternative bid</a>';
+    // The dashed last tab makes a new bid by copying one (sub-variant-bid's
+    // window). One bid open = a copy of THAT bid; otherwise a small menu asks
+    // which bid to copy. "Add Alternative Bid" (an empty bid) is not offered:
+    // a bid with no items and no SOW is what confused Towers' B223.
+    var open1 = (inf.mode === 'only') ? inf.sows[0] : (inf.mode === 'single' ? inf.active[0] : null);
+    var gridBids = sows.filter(function (x) { return x.grid; });
+    if (open1 && open1.grid) {
+      h += '<button type="button" class="scw-svb-bid-btn ' + CARDS_CLS + '-tab ' + CARDS_CLS + '-tab--add" data-bid-id="' + esc(open1.id) + '" ' +
+        'title="Start a new bid as a copy of ' + esc(shortBid(open1)) + ', with the items you pick">' +
+        '<span>+ Create variant bid</span><span class="' + CARDS_CLS + '-add-sub">copy of ' + esc(shortBid(open1)) + '</span></button>';
+    } else if (gridBids.length) {
+      h += '<button type="button" class="' + CARDS_CLS + '-tab ' + CARDS_CLS + '-tab--add" data-scw-bidtabs-variant-menu="1" ' +
+        'title="Start a new bid as a copy of one of these bids">' +
+        '<span>+ Create variant bid</span><span class="' + CARDS_CLS + '-add-sub">pick a bid to copy</span></button>';
+    }
     h += '</div>';
     return h + detailHtml(inf, cfg);
   }
@@ -821,6 +828,14 @@
       C + '-tab.is-on { background: #fff !important; border-color: #163c6e !important; color: #0f172a !important; margin-bottom: -1px !important; padding-bottom: 11px !important; }',
       C + '-tab--syn { flex: 0 0 auto !important; min-width: 120px !important; max-width: 170px !important; justify-content: center !important; }',
       C + '-tab--all.is-on { border-color: #d97706 !important; background: #fffbeb !important; }',
+      C + '-add-sub { font: 500 11.5px/1.2 system-ui, sans-serif !important; color: #64748b !important; }',
+      C + '-menu { position: fixed !important; z-index: 100005 !important; background: #fff !important; border: 1px solid #cbd5e1 !important; border-radius: 8px !important;',
+      '  box-shadow: 0 10px 30px rgba(15,23,42,.18) !important; padding: 8px !important; display: flex !important; flex-direction: column !important; gap: 4px !important; min-width: 220px !important; }',
+      C + '-menu-q { font: 600 12px/1.3 system-ui, sans-serif !important; color: #475569 !important; padding: 2px 6px 6px !important; }',
+      C + '-menu .scw-svb-bid-btn { appearance: none !important; text-align: left !important; background: #fff !important; color: #0f172a !important; border: 1px solid #e2e8f0 !important;',
+      '  border-radius: 6px !important; padding: 7px 10px !important; font: 600 13px/1.3 system-ui, sans-serif !important; cursor: pointer !important; }',
+      C + '-menu .scw-svb-bid-btn:hover { background: #f1f5f9 !important; border-color: #163c6e !important; }',
+      C + '-menu .scw-svb-bid-btn i { font-style: normal !important; font-weight: 400 !important; color: #64748b !important; }',
       C + '-tab--add { flex: 0 0 auto !important; min-width: 150px !important; max-width: 180px !important; border-style: dashed !important; justify-content: center !important; align-items: center !important;',
       '  background: transparent !important; color: #163c6e !important; font-weight: 700 !important; }',
       C + '-l1 { display: flex !important; align-items: center !important; gap: 7px !important; flex-wrap: wrap !important; }',
@@ -869,6 +884,49 @@
     st.textContent = css;
     document.head.appendChild(st);
   }
+  /** "+ Create variant bid" with no single bid open: which bid to copy? Each
+   *  choice is sub-variant-bid's own button, so its click opens that window. */
+  function closeVariantMenu() {
+    var m = document.querySelector('.' + CARDS_CLS + '-menu');
+    if (m && m.parentNode) m.parentNode.removeChild(m);
+  }
+  function openVariantMenu(btn, viewKey) {
+    closeVariantMenu();
+    var inf = info(viewKey);
+    if (!inf) return;
+    var bids = inf.sows.filter(function (x) { return x.grid; }).sort(function (a, b) {
+      return (isNaN(a.num) ? Infinity : a.num) - (isNaN(b.num) ? Infinity : b.num);
+    });
+    var m = document.createElement('div');
+    m.className = CARDS_CLS + '-menu';
+    m.setAttribute('role', 'menu');
+    m.innerHTML = '<div class="' + CARDS_CLS + '-menu-q">Copy which bid?</div>' + bids.map(function (b) {
+      var nm = cleanName(b);
+      return '<button type="button" role="menuitem" class="scw-svb-bid-btn" data-bid-id="' + esc(b.id) + '">' +
+        esc(shortBid(b)) + (nm ? ' <i>· ' + esc(nm) + '</i>' : '') + ' <i>· ' + b.count + ' ' + plural(b.count, 'item') + '</i></button>';
+    }).join('');
+    document.body.appendChild(m);
+    var r = btn.getBoundingClientRect();
+    var left = Math.max(8, Math.min(r.left, (window.innerWidth || 1200) - 240));
+    m.style.left = left + 'px';
+    m.style.top = Math.round(r.bottom + 4) + 'px';
+    var first = m.querySelector('button');
+    if (first) first.focus();
+    setTimeout(function () {
+      function away(e) {
+        if (e.type === 'keydown' && e.key !== 'Escape') return;
+        if (e.type === 'mousedown' && m.contains(e.target)) return;
+        document.removeEventListener('mousedown', away, true);
+        document.removeEventListener('keydown', away, true);
+        // A pick inside the menu: let sub-variant-bid's click run first.
+        setTimeout(closeVariantMenu, 0);
+      }
+      document.addEventListener('mousedown', away, true);
+      document.addEventListener('keydown', away, true);
+      m.addEventListener('click', function () { setTimeout(closeVariantMenu, 0); });
+    }, 0);
+  }
+
   /** "Delete bid" asks first: delete-intercept.js answers Knack's own prompt
    *  for every view, so without this the native trash is one click. */
   function confirmDelete(viewKey, bidId) {
@@ -993,6 +1051,14 @@
     if (_bound) return;
     _bound = true;
     document.addEventListener('click', function (e) {
+      var vm = e.target && e.target.closest && e.target.closest('[data-scw-bidtabs-variant-menu]');
+      if (vm) {
+        var vbar = vm.closest('.' + BAR_CLS);
+        e.preventDefault();
+        e.stopPropagation();
+        openVariantMenu(vm, vbar && vbar.getAttribute('data-scw-ws-v2-sowctx-view'));
+        return;
+      }
       var del = e.target && e.target.closest && e.target.closest('[data-scw-bidtabs-delete]');
       if (del) {
         var dbar = del.closest('.' + BAR_CLS);
