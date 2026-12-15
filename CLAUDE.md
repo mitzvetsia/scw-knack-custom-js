@@ -1936,7 +1936,7 @@ but the text was `{{31.field_1257_raw}}`, the whole object, which Make sends as 
 Tasks branched before the patch keep the JSON text (the pin is right) until their address is re-saved. The scenario had
 43 stored incomplete executions on 2026-12-03, unread.
 
-## Every new project gets TWO "small project fee" service lines, one blank (01.01, diagnosed 2026-12-03, NOT fixed)
+## Every new project got TWO "small project fee" service lines, one blank (01.01, diagnosed 2026-12-03, fixed live 2026-12-15)
 
 Michael McGandy's screenshot: under "Project Wide Services", one Other Services line "Project management, quality
 assurance, & small project mobilization costs" and one with no description, both qty 1, +Mat $356, Fee $405, no SOW.
@@ -1947,7 +1947,9 @@ so Knack ignores the write) and skips Require Sub Bid / the date, so it lands bl
 `7889326a…` (2026-12-02, project 68943249774 / SW2199). The scenario was last edited 2026-10-08, so every project made
 by a floorplan submission since then (at least) has the pair. Both lines carry no SOW (`field_2154`) by design of the
 "orphan" fee; on the project page they show under Project Wide Services, and a SOW that takes both bills the fee twice.
-Fix proposed: delete [340]. Existing blank copies need a cleanup (not counted).
+**[340] deleted live 2026-12-15** (ClickUp 1k5my1qmbqf; the fix sat "proposed" until Jon Carter found 12 City of Hickory
+projects made 12/14 with the pair). Existing blank copies (Other Services, +Mat 356, `field_2020` blank, no SOW) still
+need deleting — not counted.
 
 ## Standalone "Not on any SOW" accessory lines on a bid (Darke Metals, diagnosed + fixed 2026-12-03)
 
