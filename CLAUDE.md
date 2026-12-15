@@ -2656,6 +2656,18 @@ SOW 1105 — they were on 1684). Nothing is gated on the bid package's `field_23
 - Accepted consequence: a bid assigned to two SOWs shows each line on both grids — matched on the
   owner, "Not on this SOW" on the other. Test: `tests/bid-review-v2/test-not-on-sow-rows.js`.
 
+## A sales revision on a SOW not ready for survey goes to SOW Prep (Make 07.01 patched live 2026-12-15)
+
+Gil (#install-operations-tools, 12/15): 12 City of Hickory projects sat in SOW Prep, Andrew sent revisions on all of them,
+and every deal task jumped to Prepare Bid before anyone had checked them. "**07.01 | REVISIONS | Revision Items from Sales ->
+Ops" (4682034, the `jlbup3qu…` hook `sales-change-request/submit.js` posts) set the Install Work task (`field_1199`) to
+Prepare Bid on every request. Now [20] reads the SOW's FLAG_ready for survey `field_2723` (off [13], the payload's `sowId`):
+Yes → Prepare Bid as before, No → **SOW Prep**. [37] (new, last, Ignore handler [38]) adds the existing `revision` tag in both
+cases. The ClickUp comment [19] and the #installation-deals thread post [26] now open "New Revision Request (SOW n)" and say
+where the task went and why. The page's auto-revert after a submit clears `field_2725` (released to sales), never `field_2723`,
+so the read is not disturbed. Not changed: 07.03 (the Ops response on the reconcile page) still sets Prepare Bid on Reject and
+Forward to sub. Not run live yet.
+
 ## Sales change request: the SOW rides with the request (2026-10-21) — `src/features/sales-change-request/`
 
 "When sales puts in a revision request it does not allow us to choose which scope of work the
