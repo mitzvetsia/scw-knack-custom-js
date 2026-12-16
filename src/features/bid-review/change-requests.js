@@ -86,6 +86,34 @@
     return Boolean(v);
   }
 
+  // A field whose requested value equals its current value is not a change.
+  // Connection fields compare record ids when both sides carry them, else the
+  // display text; numbers compare numerically. 2026-12-16 (KO Storage SW1924,
+  // bid B481): "Revise bid to match" saved the SOW's values as the "from" side,
+  // so a real MDF/IDF move went to the sub as "B Building → B Building" and was
+  // read as no change. The from side is fixed at save; this keeps a no-op line
+  // (including ones in drafts saved before the fix) from ever being sent.
+  function normText(v) {
+    return String(v == null ? '' : v).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+  function sameIds(a, b) {
+    return a.slice().sort().join(',') === b.slice().sort().join(',');
+  }
+  function isNoopField(d, c, r) {
+    c = c || {}; r = r || {};
+    if (!hasValue(c[d.key])) return false;
+    if (d.type === 'connection' && d.idsKey
+        && Array.isArray(c[d.idsKey]) && c[d.idsKey].length
+        && Array.isArray(r[d.idsKey]) && r[d.idsKey].length) {
+      return sameIds(c[d.idsKey], r[d.idsKey]);
+    }
+    if (d.type === 'number' || d.currency) {
+      var a = parseFloat(c[d.key]), b = parseFloat(r[d.key]);
+      if (!isNaN(a) && !isNaN(b)) return a === b;
+    }
+    return normText(c[d.key]) === normText(r[d.key]);
+  }
+
   function formatDisplay(def, v) { return def.currency ? fmtCurrency(v) : String(v); }
 
   /** Check if any reciprocal source set the given connection key. */
@@ -744,10 +772,20 @@
         return;
       }
 
+      // The "from" side is the BID's own value — the same baseline the
+      // change detection above compares against. In the "Revise bid to
+      // match" flow (sourceFromSow) `cell` holds the SOW values used to
+      // prefill the form, so reading `current` off it made from == to on
+      // every field (2026-12-16, KO Storage SW1924 / B481). Ids ride along
+      // so a connection change can be compared by record.
+      var fromCell = bidCell || cell;
       var current = {};
       for (var c2 = 0; c2 < FIELD_DEFS.length; c2++) {
         var cd2 = FIELD_DEFS[c2];
-        if (hasValue(cell[cd2.key])) current[cd2.key] = cell[cd2.key];
+        if (hasValue(fromCell[cd2.key])) current[cd2.key] = fromCell[cd2.key];
+        if (cd2.idsKey && Array.isArray(fromCell[cd2.idsKey]) && fromCell[cd2.idsKey].length) {
+          current[cd2.idsKey] = fromCell[cd2.idsKey].slice();
+        }
       }
 
       // "Revise bid to match" flow: cell holds SOW values (used to prefill
@@ -793,7 +831,9 @@
       // Locked connection fields on reciprocal items are already managed
       // by the source — re-deriving would create circular reciprocals.
       if (!isRecipItem) {
-        var recipCount = createReciprocalChanges(params, cell, requested);
+        // The reciprocal diff runs against the BID's connections (fromCell),
+        // never the SOW-shaped prefill cell of the sourceFromSow flow.
+        var recipCount = createReciprocalChanges(params, fromCell, requested);
         if (recipCount) {
           ns.renderToast(recipCount + ' reciprocal change(s) created', 'info');
         }
@@ -823,8 +863,8 @@
           nbaReq[nbaMirrorKey] = params.displayLabel || params.productName || cell.id;
           nbaReq[nbaMirrorKey + 'Ids'] = [cell.id];
           // Copy source's MDF/IDF to the reciprocal add
-          var srcMdfIdf    = requested.bidMdfIdf    || cell.bidMdfIdf    || '';
-          var srcMdfIdfIds = requested.bidMdfIdfIds || cell.bidMdfIdfIds || [];
+          var srcMdfIdf    = requested.bidMdfIdf    || fromCell.bidMdfIdf    || '';
+          var srcMdfIdfIds = requested.bidMdfIdfIds || fromCell.bidMdfIdfIds || [];
           if (srcMdfIdf)          nbaReq.bidMdfIdf    = srcMdfIdf;
           if (srcMdfIdfIds.length) nbaReq.bidMdfIdfIds = srcMdfIdfIds;
 
@@ -1109,8 +1149,10 @@
       // Snapshot current values
       var current = {};
       for (var di = 0; di < FIELD_DEFS.length; di++) {
-        if (hasValue(tgtCell[FIELD_DEFS[di].key])) {
-          current[FIELD_DEFS[di].key] = tgtCell[FIELD_DEFS[di].key];
+        var tdef = FIELD_DEFS[di];
+        if (hasValue(tgtCell[tdef.key])) current[tdef.key] = tgtCell[tdef.key];
+        if (tdef.idsKey && Array.isArray(tgtCell[tdef.idsKey]) && tgtCell[tdef.idsKey].length) {
+          current[tdef.idsKey] = tgtCell[tdef.idsKey].slice();
         }
       }
 
@@ -1210,6 +1252,7 @@
     for (var i = 0; i < FIELD_DEFS.length; i++) {
       var d = FIELD_DEFS[i];
       if (!hasValue(r[d.key])) continue;
+      if (isNoopField(d, c, r)) continue;
       var from = hasValue(c[d.key]) ? (d.currency ? fmtCurrency(c[d.key]) : String(c[d.key])) : '?';
       var to = d.currency ? fmtCurrency(r[d.key]) : String(r[d.key]);
       parts.push(d.label + ': ' + from + '\u2192' + to);
@@ -1270,10 +1313,11 @@
       return card;
     }
 
-    var r = item.requested, c = item.current;
+    var r = item.requested || {}, c = item.current || {};
     for (var i = 0; i < FIELD_DEFS.length; i++) {
       var d = FIELD_DEFS[i];
       if (!hasValue(r[d.key])) continue;
+      if (isNoopField(d, c, r)) continue;
 
       // Connection fields: show each item on its own line (label-only)
       if (d.type === 'connection') {
@@ -1400,6 +1444,7 @@
     for (var i = 0; i < FIELD_DEFS.length; i++) {
       var d = FIELD_DEFS[i];
       if (!hasValue(r[d.key])) continue;
+      if (isNoopField(d, c, r)) continue;
 
       var fromVal = hasValue(c[d.key]) ? c[d.key] : null;
       var toVal   = r[d.key];

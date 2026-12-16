@@ -1803,6 +1803,19 @@ Make, not on the sub's acceptance (decided 2026-10-22):
   package, the package fallback, the no-SOW report, rerender throwing, the accessory flag, the already-off
   no-op, the "Not on this SOW" targets: one other SOW, two, none, the two-group submit).
 
+## "Revise bid to match" sends the bid's value as the "from" side (2026-12-16) — `bid-review/change-requests.js`
+
+KO Storage SW1924, SVS bid B481: camera E-002 sat at IDF 4 on the bid and B Building on the SOW. The change request
+told SVS "MDF/IDF: HEADEND: : B Building → HEADEND: : B Building"; SVS read it as no change and four cameras stayed on
+buildings whose switch, rack and P2P had been removed (B481 was corrected by hand in Knack). In the sourceFromSow flow
+(`cell_request_change_from_sow`, init.js) the modal prefills from a SOW-shaped `cell` and diffs against `bidCell`, but the
+save read `current` (the "from" side) off `cell`, so from == to on every field; only the product had a special case. Now
+`current` is read off `bidCell` with the connection ids (`fromCell`), the reciprocal Connected Devices / To diff and the
+add-to-bid MDF fallback use it too, and `isNoopField` drops any field whose from equals its to (ids when both sides carry
+them, else the text; numbers numerically) from the card, `summarizeChanges`, `buildItemFields` and so the payload
+`fields`, HTML and plain text, drafts saved before the fix included. The `changes` object is untouched (writing an equal
+value is harmless). Test: `tests/bid-review-v2/test-cr-revise-from-sow.js`.
+
 ## A change-request answer is never posted twice (2026-12-10) — `src/features/revision-send-guard.js`
 
 Cobblestone 63532389446 (SR375, bids 422 / 546): Make 07.06 "Subcontractor Revision Response: INDIVIDUAL accept / reject"
