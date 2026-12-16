@@ -2700,8 +2700,8 @@ the three fields → answer the page `{ ok, confirmedAt, fingerprint }` → proj
 task to Prepare Bid ONLY when it is in Sales Bid Review; route 1 posts a ClickUp comment (who, when, moved or "status left
 as …", "not a revision: nothing goes back to the sub", line-item count, version, note) and a #installation-deals thread
 message tagging the deal task's Project Manager (fallback: Micah). No revision record, no revision count, nothing to the sub.
-**Staged**: `confirmScope.previewEmails` = Micah only and the scenario was created INACTIVE (a click while it is off queues
-in Make and runs on activation). Launch = activate 07.07 and empty the list. Test: `tests/sow-page/test-confirm-scope.js`.
+**Staged**: `confirmScope.previewEmails` = Micah only; 07.07 was switched ON 2026-12-16 (not run live yet). Launch for
+everyone = empty the list. Test: `tests/sow-page/test-confirm-scope.js`.
 
 ## Sales change request: the SOW rides with the request (2026-10-21) — `src/features/sales-change-request/`
 
