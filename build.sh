@@ -167,6 +167,7 @@ cat \
   src/features/sales-change-request/modals.js \
   src/features/sales-change-request/payload.js \
   src/features/sales-change-request/render.js \
+  src/features/sales-change-request/confirm-scope.js \
   src/features/sales-change-request/submit.js \
   src/features/sales-change-request/revision-inject.js \
   src/features/sales-change-request/init.js \

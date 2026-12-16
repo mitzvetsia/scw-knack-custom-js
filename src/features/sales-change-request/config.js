@@ -105,6 +105,39 @@
     sowObject:        'object_106',
     sowRecordViews:   ['view_3827', 'view_3841', 'view_3418'],
 
+    // ── Confirm Scope of Work (confirm-scope.js, 2026-12-16) ─
+    // ClickUp 86bbu9qnu. A confirmation is NOT a revision: it records who /
+    // when / which version on the SOW and moves the deal task Sales Bid
+    // Review -> Prepare Bid (Make 07.07). Rules (Micah): needs a submitted
+    // bid; never with unsent change requests in the bar; greyed once the
+    // current version is confirmed; available again when the line items
+    // changed since.
+    confirmScope: {
+      webhookKey:     'MAKE_CONFIRM_SCOPE_WEBHOOK',
+      // Non-empty = only these logins see the button (staging). [] = everyone.
+      previewEmails:  ['micah.shearer@getscw.com'],
+      sowViews:       ['view_3827', 'view_3418', 'view_3841'],
+      atField:        'field_3327',   // DATE_scope confirmed
+      byField:        'field_3328',   // SYS_scope confirmed by
+      versionField:   'field_3329',   // SYS_scope confirmed version (fingerprint)
+      bidCountField:  'field_2996',   // count of bid packages naming this SOW
+      surveyView:     'view_4155',    // SURVEY_requests on this page
+      firstBidField:  'field_2955',   // DATE_first bid submitted (survey request)
+      // What "the scope" is for the version fingerprint. Pricing (sub bid,
+      // discounts) is deliberately left out: a price change is not a scope change.
+      fpFields: [
+        { key: 'field_1949', kind: 'ids' },    // product
+        { key: 'field_1964', kind: 'num' },    // qty
+        { key: 'field_1946', kind: 'ids' },    // MDF/IDF
+        { key: 'field_2020', kind: 'text' },   // labor description
+        { key: 'field_2461', kind: 'bool' },   // existing cabling
+        { key: 'field_1984', kind: 'bool' },   // exterior
+        { key: 'field_1965', kind: 'text' },   // drop length
+        { key: 'field_2197', kind: 'ids' },    // connected to
+        { key: 'field_2219', kind: 'ids' },    // proposal bucket
+      ],
+    },
+
     // ── Debug / styling ────────────────────────────────────
     // Gated on the global SCW.DEBUG flag — was hardcoded true, which
     // spammed [SalesCR] activation diagnostics on EVERY worksheet render

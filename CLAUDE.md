@@ -2681,6 +2681,28 @@ where the task went and why. The page's auto-revert after a submit clears `field
 so the read is not disturbed. Not changed: 07.03 (the Ops response on the reconcile page) still sets Prepare Bid on Reject and
 Forward to sub. Not run live yet.
 
+## Confirm Scope of Work: a confirmation is not a revision (2026-12-16) — `sales-change-request/confirm-scope.js`
+
+ClickUp 86bbu9qnu ("we're handling Scope Confirmed projects as revisions"). A **Confirm Scope of Work** button in the sales
+change-request bar on Scope of Work Details (Sales Portal → Company Details → Scope of Work Details), just before Submit
+Changes. Rules (Micah, same day): the bar only shows once a survey was requested; the button needs a SUBMITTED bid (a bid
+package names this SOW, `field_2996` > 0 on view_3827, and a survey request on view_4155 has `field_2955` DATE_first bid
+submitted); greyed while the bar holds unsent change requests (confirm OR revise, never both); greyed once the current
+version is confirmed ("✓ Scope confirmed <when> by <who>"); amber "Confirm Scope again" when the line items changed since.
+**The version** is a fingerprint of the worksheet's line items (`CFG.confirmScope.fpFields`: product, qty, MDF/IDF, labor
+description, existing cabling, exterior, drop length, connected to, bucket; never pricing), `v1-<count>-<fnv hash>`.
+**Stored on the SOW** (fields created 2026-12-16): `field_3327` DATE_scope confirmed, `field_3328` SYS_scope confirmed by
+("Name <email>"), `field_3329` SYS_scope confirmed version. **Builder: add the three as columns of view_3827** (the hidden
+SOW details view on that page) so the state survives a reload; until then a per-tab marker written on a successful send
+stands in. The click opens a short window (optional note) and POSTs once to `MAKE_CONFIRM_SCOPE_WEBHOOK` → **Make 07.07**
+"SOW | Sales confirms Scope of Work -> Prepare Bid (not a revision)" (scenario 5111780, folder of 07.01): get SOW → write
+the three fields → answer the page `{ ok, confirmedAt, fingerprint }` → project → deal task → router: route 0 moves the
+task to Prepare Bid ONLY when it is in Sales Bid Review; route 1 posts a ClickUp comment (who, when, moved or "status left
+as …", "not a revision: nothing goes back to the sub", line-item count, version, note) and a #installation-deals thread
+message tagging the deal task's Project Manager (fallback: Micah). No revision record, no revision count, nothing to the sub.
+**Staged**: `confirmScope.previewEmails` = Micah only and the scenario was created INACTIVE (a click while it is off queues
+in Make and runs on activation). Launch = activate 07.07 and empty the list. Test: `tests/sow-page/test-confirm-scope.js`.
+
 ## Sales change request: the SOW rides with the request (2026-10-21) — `src/features/sales-change-request/`
 
 "When sales puts in a revision request it does not allow us to choose which scope of work the

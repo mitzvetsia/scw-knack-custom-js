@@ -432,6 +432,12 @@
       topRow.appendChild(clearBtn);
     }
 
+    // Confirm Scope of Work (confirm-scope.js): a confirmation, not a
+    // revision. Its own rules decide whether it is enabled.
+    if (ns.confirmScope && typeof ns.confirmScope.decorateBar === 'function') {
+      try { ns.confirmScope.decorateBar(topRow, null); } catch (eCs) { console.warn('[SalesCR] confirm scope:', eCs); }
+    }
+
     var submitBtn = H.el('button', P + '-bar-btn ' + P + '-bar-btn--submit', 'Submit Changes');
     submitBtn.disabled = count === 0;
     submitBtn.addEventListener('click', function () { ns.submitToWebhook(); });

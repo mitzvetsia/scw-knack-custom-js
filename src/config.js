@@ -444,6 +444,15 @@ window.SCW.CONFIG = window.SCW.CONFIG || {
   // '1' shows them for QA) and the sub card still renders but reports an
   // unconfigured hook on send.
   MAKE_QUOTE_EXTENSION_WEBHOOK: "https://hook.us1.make.com/axjcf4kfmwvsqc8wjqfpuf6lg6gjzp0m",
+  // 07.07 | SOW | Sales confirms Scope of Work -> Prepare Bid (not a revision) — POST
+  //   { action: 'confirm-scope', sowId, sowLabel, fingerprint, lineItemCount,
+  //     confirmedBy: { id, name, email }, confirmedAt (ISO), note, pageUrl }
+  // Make: writes field_3327 (DATE_scope confirmed) / field_3328 (by) / field_3329
+  // (version = fingerprint) on the SOW and answers { ok: true, … }; then moves the
+  // deal task Sales Bid Review -> Prepare Bid (only from Sales Bid Review), posts a
+  // ClickUp comment and a #installation-deals thread message tagging the PM. No
+  // revision record, nothing to the sub. Button: sales-change-request/confirm-scope.js.
+  MAKE_CONFIRM_SCOPE_WEBHOOK: "https://hook.us1.make.com/rbpfu616orjob37srvbof58hobigzn7j",
   // ── MDF/IDFs at the SITE (docs/locations.md, 2026-11-10) ─────────────────
   // Used only on the site route (mdf-site-route.js / mdf-site-tools.js), which is in preview.
   // 22.02 | MDF-IDF | MDF/IDF create, ensure default, list (webhook) — POST
