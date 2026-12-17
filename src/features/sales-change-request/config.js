@@ -115,7 +115,7 @@
     confirmScope: {
       webhookKey:     'MAKE_CONFIRM_SCOPE_WEBHOOK',
       // Non-empty = only these logins see the button (staging). [] = everyone.
-      previewEmails:  ['micah.shearer@getscw.com', 'jon.carter@getscw.com'],
+      previewEmails:  [],   // launched for everyone 2026-12-17
       sowViews:       ['view_3827', 'view_3418', 'view_3841'],
       atField:        'field_3327',   // DATE_scope confirmed
       byField:        'field_3328',   // SYS_scope confirmed by

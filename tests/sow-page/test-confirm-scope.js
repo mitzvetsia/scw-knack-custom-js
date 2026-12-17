@@ -143,8 +143,12 @@ const tick = () => new Promise(r => setTimeout(r, 0));
 
   // Preview gate: another login sees no button.
   window.Knack.getUserAttributes = () => ({ id: 'u2', name: 'Someone', email: 'someone@getscw.com' });
+  ns.CONFIG.confirmScope.previewEmails = ['micah.shearer@getscw.com'];
   ns.renderActionBar();
   check('hidden for a login off the preview list', !!btn(), false);
+  ns.CONFIG.confirmScope.previewEmails = [];
+  ns.renderActionBar();
+  check('empty list = every login sees it', !!btn(), true);
 
   console.log(fails ? fails + ' FAILED' : 'all passed');
   process.exit(fails ? 1 : 0);
