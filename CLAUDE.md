@@ -90,6 +90,27 @@ Tagged releases are for cutting a stable production version, not for testing.
 4. The release commit contains only the rebuilt `dist/knack-bundle.js`
 5. CDN URL: `https://cdn.jsdelivr.net/gh/mitzvetsia/scw-knack-custom-js@vX.X.X/dist/knack-bundle.js`
 
+## Investigating a report — FIRST confirm which bundle is live and that it loads
+
+Do this before reading any source or data, on every "something is broken" investigation
+(added 2026-12-18 after a diagnosis was done against a checkout 283 commits behind the live
+bundle, on a day the bundle was not loading correctly):
+
+1. **Read the live loader.** `curl https://appcdn.cloud-database.co/594319f83817c2580c853138/custom/main.js`
+   is the app's Builder JavaScript. Its first lines pin the bundle URL and commit, e.g.
+   `https://rawcdn.githack.com/mitzvetsia/scw-knack-custom-js/<sha>/dist/knack-bundle.js`
+   (the loader has used **githack**, not only jsDelivr — read the host, don't assume it).
+2. **Fetch the pinned bundle** and check it: HTTP 200, a JavaScript content type, a plausible
+   size (several MB), and `node --check` passes. A 404 / 5xx / HTML error page / parse error
+   means the bundle is NOT loading and every custom feature is off — report that first; the
+   symptoms are then raw Knack behavior, not a feature bug.
+3. **Read source at the pinned commit**, not at `main` and not at the session's branch:
+   `git fetch origin <sha>` then `git show <sha>:<path>` (or check it out). `main` can be
+   months behind the live pin.
+4. **Say what this does not prove.** It shows what is served NOW. It cannot show that the
+   bundle loaded in the reporter's browser at the time (CDN blip, stale tab, a pin changed
+   mid-session). When timing matters, ask for the browser console errors or a hard refresh.
+
 ## Architecture & Conventions
 
 ### Global Namespace
