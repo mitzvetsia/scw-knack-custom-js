@@ -1412,6 +1412,124 @@
     return projectZipBlockReason() || publishFinalBlockReason();
   }
 
+  // ── Survey creation still running (2026-12-18) ──────────────────────
+  // Mark Ready with a pending request sends the survey to Make 04.04, which
+  // builds the survey request and its line items over 1–3+ minutes. Request
+  // Alt Bid and Update Subcontractor Bid Request both run Make 06.04, which
+  // looks for an existing survey item per SOW line and creates one when it
+  // finds none — started while 04.04 is still writing, it duplicates them
+  // (SR513, 2026-12-16: 06.04 started 50 s into a 187 s 04.04 run, from a
+  // DIFFERENT SOW on the same project). So the send stamps the PROJECT, and
+  // both 06.04 steps lock on any SOW of that project for SURVEY_BUILD_MS.
+  // Same browser only: localStorage, shared across this browser's tabs.
+  var SURVEY_BUILD_KEY_PREFIX = 'scw-ops-survey-building:';
+  var SURVEY_BUILD_MS = 5 * 60 * 1000;
+  var SURVEY_BUILD_STEPS = { 'request-alt-bid': true, 'update-matching-bid': true };
+  var _surveyBuildTimer = null;
+
+  /** The project this proposal page belongs to (schema, 2026-12-18): the
+   *  project's own detail views on scene_1096 (view_3349 "Project Address",
+   *  view_3346, both object_3 through the SOW's REL_project), else the SOW
+   *  header's REL_project field_2119 (a column of view_3861), else the id
+   *  after build-sow/ in the address (a page opened from BUILD SOW). '' =
+   *  unknown: the lock never applies (fail open). */
+  var SURVEY_BUILD_PROJECT_VIEWS = ['view_3349', 'view_3346'];
+  function surveyBuildProjectKey() {
+    for (var i = 0; i < SURVEY_BUILD_PROJECT_VIEWS.length; i++) {
+      try {
+        var v = Knack.views && Knack.views[SURVEY_BUILD_PROJECT_VIEWS[i]];
+        var pid = v && v.model && v.model.attributes && v.model.attributes.id;
+        if (pid && /^[a-f0-9]{24}$/i.test(pid)) return pid;
+      } catch (e) { /* next */ }
+    }
+    var attrs = getSourceModel();
+    var raw = attrs && attrs.field_2119_raw;
+    if (Array.isArray(raw) && raw[0] && raw[0].id) return raw[0].id;
+    if (raw && raw.id) return raw.id;
+    var hash = String(window.location.hash || '');
+    var re = /build-sow\/([a-f0-9]{24})/ig, m, last = '';
+    while ((m = re.exec(hash))) last = m[1];
+    return last;
+  }
+
+  function markSurveyBuilding() {
+    var key = surveyBuildProjectKey();
+    if (!key) return;
+    try {
+      localStorage.setItem(SURVEY_BUILD_KEY_PREFIX + key,
+        JSON.stringify({ at: Date.now(), sowId: getSourceRecordId() }));
+    } catch (e) { /* localStorage may be disabled; non-fatal */ }
+  }
+
+  /** { at, sowId, until } while a survey send on this project is inside the
+   *  window, else null (a stale entry is removed). */
+  function surveyBuilding() {
+    var key = surveyBuildProjectKey();
+    if (!key) return null;
+    var rec = null;
+    try { rec = JSON.parse(localStorage.getItem(SURVEY_BUILD_KEY_PREFIX + key) || 'null'); }
+    catch (e) { rec = null; }
+    if (!rec || !rec.at) return null;
+    var until = Number(rec.at) + SURVEY_BUILD_MS;
+    if (Date.now() >= until) {
+      try { localStorage.removeItem(SURVEY_BUILD_KEY_PREFIX + key); } catch (e2) { /* ignore */ }
+      return null;
+    }
+    return { at: Number(rec.at), sowId: rec.sowId || '', until: until };
+  }
+
+  function clockTime(ms) {
+    var d = new Date(ms);
+    var h = d.getHours(), mm = d.getMinutes();
+    var ap = h >= 12 ? 'pm' : 'am';
+    h = h % 12 || 12;
+    return h + ':' + (mm < 10 ? '0' : '') + mm + ap;
+  }
+
+  function surveyBuildBlockReason() {
+    var b = surveyBuilding();
+    if (!b) return '';
+    var mins = Math.max(1, Math.round((Date.now() - b.at) / 60000));
+    return 'A survey was sent on this project ' + (mins === 1 ? 'a minute' : mins + ' minutes') +
+      ' ago and Make may still be creating its line items (it takes 1–3 minutes). ' +
+      'Sending this now can create duplicate survey items. Available again at ' +
+      clockTime(b.until) + '.';
+  }
+
+  /** Re-render once the window ends, so the steps unlock on their own. */
+  function scheduleSurveyBuildRelease() {
+    var b = surveyBuilding();
+    if (_surveyBuildTimer) { clearTimeout(_surveyBuildTimer); _surveyBuildTimer = null; }
+    if (!b) return;
+    _surveyBuildTimer = setTimeout(function () { _surveyBuildTimer = null; render(); },
+      Math.max(500, b.until - Date.now() + 250));
+  }
+
+  /** The amber line under the stepper title while a survey send is
+   *  inside its window and a 06.04 step would otherwise be offered. */
+  function buildSurveyBuildNotice() {
+    var reason = surveyBuildBlockReason();
+    if (!reason) return null;
+    var offered = STEPS.some(function (st) {
+      return SURVEY_BUILD_STEPS[st.id] && !(st.hideWhen && conditionMet(st.hideWhen)) &&
+        (st.showWhen ? conditionMet(st.showWhen) : true);
+    });
+    if (!offered) return null;
+    var el = document.createElement('div');
+    el.className = 'scw-ops-zip-warn';
+    el.setAttribute('data-scw-ops-survey-building', '');
+    el.setAttribute('style', 'display:flex;gap:8px;align-items:flex-start;margin:6px 0 10px;' +
+      'padding:8px 10px;border:1px solid #fcd34d;border-radius:8px;background:#fffbeb;' +
+      'color:#78350f;font-size:12.5px;line-height:1.4;');
+    el.innerHTML =
+      '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#b45309" stroke-width="2" ' +
+      'stroke-linecap="round" stroke-linejoin="round" style="flex:0 0 auto;margin-top:2px" aria-hidden="true">' +
+      '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>' +
+      '<line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>' +
+      '<span><b style="color:#92400e">Survey still being created.</b> ' + escHtml(reason) + '</span>';
+    return el;
+  }
+
   // ── Change orders need a deployment (2026-11-29) ─────────────────────
   // A CO changes the project's deployment records; a project accepted on
   // Knack 1 and not converted yet has none (co-deployment-guard.js reads the
@@ -3297,6 +3415,11 @@
       var coReason = coDeploymentBlockReason();
       if (coReason) { alert('Can’t issue this change order yet.\n\n' + coReason); return; }
     }
+    // A survey send on this project may still be running in Make.
+    if (SURVEY_BUILD_STEPS[step.id]) {
+      var sbReason = surveyBuildBlockReason();
+      if (sbReason) { alert('Please wait a few minutes.\n\n' + sbReason); return; }
+    }
 
     // Mark Ready: say WHICH gesture this is. When a survey request is
     // armed (Pending Validation REQ on this SOW), validating ALSO sends
@@ -3511,6 +3634,7 @@
                     'and its REL_scope of work to this SOW, then send it from Make.');
             });
           } else if (actUrl && !/PLACEHOLDER/.test(actUrl)) {
+            markSurveyBuilding();
             secondFire = postWebhook(actUrl, {
               surveyRequestId: reqId,
               branchIds: (ctx.branches || []).map(function (b) { return b.id; }),
@@ -3608,6 +3732,9 @@
     if (!coMode) {
       var zipNotice = buildZipNotice();
       if (zipNotice) block.appendChild(zipNotice);
+      var sbNotice = buildSurveyBuildNotice();
+      if (sbNotice) block.appendChild(sbNotice);
+      scheduleSurveyBuildRelease();
       var subBidPanel = buildSubBidPanel();
       if (subBidPanel) block.appendChild(subBidPanel);
       scheduleAutoRecheck();
@@ -3639,6 +3766,10 @@
       }
       if (!completed && available && coMode && CO_DEPLOY_STEPS[step.id]) {
         gateReason = coDeploymentBlockReason();
+        if (gateReason) available = false;
+      }
+      if (!completed && available && SURVEY_BUILD_STEPS[step.id]) {
+        gateReason = surveyBuildBlockReason();
         if (gateReason) available = false;
       }
       var locked    = !completed && !available;
@@ -3716,6 +3847,13 @@
       .off('knack-view-render.' + PROJECT_ADDRESS_VIEW + NS)
       .on('knack-view-render.' + PROJECT_ADDRESS_VIEW + NS, function () { setTimeout(render, 200); });
 
+    // A survey sent from another tab of this browser locks / unlocks here too.
+    if (!window.__scwOpsSurveyBuildStorage) {
+      window.__scwOpsSurveyBuildStorage = true;
+      window.addEventListener('storage', function (e) {
+        if (e && e.key && e.key.indexOf(SURVEY_BUILD_KEY_PREFIX) === 0) render();
+      });
+    }
     $(document)
       .off('knack-scene-render.any' + NS)
       .on('knack-scene-render.any' + NS, function () { setTimeout(render, 600); });
@@ -3730,6 +3868,10 @@
     // The no-deployment lock on Issue CO / Approve without signature
     // ('' = not locked; reads the last SCW.coDeployment.check result).
     coDeploymentBlockReason: coDeploymentBlockReason,
+    // The survey-still-being-created lock on Request Alt Bid / Update
+    // Subcontractor Bid Request ('' = not locked).
+    surveyBuildBlockReason: surveyBuildBlockReason,
+    markSurveyBuilding: markSurveyBuilding,
     // Pending survey requests Mark Ready would send (tooling, tests).
     armedSurveyCount: armedSurveyCount,
     setRecheckDelay: function (ms) { RECHECK_DELAY_MS = Number(ms) || RECHECK_DELAY_MS; },

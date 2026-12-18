@@ -3389,6 +3389,24 @@ off PENDING** (module 411 writes no status), so a request that produced a survey
 request and running Mark Ready again creates a SECOND survey; check the 04.04 run history first. Test:
 `tests/misc/test-ops-stepper-survey-send.js`.
 
+## Request Alt Bid waits for survey creation (2026-12-18) — `src/features/ops-stepper.js`
+
+Handed over by the Make credit-audit session, approved by Micah ("Build browser gate"). Survey creation (Make 04.04,
+4854654; the same block inside 04.01a) builds a survey request's line items over 1–3+ minutes. Request Alternative Bid and
+Update Subcontractor Bid Request both run Make 06.04 (4698289), which looks for an existing survey item per SOW line and
+creates one when it finds none. SR513 (2026-12-16): 06.04 started 50 s into a 187 s 04.04 run, from a DIFFERENT SOW on the
+same project, and duplicated survey items (two SOW items with two survey items each, one photo linked to both; the
+duplicates are left alone at Micah's direction). The only case in 45 runs since 11-18. Now: when Mark Ready sends a survey
+(`MAKE_SEND_PENDING_SURVEY_WEBHOOK`), `markSurveyBuilding` stamps the PROJECT in localStorage
+(`scw-ops-survey-building:<projectId>`, `{ at, sowId }`); for 5 minutes (`SURVEY_BUILD_MS`) both 06.04 steps are locked on
+every SOW of that project, with the reason and the time they free up on the title, an amber "Survey still being created"
+line under the stepper title, and a click-time refusal. They unlock on their own (a timer re-renders at the end; a stamp in
+another tab of the browser re-renders through the storage event). The project comes from the project detail views on the
+proposal page (view_3349 "Project Address" / view_3346, object_3), else the SOW header's REL_project `field_2119` (a column
+of view_3861), else the id after `build-sow/` in the address; none = never locked. **Same browser only**: a survey sent by
+another person, or by Sales (04.01a), is not seen; the airtight fix is a guard in Make 06.04. Exported:
+`SCW.opsStepper.surveyBuildBlockReason()` / `markSurveyBuilding()`. Test: `tests/misc/test-ops-stepper-survey-building.js`.
+
 ## Deleting the SOW a pending survey request names strands the request (2026-12-08)
 
 Los Angeles Theatre Center 68715772796 (Andrew Langdon, Slack: "I havent seen this 'REL_scope' before"). 01.01 made one
