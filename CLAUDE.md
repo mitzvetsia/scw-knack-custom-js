@@ -1633,6 +1633,18 @@ Item" on view_3505) now lead with a **Service** picker over the catalog's Servic
   `productDescHtml` payload / PDF / manifest / flat-fallback path); `tests/bid-review-v2/test-service-product-desc.js` (the SOW
   cell line: order, rich text, services only, description-only and label-only rows).
 
+## A "Custom Service" line prints as its description (2026-12-18) — `proposal-grid-v2.js`
+
+Mike McGandy (#install-operations-tools): a service added with the "Custom Service" product picked printed TWO rows on the
+proposal — "Custom Service · 48 · $0" (the product row: name, qty, the placeholder product's $0 price) above the real line
+(the typed description · 48 · $6,669). Custom Service (catalog product `6adb74e2c9204f4488ef5d11`) is a placeholder; the
+typed description is the line. The add-item modal is unchanged (an ops session first proposed taking the choice out; Micah:
+the problem is the display, not the adding). `isCustomServiceRec` (Services bucket AND product id in
+`customServiceProductIds` via `field_1949` when served, else the name `customServiceName`) blanks the product label when the
+tree is built, so the line joins the description-only services: no product row on the page, the publish payload or the PDF;
+qty and labor stay. Catalog services (onboarding fee) keep their product row. No data change: the 21 existing Custom Service
+lines print cleanly on their next render / publish. Test: `tests/proposal/test-custom-service-line.js`.
+
 ## Sub bid document: the preview page IS the bid PDF (2026-10-28) — `src/features/sub-bid-document.js`
 
 "The PDF needs to reflect what the user sees when they select Preview bid." On the sub's preview / submit bid

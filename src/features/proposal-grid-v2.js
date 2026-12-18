@@ -137,6 +137,16 @@
 
     camReaderBucketId:   '6481e5ba38f283002898113c',
     servicesBucketIds:   ['6977caa7f246edf67b52cbcd'],
+    // "Custom Service" is a placeholder product in the Services bucket that
+    // the add-item modal offers for work the catalog doesn't name; the typed
+    // description IS the line. Its product row ("Custom Service · 48 · $0")
+    // says nothing to the client, so such a line prints like a
+    // description-only service: no product row, just the description with
+    // its qty + labor (Mike McGandy, 2026-12-18). Matched by the product
+    // connection's id when the view serves field_1949, else by the name.
+    customServiceProductIds: ['6adb74e2c9204f4488ef5d11'],
+    customServiceName:       /^\s*custom\s+service\b/i,
+    productIdField:          'field_1949',
     assumptionsBucketIds: ['697b7a023a31502ec68b3303'],
     // License bucket (view_3371's lines) — read by descKindOf() for the
     // catalog-description gate only; bucketKind() keeps licenses 'default'
@@ -499,6 +509,7 @@
         if (isFinite(sortNum2)) b.sort = sortNum2;
       }
       var pLabel = cleanProductLabel(readText(r, F.product));
+      if (isCustomServiceRec(r, pLabel)) pLabel = '';   // prints as a description-only service
       var pKey = pLabel.toLowerCase();
       var p = b.products[pKey];
       if (!p) {
@@ -672,6 +683,13 @@
     if (c && c.id === CONFIG.camReaderBucketId) return true;
     c = connFirst(rec, CONFIG.fields.bucketSort);
     return !!(c && c.id === CONFIG.camReaderBucketId);
+  }
+  function isCustomServiceRec(rec, label) {
+    if (!isServicesRec(rec)) return false;
+    var c = connFirst(rec, CONFIG.productIdField);
+    if (c && CONFIG.customServiceProductIds.indexOf(c.id) !== -1) return true;
+    var name = label != null ? label : cleanProductLabel(readText(rec, CONFIG.fields.product));
+    return CONFIG.customServiceName.test(name || '');
   }
   function isServicesRec(rec) {
     var c = connFirst(rec, CONFIG.fields.bucket);
