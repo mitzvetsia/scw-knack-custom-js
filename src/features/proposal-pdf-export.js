@@ -4288,10 +4288,22 @@
   //   field_2028_raw                labor value for this row (extended)
   //
   // Proposal-level discount: a separate "Proposal Discount" line appears
-  // in payload.projectTotals (rendered as `scw-l1-line--disc`). Per
-  // request, the proposal discount is subtracted from the LABOR lump,
-  // not from equipment lines (which already reflect their per-line
-  // discounts via field_2269).
+  // in payload.projectTotals (rendered as `scw-l1-line--disc`). It comes
+  // off EQUIPMENT (decided 2026-12-18), the way the SOW's own math does:
+  // net equipment total (field_2298) = equipment after line-item
+  // discounts (field_2297) - lump-sum discount (field_2302), with
+  // installation (field_2161) left whole. Until then the whole discount
+  // was subtracted from the LABOR lump, so the invoice total matched the
+  // proposal but installation revenue was short by the discount and
+  // equipment long by it — and where installation labor is not taxed,
+  // sales tax was charged on the undiscounted equipment.
+  //
+  // It rides as ONE negative equipment line ("Proposal Discount", qty 1,
+  // negative unit amount — legal in Xero, and Make's per-line tax call
+  // returns a negative tax for it), so every product line keeps the unit
+  // price the client saw and the invoice still foots to the proposal.
+  // Only a discount LARGER than the equipment subtotal spills onto the
+  // labor lump, so an equipment invoice can never go negative.
   // Every row — base proposal or CO — aggregates by its REAL qty
   // (field_1964) and extended net (field_2269). Until 2026-09-17 the base
   // path counted each row once at the net unit price, which under-billed
@@ -4473,11 +4485,10 @@
       }
     }
 
-    // Subtract proposal-level discount (the "Proposal Discount" line in
-    // project totals) from the labor lump. Per-line discounts already
-    // landed in field_2269_raw (equipment) for each row. The "Proposal
-    // Discount" is a flat across-the-board discount that's accounted
-    // for client-side against labor.
+    // Read the proposal-level discount (the "Proposal Discount" line in
+    // project totals). Per-line discounts already landed in
+    // field_2269_raw (equipment) for each row; the "Proposal Discount" is
+    // the SOW's flat lump-sum discount, applied to equipment below.
     var proposalDiscount = 0;
     if (projectTotals && Array.isArray(projectTotals.lines)) {
       for (var d = 0; d < projectTotals.lines.length; d++) {
@@ -4487,8 +4498,8 @@
         //   "Line Item Discounts" — already baked into each row's
         //     field_2269_raw (post-discount equipment); summing it
         //     into labor would double-count.
-        //   "Proposal Discount"  — flat across-the-board discount,
-        //     this is the one we subtract from labor.
+        //   "Proposal Discount"  — flat lump-sum discount, the one
+        //     that becomes the negative equipment line.
         // Match on the label so other future disc lines don't sneak in.
         if (!/^proposal\s+discount\b/i.test(line.label || '')) continue;
         // Strip everything except digits and dot. Discount values render
@@ -4499,7 +4510,22 @@
         if (!isNaN(amt) && amt > 0) proposalDiscount = round2(proposalDiscount + amt);
       }
     }
-    var laborAfterDiscount = round2(laborTotal - proposalDiscount);
+    // Split the discount: equipment absorbs it up to its (positive)
+    // subtotal; only the excess, if any, comes off labor.
+    var equipmentSubtotal = 0;
+    var eqKeys = Object.keys(equipmentBySku);
+    for (var es = 0; es < eqKeys.length; es++) {
+      var eqItem = equipmentBySku[eqKeys[es]];
+      var eqAmt = num(eqItem.lineTotal);
+      // Same fallback flatten() applies to a row with a price but no
+      // extended amount.
+      if (eqItem.qty > 0 && eqAmt === 0 && eqItem.unitPrice > 0) eqAmt = round2(eqItem.qty * eqItem.unitPrice);
+      equipmentSubtotal = round2(equipmentSubtotal + eqAmt);
+    }
+    var discountOnEquipment = round2(Math.min(proposalDiscount, Math.max(equipmentSubtotal, 0)));
+    var discountOnLabor = round2(proposalDiscount - discountOnEquipment);
+
+    var laborAfterDiscount = round2(laborTotal - discountOnLabor);
     // Base proposals never invoice negative labor; a CO's negative labor
     // lump IS the credit — keep the sign.
     if (laborAfterDiscount < 0 && !isChangeOrder) laborAfterDiscount = 0;
@@ -4530,16 +4556,30 @@
 
     var equipment = flatten(equipmentBySku);
     var recurring = flatten(recurringBySku);
+    // The proposal discount as its own equipment line, last in the list.
+    // Positive qty + negative amounts: Xero rejects qty < 0, not a
+    // negative unit amount. Make books it with the equipment lines
+    // (same account, same per-line tax call).
+    if (discountOnEquipment > 0) {
+      equipment.push({
+        sku: '',
+        description: 'Proposal Discount',
+        qty: 1,
+        unitPrice: -discountOnEquipment,
+        lineTotal: -discountOnEquipment,
+        isProposalDiscount: true
+      });
+    }
     var labor = (isChangeOrder ? laborAfterDiscount !== 0 : laborAfterDiscount > 0) ? {
       description: 'Installation services per SOW ' + (sowId || ''),
       qty: 1,
       unitPrice: laborAfterDiscount,
       lineTotal: laborAfterDiscount,
-      // Surface the pre-discount and discount values too so Make can
-      // render either ("Labor $X less proposal discount $Y = $Z") or
-      // just ship the net.
+      // Pre-discount labor, and the part of the proposal discount that
+      // landed on labor — 0 unless the discount exceeded the equipment
+      // subtotal.
       laborSubtotal: laborTotal,
-      proposalDiscount: proposalDiscount
+      proposalDiscount: discountOnLabor
     } : null;
 
     // Signed grand total across the invoice lines. On a CO this is the
@@ -4599,7 +4639,13 @@
       isChangeOrder: !!isChangeOrder,
       // equipment + labor only — recurring bills separately.
       invoiceTotal: invoiceTotal,
-      isCredit: isCredit
+      isCredit: isCredit,
+      // Where the proposal-level discount went (all three 0 when the
+      // proposal has none). Informational: the amounts are already in the
+      // lines above.
+      proposalDiscount: proposalDiscount,
+      proposalDiscountOnEquipment: discountOnEquipment,
+      proposalDiscountOnLabor: discountOnLabor
     };
   }
 
@@ -5674,10 +5720,12 @@
     getCss: getPdfCss,
     buildPublishPayload: buildPublishPayload,
     // Test seams (tests/proposal/): the document HTML from a scraped
-    // payload, and the e-signatures element manifest from that HTML.
+    // payload, the e-signatures element manifest from that HTML, and the
+    // invoice lines built from a JSON snapshot.
     buildPdfHtml: buildPdfHtml,
     buildSowDocumentElements: buildSowDocumentElements,
     applyTbdToPublishPayload: applyTbdToPublishPayload,
+    buildInvoiceItems: buildInvoiceItems,
     // Render just the appended image sections (Site Maps / Additional
     // Photos) for a scene as an HTML string — the exact same markup the
     // published PDF/HTML appends at the end. proposal-preview-images.js

@@ -4161,6 +4161,24 @@ This is a **copy-paste-and-modify codebase, not a design space.** Every feature 
 - **Expect invoices to be HIGHER than before on proposals with qty>1 rows** —
   that's the fix, not a regression. Node suite: scratchpad
   `test-invoice-items.js` (base qty math, edge cases, discounts, CO paths).
+- **Proposal discount comes off EQUIPMENT (2026-12-18).** The SOW's lump-sum
+  "Proposal Discount" (`field_2302`) used to be subtracted from the LABOR lump:
+  the invoice total matched the proposal, but installation revenue was short by
+  the discount and equipment long by it — and where installation labor is not
+  taxed, sales tax was charged on the undiscounted equipment. It now rides as
+  ONE negative equipment line (`description: 'Proposal Discount'`, qty 1,
+  negative unit amount, `isProposalDiscount: true`), which is how the SOW's own
+  math works (`field_2298` net equipment = `field_2297` − `field_2302`;
+  `field_2161` installation is left whole). Only a discount larger than the
+  equipment subtotal spills onto labor (`labor.proposalDiscount` is that excess,
+  normally 0). The result also carries `proposalDiscount` /
+  `proposalDiscountOnEquipment` / `proposalDiscountOnLabor`. **No Make change
+  needed**: scenario 10.01's equipment iterator books the line on the equipment
+  account, its per-line TaxJar call returns a negative tax for a negative
+  amount, and 21.03's pending→actual account move copies the line as is.
+  **Takes effect for proposals PUBLISHED on the new bundle** — `invoiceItems` is
+  stored on the proposal at publish, so an already-published proposal keeps the
+  old split until it is re-published. Test: `tests/proposal/test-invoice-items.js`.
 - **Still open (Make side, scenario 10.01)**: the combined invoice (module 165)
   hardcodes DueDate now+180 while the acceptance is NET30 (`field_948` = +30);
   the two-invoice route's labor invoice (163) hardcodes a Contact id and +180;
