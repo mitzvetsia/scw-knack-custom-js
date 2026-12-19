@@ -1257,21 +1257,50 @@
     // rewrite that parent's forward list via syncParentForward — which
     // unions the parent's remaining back-pointers so it can never drop
     // still-connected siblings, then explicitly removes the stolen child.
-    var stolenFrom = [];   // [{ parentId, childId }]
+    //
+    // 2026-12-19 (Gil, project 6af4cac0…, SOW 2113: cameras moved from the
+    // MDF NVR to five IDF switches stayed listed on the NVR): two gaps fixed.
+    //  (a) Several children taken from ONE parent in one save were synced one
+    //      call each; each call re-added the earlier ones (their back-pointers
+    //      still named the old parent), so the parent lost only the last one.
+    //      Now each old parent is rewritten ONCE with all its lost children.
+    //  (b) A child whose back-pointer was already blank but that another
+    //      parent's forward list still named was offered as free, so no old
+    //      parent was found and that stale list was never written. Any other
+    //      record whose forward list names a child chosen here now counts as
+    //      an old parent too: field_2197 is single, the child belongs to R.
+    var lostByParent = Object.create(null);   // parentId → [childIds]
+    var parentOrder = [];
+    function noteLost(pid, cid) {
+      if (!pid || pid === R.id || !cid) return;
+      if (!lostByParent[pid]) { lostByParent[pid] = []; parentOrder.push(pid); }
+      if (lostByParent[pid].indexOf(cid) === -1) lostByParent[pid].push(cid);
+    }
     for (var sf = 0; sf < added.length; sf++) {
       var sfAttrs = getModelAttrs(added[sf]);
       var sfRaw = sfAttrs && sfAttrs[CONNECTIONS_FIELD + '_raw'];
       var sfPid = (Array.isArray(sfRaw) && sfRaw[0] && sfRaw[0].id) ? sfRaw[0].id : '';
-      if (sfPid && sfPid !== R.id) {
-        stolenFrom.push({ parentId: sfPid, childId: added[sf] });
+      noteLost(sfPid, added[sf]);
+    }
+    if (MODEL_ONLY && newChildIds.length) {
+      var allRecs = getModelRecords();
+      for (var fr = 0; fr < allRecs.length; fr++) {
+        var frAttrs = allRecs[fr] && (allRecs[fr].attributes || allRecs[fr]);
+        if (!frAttrs || !frAttrs.id || frAttrs.id === R.id) continue;
+        var frRaw = frAttrs[TRIGGER_FIELD + '_raw'];
+        if (!Array.isArray(frRaw)) continue;
+        for (var fk = 0; fk < frRaw.length; fk++) {
+          var fid = frRaw[fk] && (typeof frRaw[fk] === 'string' ? frRaw[fk] : frRaw[fk].id);
+          if (fid && newChildSet[fid]) noteLost(frAttrs.id, fid);
+        }
       }
     }
-    if (stolenFrom.length) {
-      log('  takeover: ' + stolenFrom.length + ' added child(ren) stolen from ' +
-          'other parent(s) — syncing their forward ' + TRIGGER_FIELD + ' list(s)');
-      for (var sg = 0; sg < stolenFrom.length; sg++) {
+    if (parentOrder.length) {
+      log('  takeover: ' + parentOrder.length + ' other parent(s) still claim child(ren) ' +
+          'chosen here — syncing their forward ' + TRIGGER_FIELD + ' list(s)');
+      for (var sg = 0; sg < parentOrder.length; sg++) {
         try {
-          syncParentForward(stolenFrom[sg].parentId, stolenFrom[sg].childId, false);
+          syncParentForward(parentOrder[sg], lostByParent[parentOrder[sg]], false);
         } catch (sfErr) {
           console.warn(LOG_PREFIX, 'stolen-child forward-sync threw', sfErr);
         }
@@ -1898,12 +1927,20 @@
         if (fRaw[i] && fRaw[i].id) { byId[fRaw[i].id] = fRaw[i]; before.push(fRaw[i].id); }
       }
     }
+    // childId may be one id or a list (several children leaving one parent
+    // in one save — rewritten once, so a later call can't re-add an earlier
+    // child whose back-pointer has not been patched yet).
+    var childIds = Array.isArray(childId) ? childId : [childId];
+    var skip = Object.create(null);
+    if (!include) for (var s0 = 0; s0 < childIds.length; s0++) skip[childIds[s0]] = true;
     var back = findRowsPointingTo(parentId);
     for (var b = 0; b < back.length; b++) {
-      if (!byId[back[b]]) byId[back[b]] = { id: back[b] };
+      if (!byId[back[b]] && !skip[back[b]]) byId[back[b]] = { id: back[b] };
     }
-    if (include) { if (!byId[childId]) byId[childId] = { id: childId }; }
-    else delete byId[childId];
+    for (var c0 = 0; c0 < childIds.length; c0++) {
+      if (include) { if (!byId[childIds[c0]]) byId[childIds[c0]] = { id: childIds[c0] }; }
+      else delete byId[childIds[c0]];
+    }
 
     var afterIds = Object.keys(byId);
     if (before.length === afterIds.length &&
@@ -1912,7 +1949,7 @@
     }
 
     log('forward-sync: parent ' + parentId + ' ' + TRIGGER_FIELD + ' ' +
-        (include ? '+' : '−') + ' child ' + childId + ' → [' + afterIds.join(',') + ']');
+        (include ? '+' : '−') + ' child ' + childIds.join(',') + ' → [' + afterIds.join(',') + ']');
     var newRaw = afterIds.map(function (id) { return byId[id]; });
     syncModelChild(parentId, (function () {
       var p = {};

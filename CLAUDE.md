@@ -2863,6 +2863,23 @@ through it. Read off the schema, all three of those grids are the wrong tool:
 - Test: blocks 5–7 of `tests/misc/test-sow-cascade-connected-devices.js` (the kit in another bucket, the
   bracket in both grids, the row-above fallback, the MDF follow).
 
+## A Connected Devices save clears the cameras off their old device (2026-12-19) — `mirror-connection-sync.js`
+
+Gil (#install-operations-tools, 12/18), project 6af4cac0…, SOW 67365198388-SW2113: cameras moved from the MDF NVR "IMP64"
+to five IDF switches all pointed at their switch, but IMP64's Connected Devices (`field_1957`) still listed 16 of them, so
+the cards showed them under both (display = forward list ∪ back-pointers). Data fixed by hand the same day (IMP64's list
+emptied). Two gaps in `applyDeterministicRegroup` step 3b, both reproduced:
+- **Several cameras from one device in one save**: the old device was synced once per camera, and each call re-added the
+  earlier ones (their `field_2197` still named it), so it lost only the LAST. Now each old device is rewritten ONCE with
+  every camera it loses (`syncParentForward` takes a list).
+- **A camera the old device lists but that points nowhere** (blank `field_2197`, already drifted): the picker offers it
+  as free, there is no takeover, and nothing wrote the old device. Now any other record of the view whose forward list
+  names a camera chosen in this save counts as an old device (`field_2197` is single: the camera belongs to the device
+  being saved), so a save also heals that drift. A re-save of an unchanged selection repairs it too.
+Not done: the reconcile sweep (Known Issue #12 step 3) that would heal such lists on load without a save. The
+"Connected (2) I-004, I-013" on that page's sub-bid column was not looked at. Test:
+`tests/misc/test-cascade-takeover-old-parent.js`.
+
 ## Three "it doesn't go anywhere" fixes from #install-operations-tools (2026-10-22)
 
 Thread https://securitycw.slack.com/archives/C02TSSJKKU2/p1792615081468539 (Lee, Gil). Three separate
