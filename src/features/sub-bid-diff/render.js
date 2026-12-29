@@ -116,6 +116,11 @@
     putWithRetry({ url: SCW.knackRecordUrl(C.basisBidView, sowId), data: JSON.stringify(body) }).then(function () {
       savingGrid[sowId] = false;
       if (pkgId) savedByGrid[sowId] = true; else delete savedByGrid[sowId];
+      // The basis bid also names this SOW (bid field_2387): add-only, never on
+      // K1 / request-K2 / a clear (bid-review/basis-link.js, 2026-12-29).
+      if (pkgId && pkgId !== K1_ID && pkgId !== REQ_K2_ID && window.SCW.bidBasisLink) {
+        window.SCW.bidBasisLink.link(sowId, pkgId);
+      }
       if (C.snapshotField) {
         if (blob) {
           savedSnap[sowId] = true; lastWrittenSig[sowId] = sig;
@@ -2047,6 +2052,7 @@
                 isSavingBasis: function (sowId) { return !!savingGrid[sowId]; },
                 basisWriteError: function (sowId) { return basisWriteErr[sowId] || null; },
                 _basisRetry: BASIS_RETRY,
+                _writeBasis: writeBasis,
                 // K1 bid PDF: current file for a SOW (session / snapshot /
                 // SOW file field) + the upload entry point (tests, tooling).
                 currentK1Pdf: currentK1Pdf, uploadK1Pdf: uploadK1Pdf,

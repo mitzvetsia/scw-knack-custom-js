@@ -4318,10 +4318,14 @@
       var writeView = (window.SCW.bidReview && window.SCW.bidReview.CONFIG &&
         window.SCW.bidReview.CONFIG.surveyCostsWriteView) || 'view_3918';
       var body = { field_2942: [pkgId] };
-      SCW.knackAjax({
+      var put = SCW.knackAjax({
         url: SCW.knackRecordUrl(writeView, sowId),
         type: 'PUT', data: JSON.stringify(body)
       });
+      // Once the basis lands, the bid also names this SOW (add-only).
+      if (put && typeof put.then === 'function' && window.SCW.bidBasisLink) {
+        put.then(function () { window.SCW.bidBasisLink.link(sowId, pkgId); });
+      }
     } catch (e) { /* fail soft — basis can still be picked manually */ }
   }
 

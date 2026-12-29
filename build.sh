@@ -70,6 +70,7 @@ cat \
   src/features/accept-proposal-guard.js \
   src/features/secure-proposal-link.js \
   src/features/bid-review/config.js \
+  src/features/bid-review/basis-link.js \
   src/features/bid-review/margin.js \
   src/features/bid-review/styles.js \
   src/features/bid-review/adapters.js \

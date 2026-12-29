@@ -2651,6 +2651,23 @@ label / designators."
 - Test: `tests/bid-review-v2/test-bid-designator.js` (helpers, the derived designators both sides, every drift
   case, the Label line unflagged / flagged / "none on bid" / "SOW: none", the hover target).
 
+## A basis bid also names its SOW (2026-12-29) — `src/features/bid-review/basis-link.js`
+
+Micah: "When a bid is selected as the basis for a scope of work, we should also create the link between the scope of
+work and the bid." Make 05.08 (bid submit) passes the bid's REL_scopes of work (`field_2387`, many-to-many) to 06.02 as
+the SOW to sync; a bid with no link skipped the SOW sync and the AE's scope message (J&P bids 582 / 583 — neither is a
+basis anywhere, so this alone does not fix them). `SCW.bidBasisLink.link(sowId, pkgId)` runs after the basis PUT lands
+in `sub-bid-diff/render.js writeBasis` (picker, Save as basis, auto-pick) and in `bid-review/init.js
+stampBasisBidOnAdopt` ("Update SOW to match Bid"): GET the bid fresh through view_3573, APPEND the SOW at the end (05.08
+maps the first SOW, so the existing first link stays first), PUT the list; already linked = no write; a refused or
+field-less read writes nothing; 429 / 408 / 5xx / network retried ×4; a reply without the SOW counts as not applied;
+links run one at a time; K1, request-K2, a cleared basis and non-record ids are skipped; any failure is a toast ("The
+basis is saved, but the bid is not linked to this SOW …"). ADD only: switching or clearing a basis leaves old links
+(not decided by Micah). The local view_3573 model is patched, so the soft default bid and the sibling-SOW gate read
+the new link at once — a bid with no link before now stops showing on the project's other SOWs where it has no line
+items. Not done: a backfill (24 SOWs whose basis bid does not link back, 2026-12-29 count). Test:
+`tests/bid-review-v2/test-basis-bid-link.js`.
+
 ## Reconcile grid: "+ Add to SOW" on unmatched bid items adds to the SOW tab in focus (2026-12-29)
 
 Anaheim bid 583: "+ Add to SOW" on a row of the synthetic "Bid items (no matching SOW)" grid (the "Unmatched bid
