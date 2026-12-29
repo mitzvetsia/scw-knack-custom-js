@@ -1143,10 +1143,7 @@
         '<li>The change order is marked <b data-close-status>' +
           esc(issued ? 'Declined by Client' : 'Withdrawn') + '</b> with your reason. Nothing in the install scope changes.</li>' +
         (issued ? '<li>The e-signature request is withdrawn' +
-          (rcp && rcp.name ? ' from ' + esc(rcp.name) : '') + ', so it can no longer be signed.</li>' +
-          '<li>Withdrawn or Rejected by SCW: the client is emailed that they do not need to sign it ' +
-          '(from installservices@getscw.com, your project manager copied; your note is not included). ' +
-          'Declined by Client: no email.</li>' : '') +
+          (rcp && rcp.name ? ' from ' + esc(rcp.name) : '') + ', so it can no longer be signed.</li>' : '') +
         (subSaw ? '<li>The Sub is told on their task: <b>CLOSED, do not do this work</b>, with your note.</li>'
                 : '<li>The Sub never saw this change order, so they are not told.</li>') +
         '<li>The project manager is tagged in the project\u2019s Slack thread.</li>' +

@@ -1214,14 +1214,12 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   fresh, amber once one is past `LIMBO_DAYS` (7). Gone when nothing is open; never on the Sub dashboard (its pricing bar
   stays). **13.06b guard (same day)**: [331] (CO → Approved) filters out a CO whose status is Withdrawn / Rejected /
   Declined / Void, so a signature on a closed CO is recorded on the acceptance ([15]) but nothing is approved, invoiced
-  or installed. 13.07 switched ON the same day. Test: `tests/deploy-page/test-co-limbo-banner.js`. **Two more notices (same day, 13.07 patched live, NOT run live yet)**: closing a CO whose agreement
-  was out for signature as Withdrawn / Rejected by SCW emails the signer (acceptance `field_1222`, [24], Gmail
-  installservices@getscw.com, the PM copied, the closer's note never included; Declined by Client sends nothing; a
-  failed send posts a Slack warning [25]); and Reopen for Changes on a CLOSED CO posts `stepId: 'reopen-change-order'`
+  or installed. 13.07 switched ON the same day. Test: `tests/deploy-page/test-co-limbo-banner.js`. **Reopen notice (same day, 13.07 patched live, NOT run live yet)**: the client is NEVER emailed
+  by us when a CO is closed (Micah: "we do not want to email the client if we withdraw or reject"; a client-email
+  step was added and removed within minutes, before any run). Reopen for Changes on a CLOSED CO posts `stepId: 'reopen-change-order'`
   to the same hook after its status PUT (`co-stage-strip.js sendReopenNotice`), which 13.07 route 2 answers only when
   the record reads SCW Review: SCW task comment tagging the PM [31], Slack thread post [38], and the SVS task [33]
-  only when its recent comments carry this CO's own "CLOSED: change order SW…" line. The installservices Gmail
-  connection read "expiring" on 2026-12-29. Still silent: a closed CO signed anyway (the 13.06b guard).
+  only when its recent comments carry this CO's own "CLOSED: change order SW…" line. Still silent: a closed CO signed anyway (the 13.06b guard).
 - **Not built yet**: CO add/adopt/remove flows (add CTA is suppressed via
   `noAddItem`), the remaining Builder fields (CO Status, CO Action, Target
   install item, Removed-by-CO, Proposal/Acceptance Type), all Make scenarios,

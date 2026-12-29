@@ -179,8 +179,7 @@ const ovl = () => document.getElementById('scw-co-skip-ovl');
   // 7. Issued close window names the client email; reopening a closed CO sends the reopen notice.
   setup('Issued'); ops.refresh();
   closeBtn().click();
-  check('Issued window: the client is emailed on Withdrawn / Rejected (not Declined)',
-    /client is emailed that they do not need to sign it/.test(ovl().textContent) && /Declined by Client: no email/.test(ovl().textContent), true);
+  check('Issued window: nothing says the client is emailed', /client is emailed/.test(ovl().textContent), false);
   ovl().querySelector('[data-close="cancel"]').click();
   setup('Draft'); ops.refresh();
   check('a Draft window does not mention a client email', (closeBtn().click(), /client is emailed/.test(ovl().textContent)), false);
