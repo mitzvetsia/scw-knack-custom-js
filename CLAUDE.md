@@ -2651,6 +2651,21 @@ label / designators."
 - Test: `tests/bid-review-v2/test-bid-designator.js` (helpers, the derived designators both sides, every drift
   case, the Label line unflagged / flagged / "none on bid" / "SOW: none", the hover target).
 
+## Reconcile grid: "+ Add to SOW" on unmatched bid items adds to the SOW tab in focus (2026-12-29)
+
+Anaheim bid 583: "+ Add to SOW" on a row of the synthetic "Bid items (no matching SOW)" grid (the "Unmatched bid
+items" tab) sent that grid's id `__no_sow__` as the SOW, and Make 06.01 failed "Malformed Record ID" (nothing written).
+Micah: "if I'm in reconcile bid and focused on a SOW, add to SOW should just default to that SOW". So no picker:
+`bid-review-v2/header.js` remembers the last REAL SOW tab opened (this visit, else localStorage `…:real`; else the
+Original = lowest SOW number) as `defaultAddSow()`, and `relabelUnmatchedAdds()` (run with every tab switch / render)
+labels each such button "+ Add to SOW 2240" (disabled when the page has no real SOW). `bid-review/init.js`
+`handleRowAction` sends that SOW; when the SOW already carries a line with the same product name (a hand-added copy,
+as Anaheim's SOW 2235 has), it asks first ("Add another line" | Cancel). Backstops: `actions.js submitAction` refuses
+any payload whose `sowId` / `sourceSowId` is the placeholder (toast, no POST), the change-request envelope sends a
+blank SOW instead of it, and the "Update SOW to match Bid" basis stamp skips it. Test:
+`tests/bid-review-v2/test-unmatched-add-to-sow.js` (the first test to load `bid-review/init.js`: stub
+`injectStyles` and `loadRawData` before loading it).
+
 ## Reconcile grid: a 2nd bid line on the same SOW item counts in the bid total (2026-11-12)
 
 "Is the sum for the bid on the reconcile bid page skipping the second item? It should not." Bid 413 read

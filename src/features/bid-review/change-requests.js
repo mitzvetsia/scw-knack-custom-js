@@ -1866,8 +1866,9 @@
       packageId:      pkgId,
       packageName:    pkg.pkgName,
       surveyId:       pkg.surveyId || '',
-      sowId:          pkg.sowId,
-      sowName:        pkg.sowName || '',
+      // The synthetic "no matching SOW" grid id is not a record: send no SOW.
+      sowId:          pkg.sowId === '__no_sow__' ? '' : pkg.sowId,
+      sowName:        pkg.sowId === '__no_sow__' ? '' : (pkg.sowName || ''),
       user:           getUser(),
       revisionGroups: revisionGroups,
       newItems:       newItems,

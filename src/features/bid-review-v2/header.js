@@ -103,6 +103,16 @@
     try { if (id) localStorage.setItem(storeKey(), id); else localStorage.removeItem(storeKey()); }
     catch (e) { /* private mode */ }
   }
+  // The last REAL SOW tab the user had open (never the "Unmatched bid items"
+  // tab). "+ Add to SOW" on an unmatched bid line adds to this SOW
+  // (2026-12-29, Micah: "if I'm focused on a SOW, add to SOW should just
+  // default to that SOW"). Kept across reloads beside the active tab.
+  function storedLastReal() {
+    try { return localStorage.getItem(storeKey() + ':real') || ''; } catch (e) { return ''; }
+  }
+  function storeLastReal(id) {
+    try { if (id) localStorage.setItem(storeKey() + ':real', id); } catch (e) { /* private mode */ }
+  }
 
   // ── Readers ────────────────────────────────────────────────────────────
   function v1() { return window.SCW && window.SCW.bidReview; }
@@ -270,7 +280,59 @@
 
   // ── Active SOW ─────────────────────────────────────────────────────────
   var _active = '';
+  var _lastReal = '';
   function activeSowId() { return _active; }
+  function noteReal(id) {
+    if (id && id !== NO_SOW) { _lastReal = id; storeLastReal(id); }
+  }
+  /** The SOW "+ Add to SOW" on an unmatched bid line writes to: the real SOW
+   *  tab open now or last open (this visit, else the stored one), else the
+   *  Original / first real SOW on the page. { id, name } or null. */
+  function defaultAddSow() {
+    var grids = (ns.lastState && ns.lastState.sowGrids) || [];
+    function gridOf(id) {
+      if (!id || id === NO_SOW) return null;
+      for (var i = 0; i < grids.length; i++) if (grids[i] && grids[i].sowId === id) return grids[i];
+      return null;
+    }
+    var want = [_active, _lastReal, storedLastReal(), storedActive()];
+    for (var w = 0; w < want.length; w++) {
+      var g = gridOf(want[w]);
+      if (g) return { id: g.sowId, name: g.sowName || '' };
+    }
+    var real = [];
+    for (var r = 0; r < grids.length; r++) if (grids[r] && grids[r].sowId && grids[r].sowId !== NO_SOW) real.push(grids[r]);
+    if (!real.length) return null;
+    // The Original = the lowest SW number (the tabs' rule).
+    var best = real[0], bestN = Infinity;
+    for (var k = 0; k < real.length; k++) {
+      var m = String(real[k].sowName || '').match(/(\d+)/);
+      var n = m ? Number(m[1]) : Infinity;
+      if (n < bestN) { bestN = n; best = real[k]; }
+    }
+    return { id: best.sowId, name: best.sowName || '' };
+  }
+  /** Name the target SOW on every "+ Add to SOW" button of the unmatched grid,
+   *  so the click says where the line goes before it is made. */
+  function relabelUnmatchedAdds() {
+    var btns = document.querySelectorAll('[data-action="row_add_to_sow"][data-sow-id="' + NO_SOW + '"]');
+    if (!btns.length) return;
+    var t = defaultAddSow();
+    for (var i = 0; i < btns.length; i++) {
+      var b = btns[i];
+      if (b.classList.contains('scw-bid-review__btn--busy')) continue;
+      if (t) {
+        b.textContent = '+ Add to SOW ' + (t.name || '');
+        b.disabled = false;
+        b.title = 'Create a line item for this bid item on SOW ' + (t.name || '') +
+          ' (the SOW tab you last had open). Open another SOW tab to add it there instead.';
+      } else {
+        b.textContent = '+ Add to SOW';
+        b.disabled = true;
+        b.title = 'This project has no SOW to add it to yet.';
+      }
+    }
+  }
   function sectionsOf(root) {
     return (root || document).querySelectorAll('.' + CLS + '__sow[data-sow-id]');
   }
@@ -303,10 +365,12 @@
       var pen = tabs[t].querySelector('[data-scw-br-v2-rename]');
       if (pen) pen.hidden = !isOn || tabs[t].classList.contains(CLS + '__sowtab--synthetic');
     }
+    relabelUnmatchedAdds();
   }
   function setActive(sowId) {
     if (!sowId) return;
     _active = sowId;
+    noteReal(sowId);
     storeActive(sowId);
     applyActive(sectionsOf(container()));
     if (ns.toolbar && typeof ns.toolbar.syncLabels === 'function') {
@@ -1040,6 +1104,7 @@
     for (var i = 0; i < sections.length; i++) decorateSection(sections[i]);
     var kinds = kindsFor(sections);
     _active = resolveActive(sections, kinds);
+    noteReal(_active);
     buildTabs(c, sections, kinds);
     applyActive(sections);
     if (body) observe(body);
@@ -1214,6 +1279,8 @@
     syncAll:     syncAll,
     setActive:   setActive,
     activeSowId: activeSowId,
+    defaultAddSow: defaultAddSow,
+    relabelUnmatchedAdds: relabelUnmatchedAdds,
     setBasis:    setBasis,
     wire:        wire,
     // exposed for tests

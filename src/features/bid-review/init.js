@@ -4163,10 +4163,98 @@
 
   // ── row-level action ────────────────────────────────────────
 
+  // The synthetic "Bid items (no matching SOW)" grid's id. It is a page
+  // grouping, never a Knack record: sent as a sowId it made Make 06.01 fail
+  // "Malformed Record ID" (Anaheim, bid 583, 2026-12-29).
+  var NO_SOW_PLACEHOLDER = '__no_sow__';
+  ns.NO_SOW_PLACEHOLDER = NO_SOW_PLACEHOLDER;
+
+  /** Lines already on SOW `sowId` that carry this product (by name) — the
+   *  hand-added lines "+ Add to SOW" would duplicate. Read off the SOW items
+   *  grid (view_3921). */
+  function sowLinesWithProduct(sowId, productName) {
+    var want = String(productName || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    if (!sowId || !want) return 0;
+    var viewKey = (CFG && CFG.sowItemsViewKey) || 'view_3921';
+    var pf = (CFG && CFG.sowItemFieldKeys && CFG.sowItemFieldKeys.product) || 'field_1949';
+    var n = 0;
+    try {
+      var models = (Knack.views[viewKey] && Knack.views[viewKey].model &&
+        Knack.views[viewKey].model.data && Knack.views[viewKey].model.data.models) || [];
+      for (var i = 0; i < models.length; i++) {
+        var a = models[i] && (models[i].attributes || models[i]);
+        if (!a) continue;
+        var sows = a.field_2154_raw || [], onSow = false;
+        for (var j = 0; j < sows.length; j++) if (sows[j] && sows[j].id === sowId) { onSow = true; break; }
+        if (!onSow) continue;
+        var pr = a[pf + '_raw'], name = '';
+        if (Array.isArray(pr) && pr[0]) name = pr[0].identifier || '';
+        else name = String(a[pf] || '').replace(/<[^>]*>/g, '');
+        if (String(name).replace(/\s+/g, ' ').trim().toLowerCase() === want) n++;
+      }
+    } catch (e) { return 0; }
+    return n;
+  }
+
+  function askYesNo(opts) {
+    var wsv2 = window.SCW && SCW.worksheetV2;
+    if (wsv2 && typeof wsv2.confirmModal === 'function') return wsv2.confirmModal(opts);
+    return Promise.resolve(window.confirm(opts.title + '\n\n' + opts.text));
+  }
+
+  function findRowAnywhere(sowId, rowId) {
+    var grid = findSowGrid(sowId);
+    if (grid) {
+      for (var i = 0; i < grid.rows.length; i++) if (grid.rows[i].id === rowId) return grid.rows[i];
+    }
+    if (_state) {
+      for (var g = 0; g < _state.sowGrids.length; g++) {
+        var rws = _state.sowGrids[g].rows;
+        for (var r = 0; r < rws.length; r++) if (rws[r].id === rowId) return rws[r];
+      }
+    }
+    return null;
+  }
+
   function handleRowAction(button, actionType) {
     var rowId = button.getAttribute('data-row-id');
-    var pkgId = button.getAttribute('data-package-id');
     var sowId = button.getAttribute('data-sow-id');
+
+    // An unmatched bid line has no SOW of its own: add it to the SOW tab the
+    // user is focused on (or last had open), never send the placeholder.
+    if (sowId === NO_SOW_PLACEHOLDER || !sowId) {
+      if (actionType !== 'row_add_to_sow') {
+        ns.renderToast('This bid line is on no SOW yet. Open a SOW tab and act on it there.', 'error');
+        return;
+      }
+      var hdr = window.SCW && SCW.bidReviewV2 && SCW.bidReviewV2.header;
+      var target = hdr && typeof hdr.defaultAddSow === 'function' ? hdr.defaultAddSow() : null;
+      if (!target || !target.id || target.id === NO_SOW_PLACEHOLDER) {
+        ns.renderToast('No SOW to add this to. Open the SOW tab it belongs on first.', 'error');
+        return;
+      }
+      var src = findRowAnywhere(sowId, rowId);
+      var prod = (src && src.productName) || button.getAttribute('data-product-name') || '';
+      var dupes = sowLinesWithProduct(target.id, prod);
+      if (!dupes) { sendRowAction(button, actionType, target.id, sowId); return; }
+      var esc = function (x) { return String(x == null ? '' : x).replace(/[&<>"']/g, function (c) { return ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]; }); };
+      var line = 'SOW ' + target.name + ' already has ' + dupes + ' line' + (dupes === 1 ? '' : 's') +
+        ' with ' + prod + ', not tied to this bid line. If it is the same equipment, adding makes a second line.';
+      askYesNo({
+        title: 'SOW ' + target.name + ' already has this product',
+        body: esc(line),
+        text: line,
+        cancelLabel: 'Cancel',
+        okLabel: 'Add another line'
+      }).then(function (ok) { if (ok) sendRowAction(button, actionType, target.id, sowId); });
+      return;
+    }
+    sendRowAction(button, actionType, sowId, sowId);
+  }
+
+  function sendRowAction(button, actionType, sowId, lookupSowId) {
+    var rowId = button.getAttribute('data-row-id');
+    var pkgId = button.getAttribute('data-package-id');
 
     setBusy(button, true);
 
@@ -4182,21 +4270,7 @@
     // build the SOW item. Find the row in state (by sowId, then any grid)
     // and ship its raw record (every field_NNNN + field_NNNN_raw).
     if (actionType === 'row_add_to_sow') {
-      var srcRow = null;
-      var grid = findSowGrid(sowId);
-      if (grid) {
-        for (var i = 0; i < grid.rows.length; i++) {
-          if (grid.rows[i].id === rowId) { srcRow = grid.rows[i]; break; }
-        }
-      }
-      if (!srcRow && _state) {
-        for (var g = 0; g < _state.sowGrids.length && !srcRow; g++) {
-          var rws = _state.sowGrids[g].rows;
-          for (var r = 0; r < rws.length; r++) {
-            if (rws[r].id === rowId) { srcRow = rws[r]; break; }
-          }
-        }
-      }
+      var srcRow = findRowAnywhere(lookupSowId || sowId, rowId);
       if (srcRow && srcRow._rawRecord) payload.sourceRecord = srcRow._rawRecord;
     }
 
@@ -4239,7 +4313,7 @@
     try {
       var sowId = button.getAttribute('data-sow-id');
       var pkgId = button.getAttribute('data-package-id');
-      if (!sowId || !pkgId) return;
+      if (!sowId || !pkgId || sowId === '__no_sow__') return;
       if (!(window.SCW && typeof SCW.knackAjax === 'function' && SCW.knackRecordUrl)) return;
       var writeView = (window.SCW.bidReview && window.SCW.bidReview.CONFIG &&
         window.SCW.bidReview.CONFIG.surveyCostsWriteView) || 'view_3918';

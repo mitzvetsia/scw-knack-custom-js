@@ -34,6 +34,16 @@
       return deferred.promise();
     }
 
+    // Never send the synthetic "no matching SOW" grid id as a SOW: it is not
+    // a Knack record and Make fails on it ("Malformed Record ID", 06.01,
+    // 2026-12-29). Callers resolve a real SOW first; this is the backstop.
+    if (payload.sowId === '__no_sow__' || payload.sourceSowId === '__no_sow__') {
+      if (ns.renderToast) ns.renderToast('Not sent: this bid line is on no SOW yet. Open the SOW tab it belongs on and try there.', 'error');
+      console.warn('[BidReview] refused to send the no-SOW placeholder as a SOW id', payload.actionType);
+      deferred.reject('no-sow placeholder');
+      return deferred.promise();
+    }
+
     var body = {
       actionType:  payload.actionType,
       timestamp:   new Date().toISOString(),
