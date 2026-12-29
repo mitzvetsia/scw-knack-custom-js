@@ -485,7 +485,8 @@
   function coBannerState() {
     var s = readCoStatus().toLowerCase();
     if (!s) return 'issued';
-    return /issued|accepted|applied|declined/.test(s) ? 'issued' : 'preview';
+    var k = SCW.coStatus.key(s);
+    return (k === 'sent' || k === 'approved' || k === 'declined' || /applied/.test(s)) ? 'issued' : 'preview';
   }
   function coSignatureRequestWebhook() {
     var u = (window.SCW && SCW.CONFIG &&

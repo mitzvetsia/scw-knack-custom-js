@@ -16,6 +16,7 @@ jq.fn = {}; window.$ = jq; window.jQuery = jq; global.$ = jq;
 window.setInterval = function () {}; global.setInterval = function () {};
 window.Knack = { views: {}, router: { current_scene_key: 'scene_1353' } }; global.Knack = window.Knack;
 window.SCW = { CONFIG: {}, debug() {} }; global.SCW = window.SCW;
+require('../_co-status.js')(window);
 new Function('window', 'document', '$', 'Knack', 'SCW',
   fs.readFileSync(path.join(__dirname, '../../src/features/co-cards.js'), 'utf8'))(window, document, jq, window.Knack, window.SCW);
 

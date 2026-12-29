@@ -17,6 +17,7 @@ jq.fn = {}; window.$ = jq; window.jQuery = jq; global.$ = jq;
 window.setInterval = function () {}; global.setInterval = function () {};
 window.Knack = { views: {}, router: { current_scene_key: 'scene_1311' } }; global.Knack = window.Knack;
 window.SCW = { CONFIG: {}, debug() {} }; global.SCW = window.SCW;
+require('../_co-status.js')(window);
 new Function('window', 'document', '$', 'Knack', 'SCW',
   fs.readFileSync(path.join(__dirname, '../../src/features/co-cards.js'), 'utf8'))(window, document, jq, window.Knack, window.SCW);
 
@@ -82,7 +83,7 @@ check('three cards, one drift tag — on the CO whose acceptance is signed',
 const c2 = cardFor('view_4076', '63222296454-SW1855CO');
 check('the tag reads "Signed · status not updated" and the pill still shows the stored status',
   [tagOf(c2).textContent, c2.querySelector('.scw-co-card__pill').textContent],
-  ['Signed · status not updated', 'Issued']);
+  ['Signed · status not updated', 'Sent to Client']);
 check('the ops title names the scenario and the fix',
   [/13\.06b/.test(tagOf(c2).title), /set the status to Accepted/.test(tagOf(c2).title)], [true, true]);
 check('the card accent turns amber; the clean cards keep the Issued blue',

@@ -4,7 +4,10 @@
  * exactly one primary action per status, rendered into the CO header card
  * between the header row and the value strip:
  *
- *   Draft ── Sub Pricing ── Ops Review ── Issued ── Accepted
+ *   Draft ── With Sub ── SCW Review ── Sent to Client ── Approved
+ *   (status names + definitions: SCW.coStatus, co-status.js — renamed
+ *   2026-12-29; old stored names Pending Sub Pricing / Ops Review / Issued /
+ *   Accepted / Declined / Void are still read)
  *   [ Send to Sub ]                    (action area matches the status)
  *
  * Two deployments (scenes never coexist, so the mount id is shared):
@@ -77,7 +80,7 @@
   // of this CO's published proposals (PUBLISHED_VIEW). If the grid hasn't
   // loaded yet it fails open to a same-browser marker written at the
   // click, so the user who authorized still sees the state.
-  var NB_STATUS  = 'Accepted';
+  var NB_STATUS  = 'Approved';    // SCW.coStatus name for 'approved'
   var NB_STEP_ID = 'authorize-not-billable';
   var ACC = {
     view:      'view_4164',   // hidden Acceptance grid on the CO edit scene
@@ -97,11 +100,10 @@
   var NB_LS_PREFIX = 'scw-co-not-billable:';
   // "Close change order…" (2026-12-29, Haverstraw): a CO that will not go
   // ahead is CLOSED, never left in limbo. Make 13.07 (MAKE_CO_CLOSE_WEBHOOK)
-  // is the writer: status Void / Declined + the three fields below; it also
-  // withdraws an unsigned e-signature request and tells the Sub's task.
-  // The status options are unchanged: Withdrawn and Rejected by SCW are
-  // stored as Void, Declined by client as Declined; the reason field says
-  // which. The fields reach the page through the STATUS_VIEW columns
+  // is the writer: status Withdrawn / Rejected by SCW / Declined by Client
+  // + the three fields below; it also withdraws an unsigned e-signature
+  // request and tells the Sub's task. (Before the 2026-12-29 rename these
+  // were stored as Void / Declined; SCW.coStatus still reads those.) The fields reach the page through the STATUS_VIEW columns
   // (view_4109 / view_4122 — Builder: add them); until then the closer's
   // own browser keeps a marker.
   var CLOSE = {
@@ -111,11 +113,11 @@
     lsPrefix: 'scw-co-closed:'
   };
   var CLOSE_REASONS = [
-    { key: 'withdrawn', label: 'Withdrawn', status: 'Void',
+    { key: 'withdrawn', label: 'Withdrawn', status: 'Withdrawn',
       hint: 'SCW pulled it: not needed, replaced, or entered by mistake.' },
-    { key: 'rejected', label: 'Rejected by SCW', status: 'Void',
+    { key: 'rejected', label: 'Rejected by SCW', status: 'Rejected by SCW',
       hint: 'SCW did not accept the Sub\u2019s pricing or the scope.' },
-    { key: 'declined', label: 'Declined by client', status: 'Declined',
+    { key: 'declined', label: 'Declined by Client', status: 'Declined by Client',
       hint: 'The client said no.' }
   ];
   var POLL_MS        = 30 * 1000;
@@ -132,17 +134,19 @@
       MODE: 'sub', NS: '.scwCoStageSub' }
   ];
 
-  // Stepper stages in lifecycle order. `match` normalizes the Builder
-  // status text (lowercased) to a stage index.
-  var STAGES = [
-    { key: 'draft',    label: 'Draft',       match: /^draft$/ },
-    { key: 'pricing',  label: 'Sub Pricing', match: /pending sub pricing/ },
-    { key: 'review',   label: 'Ops Review',  match: /ops review/ },
-    { key: 'issued',   label: 'Issued',      match: /^issued$/ },
-    // Terminal — one value for every path (e-signed, approved without
-    // signature, not billable); the Acceptance flags say which.
-    { key: 'accepted', label: 'Accepted',    match: /^accepted/ }
-  ];
+  // Stepper stages in lifecycle order — the open half of SCW.coStatus.LIST
+  // (step 0..4). Keys are the coStatus keys: draft, pricing, review, sent,
+  // approved. Short labels fit the track; the hover carries the definition.
+  var STAGE_SHORT = { pricing: 'With Sub', review: 'SCW Review', sent: 'Sent to Client' };
+  var STAGES = [];
+  (function () {
+    var L = (window.SCW && SCW.coStatus) ? SCW.coStatus.LIST : [];
+    for (var i = 0; i < L.length; i++) {
+      if (L[i].step < 0) continue;
+      STAGES[L[i].step] = { key: L[i].key, label: STAGE_SHORT[L[i].key] || L[i].name,
+                            title: L[i].name + ' \u2014 ' + L[i].def };
+    }
+  })();
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -311,11 +315,7 @@
   }
 
   function stageIndex(status) {
-    var s = String(status || '').toLowerCase();
-    for (var i = 0; i < STAGES.length; i++) {
-      if (STAGES[i].match.test(s)) return i;
-    }
-    return -1;   // unknown / declined / void
+    return SCW.coStatus.step(status);   // -1 = blank / unknown / closed
   }
 
   function getTriggeredBy() {
@@ -800,7 +800,10 @@
     // Also retint the header pill so the optimistic flip reads everywhere.
     function setPillText(text) {
       var pill = document.querySelector('#' + VIEW + ' .scw-co-hdr-pill');
-      if (pill) pill.textContent = text;
+      if (pill) {
+        pill.textContent = SCW.coStatus.label(text) || text;
+        pill.title = SCW.coStatus.title(text);
+      }
     }
 
     function confirmThen(title, body, okLabel, fn) {
@@ -860,8 +863,8 @@
           // Also a first-class key, in case Make ever wants it separately.
           note:        note
         }, function () {
-          _optimistic = 'Pending Sub Pricing';
-          setPillText('Pending Sub Pricing');
+          _optimistic = 'With Sub for Pricing';
+          setPillText('With Sub for Pricing');
           render();
           managePoll();
           refreshLocks();
@@ -967,9 +970,9 @@
     // (If/when Make grows a mode:'reopen' branch that voids the contract
     // automatically, fire it here the way recallFromSub does.)
     function reopenForChanges() {
-      if (/void|declined/i.test(getStatus() || '')) {
+      if (SCW.coStatus.isClosed(getStatus())) {
         confirmThen('Reopen this closed change order?',
-          'It returns to Ops Review so you can edit the lines, send it back to ' +
+          'It returns to SCW Review so you can edit the lines, send it back to ' +
           'the Sub or re-issue it. The Sub is not told automatically: they were ' +
           'told it was closed, so tell them on their task if they should price ' +
           'or do it after all.',
@@ -977,7 +980,7 @@
         return;
       }
       confirmThen('Reopen this change order?',
-        'Reopen for changes? The CO returns to Ops Review so you can edit ' +
+        'Reopen for changes? The CO returns to SCW Review so you can edit ' +
         'the lines and re-issue.\n\nHeads up: the e-signature request ' +
         'already sent to the client stays active until you re-issue — ' +
         'withdraw it from the esignatures.com dashboard if it should not ' +
@@ -986,12 +989,12 @@
     }
     function doReopen() {
       setBusy(true);
-      putStatus('Ops Review', function (ok) {
+      putStatus('SCW Review', function (ok) {
         setBusy(false);
         if (!ok) return;
         try { localStorage.removeItem(CLOSE.lsPrefix + getCoSowId()); } catch (eLs) { /* optional */ }
-        _optimistic = 'Ops Review';
-        setPillText('Ops Review');
+        _optimistic = 'SCW Review';
+        setPillText('SCW Review');
         render();
         managePoll();
         refreshLocks();
@@ -1052,8 +1055,9 @@
     }
 
     function closedCardHtml(status, info, forSub) {
-      var declined = /declined/i.test(status || '');
-      var label = (info && info.label) || (declined ? 'Declined by client' : 'Closed');
+      var k = SCW.coStatus.key(status, info && info.label);
+      var declined = k === 'declined';
+      var label = (info && info.label) || SCW.coStatus.name(k) || 'Closed';
       var meta = '';
       if (info && (info.by || info.at)) {
         meta = (info.by ? 'by ' + esc(info.by) : '') +
@@ -1061,7 +1065,7 @@
       }
       var title = forSub
         ? 'Closed \u2014 this change order will not go ahead. Don\u2019t do this work.'
-        : 'Closed \u00b7 ' + label;
+        : 'Closed \u00b7 ' + (SCW.coStatus.name(k) || label);
       return '<div class="scw-co-closed' + (declined ? ' scw-co-closed--declined' : '') + '">' +
         '<span class="scw-co-closed-title">' + esc(title) + '</span>' +
         (!forSub && meta ? '<span class="scw-co-closed-meta">' + meta + '</span>' : '') +
@@ -1099,7 +1103,7 @@
       }
       var happens =
         '<li>The change order is marked <b data-close-status>' +
-          esc(issued ? 'Declined' : 'Void') + '</b> with your reason. Nothing in the install scope changes.</li>' +
+          esc(issued ? 'Declined by Client' : 'Withdrawn') + '</b> with your reason. Nothing in the install scope changes.</li>' +
         (issued ? '<li>The e-signature request is withdrawn' +
           (rcp && rcp.name ? ' from ' + esc(rcp.name) : '') + ', so it can no longer be signed.</li>' : '') +
         (subSaw ? '<li>The Sub is told on their task: <b>CLOSED, do not do this work</b>, with your note.</li>'
@@ -1222,7 +1226,7 @@
           try { body = txt ? JSON.parse(txt) : null; } catch (e) { body = null; }
           if (resp.ok && body && body.ok === true) return { ok: true };
           if (body && body.error === 'accepted') {
-            return { ok: false, refresh: true, message: 'This change order is already Accepted, so it cannot be closed. ' +
+            return { ok: false, refresh: true, message: 'This change order is already Approved, so it cannot be closed. ' +
               'Changes to it need a new change order.' };
           }
           if (body && body.ok === false) {
@@ -1309,7 +1313,7 @@
         '<div class="scw-co-skip-card">' +
           '<div class="scw-co-skip-title">Skip sub pricing?</div>' +
           '<div class="scw-co-skip-body">This jumps the change order straight ' +
-            'to Ops Review / Preview &amp; Issue without the subcontractor ' +
+            'to SCW Review / Preview &amp; Issue without the subcontractor ' +
             'pricing round-trip. Attach the bid you already have and note ' +
             'why — or, if this CO changes no labor, tick the box instead.</div>' +
           '<label class="scw-co-skip-lbl">Sub bid PDF' +
@@ -1380,7 +1384,7 @@
           goBtn.textContent = 'Saving…';
           var fields = {};
           if (assetId) fields[SKIP_PDF_FIELD] = assetId;
-          fields[STATUS_FIELD]   = 'Ops Review';
+          fields[STATUS_FIELD]   = 'SCW Review';
           if (SKIP_NOTE_FIELD) fields[SKIP_NOTE_FIELD] = note;
           putFields(fields, function (ok) {
             if (!ok) {
@@ -1389,8 +1393,8 @@
               return;
             }
             close();
-            _optimistic = 'Ops Review';
-            setPillText('Ops Review');
+            _optimistic = 'SCW Review';
+            setPillText('SCW Review');
             render();
             managePoll();
             refreshLocks();
@@ -1489,7 +1493,7 @@
     // CO isn't Accepted. Acceptance grid first; the same-browser marker
     // (written at the click) fills in when the grid isn't there yet.
     function acceptanceInfo() {
-      if (!/^accepted/i.test(getStatus())) return null;
+      if (!SCW.coStatus.isApproved(getStatus())) return null;
       var rec = readAcceptance();
       var marker = nbMarker();
       if (rec) {
@@ -1562,9 +1566,9 @@
       return '<div class="scw-co-stage-drift">' +
         '<div class="scw-co-stage-drift-title">' + esc(what) + ' \u2014 status not updated</div>' +
         '<div class="scw-co-stage-drift-body">The acceptance on file says this change order was ' +
-          'accepted, but its status still reads <b>' + esc(getStatus() || 'unknown') + '</b>. ' +
+          'accepted, but its status still reads <b>' + esc(SCW.coStatus.label(getStatus()) || 'unknown') + '</b>. ' +
           'Make\u2019s apply scenario (13.06b) did not finish: check its run for this CO, confirm ' +
-          'the install records and the invoice landed, then set the CO status to Accepted.</div>' +
+          'the install records and the invoice landed, then set the CO status to Approved.</div>' +
       '</div>';
     }
 
@@ -1795,7 +1799,7 @@
             contactName:     shipTo ? shipTo.name : '',
             reason:          note,
             notes:           note,
-            status:          NB_STATUS,          // what Make writes to field_2953 ("Accepted")
+            status:          NB_STATUS,          // what Make writes to field_2953 ("Approved")
             coNumber:        doc.coNumber,
             coName:          doc.coName,
             html:            doc.html,           // internal authorization card
@@ -1936,8 +1940,8 @@
             requestHtml: doc.html,
             requestText: doc.text
           }, function () {
-            _optimistic = 'Ops Review';
-            setPillText('Ops Review');
+            _optimistic = 'SCW Review';
+            setPillText('SCW Review');
             render();
             managePoll();
             refreshLocks();
@@ -1972,8 +1976,8 @@
         requestHtml: doc.html,
         requestText: doc.text
       }, function () {
-        _optimistic = 'Pending Sub Pricing';
-        setPillText('Pending Sub Pricing');
+        _optimistic = 'With Sub for Pricing';
+        setPillText('With Sub for Pricing');
         render();
         managePoll();
         refreshLocks();
@@ -2025,9 +2029,9 @@
         // goes away and the terminal node names the path.
         stages = [];
         for (var k = 0; k < STAGES.length; k++) {
-          if (STAGES[k].key === 'issued') continue;
-          stages.push(STAGES[k].key === 'accepted'
-            ? { key: 'accepted', label: 'Accepted · not billable' } : STAGES[k]);
+          if (STAGES[k].key === 'sent') continue;
+          stages.push(STAGES[k].key === 'approved'
+            ? { key: 'approved', label: 'Approved · not billable', title: STAGES[k].title } : STAGES[k]);
         }
         if (cur >= 4) cur -= 1;
       }
@@ -2035,7 +2039,8 @@
       for (var i = 0; i < stages.length; i++) {
         var cls = i < cur ? ' scw-co-step--done'
                 : i === cur ? ' scw-co-step--done scw-co-step--current' : '';
-        out += '<div class="scw-co-step' + cls + '">' +
+        out += '<div class="scw-co-step' + cls + '"' +
+          (stages[i].title ? ' title="' + esc(stages[i].title) + '"' : '') + '>' +
           '<div class="scw-co-step-dot"></div>' +
           '<div class="scw-co-step-lbl">' + esc(stages[i].label) + '</div>' +
         '</div>';
@@ -2123,7 +2128,7 @@
         // Accepted + FLAG_not billable: ops-authorized, no client chain.
         // Terminal (Proposal + Acceptance records exist, scope applied) —
         // no undo; further changes are a new CO, same as a signed one.
-        return acceptedCard('nb', 'Accepted · not billable' +
+        return acceptedCard('nb', 'Approved · not billable' +
             (nb.equipmentOrder === true ? ' · equipment ordered'
               : nb.equipmentOrder === false ? ' · no equipment order' : ''), nb,
           ['No client document', 'No invoice', 'Sub notified', 'Install scope applied']
@@ -2133,10 +2138,10 @@
       if (cur === 3) {
         var rcp = readIssuedRecipient();
         var copy = (rcp && rcp.name)
-          ? 'CO agreement issued to <b>' + esc(rcp.name) + '</b>' +
+          ? 'Sent to Client: agreement sent to <b>' + esc(rcp.name) + '</b>' +
             (rcp.email ? ' (' + esc(rcp.email) + ')' : '') +
             ' — have them check their email for the e-signature request.'
-          : 'Issued — sent for client signature. Have the recipient check ' +
+          : 'Sent to Client — out for signature. Have the recipient check ' +
             'their email for the e-signature request.';
         // Reopen = the ops escape hatch after issue: unlocks editing so the
         // CO can be revised and re-issued (a re-issue mints a NEW published
@@ -2149,25 +2154,25 @@
       if (cur === 4) {
         var nsig = noSignature();
         if (nsig) {
-          return acceptedCard('nosig', 'Accepted · approved without client signature', nsig,
+          return acceptedCard('nosig', 'Approved · without client signature', nsig,
             ['No e-signature on file', 'Client invoiced', 'Sub notified', 'Install scope applied']);
         }
-        return acceptedCard('signed', 'Accepted · signed by the client', null,
+        return acceptedCard('signed', 'Approved · signed by the client', null,
           ['Agreement signed', 'Client invoiced', 'Install scope applied']);
       }
-      if (/declined|void/.test(s)) {
+      if (SCW.coStatus.isClosed(s)) {
         return closedCardHtml(status, closeInfo(), false) +
           '<button type="button" class="scw-co-stage-btn scw-co-stage-btn--secondary" ' +
           'data-scw-co-act="reopen">Reopen for Changes</button>';
       }
-      return '<span class="scw-co-stage-note">Status: ' + esc(status || 'unknown') + '</span>';
+      return '<span class="scw-co-stage-note">Status: ' + esc(SCW.coStatus.label(status) || 'unknown') + '</span>';
     }
 
     // Sub-facing copy: same stepper, no verbs — the sub's only actions are
     // editing the worksheet while their window is open (co-sub-lock handles
     // the lock/unlock) and, later, the hand-back submit verb.
     var NOT_APPROVED_HTML = '<span class="scw-co-go scw-co-go--no" title="Nothing on this change ' +
-      'order is approved until SCW marks it Accepted.">Not approved — don’t start this work</span>';
+      'order is approved until its status is Approved.">Not approved — don’t start this work</span>';
     function subActionsHtml(status, cur, nb) {
       var s = String(status || '').toLowerCase();
       if (nb && cur === 4) {
@@ -2187,11 +2192,11 @@
           '<span class="scw-co-stage-note">Submitting closes your pricing window and sends it to SCW for review.</span>';
       }
       if (cur === 2) return NOT_APPROVED_HTML + '<span class="scw-co-stage-note">Pricing submitted — SCW is reviewing.</span>';
-      if (cur === 3) return NOT_APPROVED_HTML + '<span class="scw-co-stage-note">Issued — awaiting client signature.</span>';
+      if (cur === 3) return NOT_APPROVED_HTML + '<span class="scw-co-stage-note">Sent to Client — waiting on the client\u2019s signature.</span>';
       if (cur === 4) return '<span class="scw-co-go scw-co-go--yes">Approved — go ahead</span>' +
         '<span class="scw-co-stage-note">Signed by the client; SCW is applying the changes.</span>';
-      if (/declined|void/.test(s)) return closedCardHtml(status, closeInfo(), true);
-      return '<span class="scw-co-stage-note">Status: ' + esc(status || 'unknown') + '</span>';
+      if (SCW.coStatus.isClosed(s)) return closedCardHtml(status, closeInfo(), true);
+      return '<span class="scw-co-stage-note">Status: ' + esc(SCW.coStatus.label(status) || 'unknown') + '</span>';
     }
 
     function render() {
@@ -2239,8 +2244,9 @@
       var status = getStatus();
       var cur = stageIndex(status);
       var nb = notBillable();
-      var offPath = cur === -1 && /declined|void/i.test(status || '');
+      var offPath = cur === -1 && SCW.coStatus.isClosed(status);
       el.className = offPath ? 'scw-co-stage--offpath' : '';
+      var legendWasOpen = !!el.querySelector('.scw-co-legend[open]');
       el.innerHTML = '<div class="scw-co-stage-main">' + stepsHtml(cur, nb) +
         '<div class="scw-co-stage-actions">' +
         (IS_OPS && !nb && canClose(cur)
@@ -2249,7 +2255,11 @@
             'reject or record the client\u2019s decline">Close change order\u2026</button>'
           : '') +
         (IS_OPS ? opsActionsHtml(status, cur, nb) : subActionsHtml(status, cur, nb)) +
-        '</div></div>';
+        '</div>' + SCW.coStatus.legendHtml(status, !IS_OPS, (closeInfo() || {}).label) + '</div>';
+      if (legendWasOpen) {
+        var lg = el.querySelector('.scw-co-legend');
+        if (lg) lg.open = true;
+      }
       renderHeaderTag(form, nb);
       // The value strip shows client money — it has to know when the CO
       // is not billable, and it renders on its own timers.

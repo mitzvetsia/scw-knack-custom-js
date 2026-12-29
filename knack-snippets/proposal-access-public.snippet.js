@@ -154,7 +154,9 @@
   function coBannerState(attrs) {
     var s = readConnectedFieldValue(attrs || {}, CO_STATUS_FIELD).toLowerCase();
     if (!s) return 'issued';
-    return /issued|accepted|applied|declined/.test(s) ? 'issued' : 'preview';
+    // Old and new CO status names (renamed 2026-12-29: Issued -> Sent to Client,
+    // Accepted -> Approved, Declined -> Declined by Client).
+    return /issued|sent to client|accepted|approved|applied|declined/.test(s) ? 'issued' : 'preview';
   }
   // Notify webhook for the preview CTA — read from the CDN bundle's
   // config (the bundle loads app-wide, this page included). Blank or

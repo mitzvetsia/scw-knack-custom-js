@@ -442,7 +442,8 @@
         st = plain(SCW.coStage.getStatus());
       }
     } catch (e) { st = ''; }
-    return /^(draft|ops review)\b/i.test(st);
+    var k = SCW.coStatus.key(st);
+    return k === 'draft' || k === 'review';
   }
   function healReAdded(coViewKey) {
     if (!(window.SCW && typeof SCW.knackAjax === 'function' &&

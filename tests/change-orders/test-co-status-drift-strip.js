@@ -18,6 +18,7 @@ window.Knack = { views: {}, router: { current_scene_key: 'scene_1374' } }; globa
 window.SCW = { CONFIG: {}, debug() {}, onViewRender() {}, onSceneRender() {},
   worksheetV2: { data: { readRecords() { return []; } } } };
 global.SCW = window.SCW;
+require('../_co-status.js')(window);
 window.alert = m => {};
 new Function('window', 'document', '$', 'Knack', 'SCW',
   fs.readFileSync(path.join(__dirname, '../../src/features/co-stage-strip.js'), 'utf8'))(window, document, jq, window.Knack, window.SCW);
@@ -57,12 +58,12 @@ check('the strip carries the amber notice instead of the Issued copy and its Reo
    !!strip().querySelector('[data-scw-co-act="reopen"]'), !!strip().querySelector('[data-scw-co-act="preview-issue"]')],
   [true, 'Signed by the client — status not updated', false, false]);
 check('the notice names the stored status, the scenario and the fix',
-  [/reads <b>Issued<\/b>/.test(strip().querySelector('.scw-co-stage-drift-body').innerHTML),
-   /13\.06b/.test(strip().textContent), /set the CO status to Accepted/.test(strip().textContent)], [true, true, true]);
+  [/reads <b>Sent to Client<\/b>/.test(strip().querySelector('.scw-co-stage-drift-body').innerHTML),
+   /13\.06b/.test(strip().textContent), /set the CO status to Approved/.test(strip().textContent)], [true, true, true]);
 check('the header pill gets the amber tag', [tag() && tag().textContent, tag() && tag().className],
   ['Signed · status not updated', 'scw-co-hdr-nb scw-co-hdr-nb--nosig']);
 check('the stepper still stands on Issued (the stored status is what it shows)',
-  [...strip().querySelectorAll('.scw-co-step--current .scw-co-step-lbl')].map(n => n.textContent), ['Issued']);
+  [...strip().querySelectorAll('.scw-co-step--current .scw-co-step-lbl')].map(n => n.textContent), ['Sent to Client']);
 
 // 2. Status caught up → no drift; the normal accepted card; tag gone.
 setup('Accepted', signedAcc);

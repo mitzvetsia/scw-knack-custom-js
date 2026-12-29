@@ -42,7 +42,7 @@
     V2_CO_VIEW:   'view_4112',   // the v2 CO worksheet panel → read-only
     V2_HIDE:      ['view_4118', 'view_4116'],   // adopt + remove panels → hidden
     STRIPS_WRAP:  'scw-co-strips-view_4112',    // co-scene-header strips block
-    OPEN_RE:      /sub pricing/i   // matches "Pending Sub Pricing"
+    OPEN_RE:      /sub pricing|sub for pricing/i   // "With Sub for Pricing" (old: "Pending Sub Pricing")
   };
 
   var STYLE_ID  = 'scw-co-sub-lock-css';

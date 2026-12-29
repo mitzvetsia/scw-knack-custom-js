@@ -50,7 +50,7 @@
     V2_CO_VIEW:   'view_4079',   // the v2 CO worksheet panel → read-only
     V2_HIDE:      ['view_4088', 'view_4086'],   // adopt + remove panels → hidden
     STRIPS_WRAP:  'scw-co-strips-view_4079',    // co-scene-header strips block
-    LOCKED_RE:    /pending sub pricing/i,  // locked WHILE the sub prices
+    LOCKED_RE:    /pending sub pricing|with sub for pricing/i,  // locked WHILE the sub prices
     // Post-issue lock: once the CO is Issued (out for signature) or Accepted
     // (e-signed, approved without signature, or authorized not billable —
     // the Acceptance flags say which), drafting is over — the document the client sees/signed must not drift. Same lock
@@ -59,7 +59,8 @@
     // Declined / Void: CLOSED (2026-12-29, "Close change order…") — locked
     // too, so a closed CO is never edited and re-issued by accident; the
     // stage strip's Reopen for Changes is the way back.
-    FINAL_RE:     /^(issued|accepted|declined|void)\b/i
+    // Matches old and new stored names (SCW.coStatus, 2026-12-29 rename).
+    FINAL_RE:     /^(issued|sent to client|accepted|approved|declined|void|withdrawn|rejected)\b/i
   };
 
   var STYLE_ID  = 'scw-co-ops-lock-css';
@@ -164,14 +165,14 @@
     banner.classList.toggle('scw-co-ops-lock--final', mode === 'final');
     if (mode === 'final') {
       var st = String(status || '').toLowerCase();
-      if (/^(declined|void)/.test(st)) {
-        banner.innerHTML = '🔒 <span>This change order is <b>closed</b> (' + stripHtml(status) +
+      if (SCW.coStatus.isClosed(st)) {
+        banner.innerHTML = '🔒 <span>This change order is <b>closed</b> (' + SCW.coStatus.label(stripHtml(status)) +
           ') and will not go ahead. Use <b>Reopen for Changes</b> below to work on it again.</span>';
       } else {
-      var why = /^issued/.test(st)
+      var why = SCW.coStatus.key(st) === 'sent'
         ? 'it is out with the client for signature'
-        : 'it has been accepted and applied to the install scope';
-      banner.innerHTML = '🔒 <span>This change order is <b>' + stripHtml(status) +
+        : 'it has been approved and applied to the install scope';
+      banner.innerHTML = '🔒 <span>This change order is <b>' + SCW.coStatus.label(stripHtml(status)) +
         '</b> — ' + why + ', so editing is closed. Further changes need a ' +
         '<b>new change order</b>.</span>';
       }

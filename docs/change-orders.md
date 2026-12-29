@@ -247,17 +247,29 @@ install line items.
   base-scope SOWs costs nothing.
 - **`Sub Proposed` was dropped from the enum**: a sub-originated CO in
   drafting is just `Draft` + `Origin = Subcontractor` — status = stage,
-  Origin = who started it. 8 options, each with exactly ONE writer:
+  Origin = who started it.
+- **Renamed 2026-12-29** ("we just need very clear definitions of what these
+  statuses mean throughout"). The names, definitions and the Sub's wording live
+  in ONE place, `src/features/co-status.js` (`SCW.coStatus`); every CO surface
+  reads through it, and it still reads the old stored names. **Rule for the
+  Sub: only Approved means the work may be done.**
 
-| Status | One writer | Means |
-|---|---|---|
-| Draft | record creation (either origin) | originator editing |
-| Pending Sub Pricing | ops "Send to Sub" | sub's window — subBid fields only |
-| Ops Review | the sub's submit (either path) | ops vets the priced CO; sub locked; exit = Issue or send back |
-| Issued | the Issue action | snapshot + acceptance created, e-sign sent |
-| Accepted | signed webhook (00.00), or 13.03's two no-signature routes | terminal — applied; the Acceptance flags say signed / approved-without-signature / not-billable |
-| Declined | esignatures decline webhook | revise working lines → re-issue |
-| Void | ops manual action | cancelled |
+| Status (old stored name) | Means | Who has it | Writer |
+|---|---|---|---|
+| Draft | SCW is writing it. Nobody outside SCW has seen it. | SCW | record creation (form rule, view_4082) |
+| With Sub for Pricing (Pending Sub Pricing) | Sent to the Sub; waiting on the Sub's prices. | Sub | 13.04 [4] "Send to Sub"; sub-created COs (form rule, view_4111) |
+| SCW Review (Ops Review) | Priced (or pricing skipped); SCW checks it and prepares the client agreement. | SCW | 13.04 [22]/[30] (sub submits); the page (Skip, Recall, Reopen) |
+| Sent to Client (Issued) | The agreement is out for the client's signature. | Client | 13.03 [182] Issue |
+| Approved (Accepted) | The client signed, or SCW approved it without a signature. Install scope updated. Sub: go ahead. | — | 13.06b [331] (signed); 13.03 [240] not billable, [254] no signature |
+| Withdrawn (Void) | SCW pulled it: not needed any more, or replaced. Never done. | — | 13.07 (Close change order…) |
+| Rejected by SCW (Void) | SCW won't do it as proposed. Never done. | — | 13.07 |
+| Declined by Client (Declined) | The client said no; the agreement is withdrawn. Never done. | — | 13.07 |
+
+Migration order (2026-12-29): the new options were added to `field_2953`
+BESIDE the old ones; the bundle reads both and writes the new names; then the
+loader is re-pinned, Make's writes are switched, the records are re-stamped,
+the view_4111 form rule and the public proposal snippet are updated, and only
+then are the old options removed.
 
 - **Flags vs enum**: milestone-event facts stay FLAGS (agreement signed /
   payment received — already on the Acceptance, already what automations

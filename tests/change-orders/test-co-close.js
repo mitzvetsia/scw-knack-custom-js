@@ -19,6 +19,7 @@ window.Knack = { views: {}, getUserAttributes: () => user }; global.Knack = wind
 window.SCW = { CONFIG: { MAKE_CO_CLOSE_WEBHOOK: 'https://hook.example/close', CO_CLOSE_PREVIEW_EMAILS: ['micah.shearer@getscw.com'] },
   debug() {}, onViewRender() {}, onSceneRender() {}, worksheetV2: { data: { readRecords() { return []; } } } };
 global.SCW = window.SCW;
+require('../_co-status.js')(window);
 window.alert = () => {};
 let posts = [], reply = { status: 200, body: '{"ok":true,"status":"Void"}' };
 window.fetch = global.fetch = function (url, opts) {
@@ -66,6 +67,13 @@ const ovl = () => document.getElementById('scw-co-skip-ovl');
   }
   check('Close on the four open stages only', offered,
     { Draft: true, 'Pending Sub Pricing': true, 'Ops Review': true, Issued: true, Accepted: false, Void: false, Declined: false });
+  const offeredNew = {};
+  for (const st of ['With Sub for Pricing', 'SCW Review', 'Sent to Client', 'Approved', 'Withdrawn', 'Rejected by SCW', 'Declined by Client']) {
+    setup(st); ops.refresh(); offeredNew[st] = !!closeBtn();
+  }
+  check('the new status names: Close on the open stages only', offeredNew,
+    { 'With Sub for Pricing': true, 'SCW Review': true, 'Sent to Client': true, Approved: false,
+      Withdrawn: false, 'Rejected by SCW': false, 'Declined by Client': false });
   setup('Ops Review'); ops.refresh();
   check('Close is first (destructive first) and the stage verbs follow',
     [...strip().querySelectorAll('.scw-co-stage-actions .scw-co-stage-btn')].map(b => b.getAttribute('data-scw-co-act')),
@@ -111,11 +119,11 @@ const ovl = () => document.getElementById('scw-co-skip-ovl');
     [posts.length, posts[0] && posts[0].url, p.stepId, p.changeOrderId, p.coNumber, p.closeAs, p.closeLabel, p.status,
      p.note, p.withdrawAgreement, p.sendToSub, p.previousStatus, p.closedBy.email],
     [1, 'https://hook.example/close', 'close-change-order', '69f0d4b567a35332e743cc27', '2160CO', 'rejected', 'Rejected by SCW',
-     'Void', 'Client said the splicing was not needed.', false, true, 'Ops Review', 'micah.shearer@getscw.com']);
+     'Rejected by SCW', 'Client said the splicing was not needed.', false, true, 'Ops Review', 'micah.shearer@getscw.com']);
   check('on { ok:true } the window closes and the strip shows the closed card + Reopen',
     [!!ovl(), ops.getStatus(), !!strip().querySelector('.scw-co-closed'),
      strip().querySelector('.scw-co-closed-title').textContent, !!strip().querySelector('[data-scw-co-act="reopen"]'), !!closeBtn()],
-    [false, 'Void', true, 'Closed · Rejected by SCW', true, false]);
+    [false, 'Rejected by SCW', true, 'Closed · Rejected by SCW', true, false]);
   check('the closer keeps a marker until the status view serves the fields',
     ops.getCloseInfo().label, 'Rejected by SCW');
 
@@ -130,7 +138,7 @@ const ovl = () => document.getElementById('scw-co-skip-ovl');
   ovl().querySelector('.scw-co-skip-note').value = 'Client declined.';
   ovl().querySelector('[data-close="go"]').click();
   await tick(); await tick(); await tick();
-  check('Issued payload: Declined, withdrawAgreement', [posts[0].body.status, posts[0].body.withdrawAgreement], ['Declined', true]);
+  check('Issued payload: Declined, withdrawAgreement', [posts[0].body.status, posts[0].body.withdrawAgreement], ['Declined by Client', true]);
 
   // 5. A Draft that the Sub never saw.
   setup('Draft'); ops.refresh(); posts = [];
@@ -146,7 +154,7 @@ const ovl = () => document.getElementById('scw-co-skip-ovl');
   reply = { status: 409, body: '{"ok":false,"error":"accepted","status":"Accepted"}' };
   ovl().querySelector('[data-close="go"]').click();
   await tick(); await tick(); await tick();
-  check('409 accepted → says it cannot be closed', /already Accepted/.test(ovl().querySelector('.scw-co-skip-err').textContent), true);
+  check('409 accepted → says it cannot be closed', /already Approved/.test(ovl().querySelector('.scw-co-skip-err').textContent), true);
   ovl().querySelector('[data-close="cancel"]').click();
   check('Keep it open closes the window', !!ovl(), false);
 

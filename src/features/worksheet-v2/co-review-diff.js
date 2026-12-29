@@ -112,7 +112,7 @@
     try {
       var s = (window.SCW && SCW.coStage && typeof SCW.coStage.getStatus === 'function')
         ? SCW.coStage.getStatus() : '';
-      return /ops review/i.test(String(s || ''));
+      return /ops review|scw review/i.test(String(s || ''));
     } catch (e) { return false; }
   }
   function getSnapshot() {

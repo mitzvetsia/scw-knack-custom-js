@@ -26,7 +26,7 @@
   // days and never see it. Ops needs none of this: co-stage-strip already
   // says where the CO stands there.
   var SUB_SCENE  = 'scene_1353';
-  var PENDING_RE = /sub pricing/i;      // "Pending Sub Pricing" — co-sub-lock's own rule
+  var PENDING_RE = /sub pricing|sub for pricing/i;   // "With Sub for Pricing" (old "Pending Sub Pricing") — co-sub-lock's own rule
   var ALERT_ID   = 'scw-co-alert';
 
   // CO (SOW-object) field keys — same on every CO grid. Every entry is
@@ -86,22 +86,23 @@
   // stale, it never claims the apply ran.
   var ACC_VIEWS = ['view_3914', 'view_4066'];   // ops / sub deploy acceptance grids
   var ACC_F = { proposal: 'field_2755', signed: 'field_2766', noSig: 'field_3309', notBill: 'field_3310' };
-  var SETTLED_RE = /^(accepted|declined|void)/i;   // statuses the check leaves alone
+  function isSettled(st) { return SCW.coStatus.isSettled(st); }   // statuses the check leaves alone
 
   // Status pill palette — one entry per CO Status option (docs/change-orders).
   // Unknown/blank statuses fall back to the Draft slate.
+  // Keyed by SCW.coStatus key (old and new stored names both resolve).
   var STATUS_COLORS = {
-    'draft':               { bg: '#f1f5f9', bd: '#e2e8f0', fg: '#475569' },
-    'pending sub pricing': { bg: '#fffbeb', bd: '#fde68a', fg: '#b45309' },
-    'ops review':          { bg: '#eef2ff', bd: '#c7d2fe', fg: '#4338ca' },
-    'issued':              { bg: '#f0f9ff', bd: '#bae6fd', fg: '#0369a1' },
-    'accepted':            { bg: '#f0fdf4', bd: '#bbf7d0', fg: '#166534' },
-    'declined':            { bg: '#fff1f2', bd: '#fecdd3', fg: '#be123c' },
-    'void':                { bg: '#f3f4f6', bd: '#e5e7eb', fg: '#6b7280' }
+    'draft':     { bg: '#f1f5f9', bd: '#e2e8f0', fg: '#475569' },
+    'pricing':   { bg: '#fffbeb', bd: '#fde68a', fg: '#b45309' },
+    'review':    { bg: '#eef2ff', bd: '#c7d2fe', fg: '#4338ca' },
+    'sent':      { bg: '#f0f9ff', bd: '#bae6fd', fg: '#0369a1' },
+    'approved':  { bg: '#f0fdf4', bd: '#bbf7d0', fg: '#166534' },
+    'declined':  { bg: '#fff1f2', bd: '#fecdd3', fg: '#be123c' },
+    'rejected':  { bg: '#fff1f2', bd: '#fecdd3', fg: '#be123c' },
+    'withdrawn': { bg: '#f3f4f6', bd: '#e5e7eb', fg: '#6b7280' }
   };
   function statusColors(status) {
-    return STATUS_COLORS[String(status || '').trim().toLowerCase()] ||
-           STATUS_COLORS['draft'];
+    return STATUS_COLORS[SCW.coStatus.key(status)] || STATUS_COLORS['draft'];
   }
 
   function esc(s) {
@@ -180,7 +181,7 @@
   /** { signed, approved } when an acceptance says this CO was accepted
    *  while its status has not reached Accepted; null otherwise. */
   function acceptanceDrift(tr, status, number) {
-    if (SETTLED_RE.test(String(status || '').trim())) return null;
+    if (isSettled(status)) return null;
     var signed   = isYes(cellAny(tr, F.signed));
     var approved = isYes(cellAny(tr, F.noSig)) || isYes(cellAny(tr, F.notBill));
     if (!signed && !approved) {
@@ -372,7 +373,7 @@
     // Haverstraw: an unapproved CO read as permission to do the work).
     var onSub   = !!document.getElementById('kn-' + SUB_SCENE);
     var st      = String(status || '').trim().toLowerCase();
-    var go      = /^accepted/.test(st) ? 'yes' : /declined|void/.test(st) ? 'closed' : (st ? 'no' : '');
+    var go      = SCW.coStatus.isApproved(st) ? 'yes' : SCW.coStatus.isClosed(st) ? 'closed' : (st ? 'no' : '');
     // The acceptance says accepted, the status says otherwise (ACC_VIEWS).
     var drift   = acceptanceDrift(tr, status, number);
     // Net: the grand-total column when configured/present, else the sum of
@@ -432,7 +433,8 @@
       '<div class="scw-co-card__meta">' +
         (status
           ? '<span class="scw-co-card__pill" style="background:' + col.bg +
-            ';border-color:' + col.bd + ';color:' + col.fg + ';">' + esc(status) + '</span>'
+            ';border-color:' + col.bd + ';color:' + col.fg + ';" title="' +
+            esc(SCW.coStatus.title(status, closeReason)) + '">' + esc(SCW.coStatus.label(status, closeReason)) + '</span>'
           : '') +
         (drift
           ? '<span class="scw-co-card__basis-tag scw-co-card__basis-tag--drift" title="' +

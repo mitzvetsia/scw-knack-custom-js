@@ -56,6 +56,7 @@ window.SCW = {
   worksheetV2: { data: { readRecords(vk) { return vk === 'view_4079' ? coLines : []; } } }
 };
 global.SCW = window.SCW;
+require('../_co-status.js')(window);
 const load = f => new Function('window', 'document', '$', 'Knack', 'SCW',
   fs.readFileSync(path.join(__dirname, '../../src/features/' + f), 'utf8'))(window, document, jq, window.Knack, window.SCW);
 load('co-equipment-order.js');

@@ -1926,7 +1926,7 @@
         payload.signed      = false;   // 13.06b: don't stamp the Acceptance as e-signed
         payload.billable    = true;    // this step is ALWAYS billable — not-billable
         payload.notBillable = false;   // has its own button on the CO page
-        payload.status      = 'Accepted';
+        payload.status      = 'Approved';   // SCW.coStatus name (was 'Accepted')
       }
 
       payload.publishAsTbd = (tbdMode === true)

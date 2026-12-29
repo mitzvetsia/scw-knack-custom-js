@@ -13,7 +13,7 @@
  *
  * Fields (Update SOW_sow header form — identical on both views):
  *   field_2123 — CO / SOW number (equation, read-only)
- *   field_2953 — CO status (read-only)   Draft/…/Void
+ *   field_2953 — CO status (read-only)   names + definitions: SCW.coStatus
  *   field_2126 — friendly name (input)
  *   field_2198 — INTERNAL notes (textarea) — never reaches the client
  *   field_2128 — CLIENT notes (rich text) — printed under "Proposed
@@ -59,12 +59,14 @@
   }
 
   // Status → pill tone. Unknown statuses fall back to amber (in-flight).
+  // Keyed by SCW.coStatus key (old and new stored names both resolve).
   var STATUS_TONES = {
-    'draft':    { fg: '#475569', bg: '#f1f5f9', bd: '#cbd5e1' },
-    'issued':   { fg: '#0369a1', bg: '#e0f2fe', bd: '#bae6fd' },
-    'accepted': { fg: '#15803d', bg: '#f0fdf4', bd: '#bbf7d0' },
-    'declined': { fg: '#b91c1c', bg: '#fef2f2', bd: '#fecaca' },
-    'void':     { fg: '#b91c1c', bg: '#fef2f2', bd: '#fecaca' }
+    'draft':     { fg: '#475569', bg: '#f1f5f9', bd: '#cbd5e1' },
+    'sent':      { fg: '#0369a1', bg: '#e0f2fe', bd: '#bae6fd' },
+    'approved':  { fg: '#15803d', bg: '#f0fdf4', bd: '#bbf7d0' },
+    'declined':  { fg: '#b91c1c', bg: '#fef2f2', bd: '#fecaca' },
+    'rejected':  { fg: '#b91c1c', bg: '#fef2f2', bd: '#fecaca' },
+    'withdrawn': { fg: '#475569', bg: '#f3f4f6', bd: '#d1d5db' }
   };
   var TONE_DEFAULT = { fg: '#b45309', bg: '#fffbeb', bd: '#fde68a' };
 
@@ -211,7 +213,10 @@
 
     var num    = readOnlyValue(viewEl, 'field_2123');
     var status = readOnlyValue(viewEl, 'field_2953');
-    var tone   = STATUS_TONES[status.toLowerCase()] || TONE_DEFAULT;
+    var stKey  = SCW.coStatus.key(status);
+    var tone   = STATUS_TONES[stKey] || TONE_DEFAULT;
+    var stDef  = SCW.coStatus.title(status);
+    status     = SCW.coStatus.label(status);
 
     // Breadcrumb: back-link to the parent Manage Deployment page + "you are
     // here". Lives INSIDE the card, above the header strip.
@@ -242,7 +247,8 @@
         '<span class="scw-co-hdr-num">' + esc(num || '—') + '</span>' +
       '</div>' +
       '<span class="scw-co-hdr-pill" style="color:' + tone.fg +
-        ';background:' + tone.bg + ';border:1px solid ' + tone.bd + ';">' +
+        ';background:' + tone.bg + ';border:1px solid ' + tone.bd + ';"' +
+        (stDef ? ' title="' + esc(stDef) + '"' : '') + '>' +
         esc(status || 'Unknown') + '</span>' +
       (cu ? '<a class="scw-co-hdr-clickup" href="' + esc(cu) +
         '" target="_blank" rel="noopener">ClickUp Task &#8599;</a>' : '');

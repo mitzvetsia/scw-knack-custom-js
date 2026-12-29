@@ -800,9 +800,13 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   `change order`), NOT a new object. CO line items are ordinary SOW Line Item
   records (connected via `field_2154`). All SOW-consuming surfaces need a
   "Type **is not** change order" filter (blank fails safe).
-- **CO Status is a NEW separate field** (`field_2953`, 7 options as of 2026-10-01:
-  Draft, Pending Sub Pricing, Ops Review, Issued, Accepted, Declined, Void — the
-  STAGE only; there is NO `Applied` — accepted IS applied). **Billability /
+- **CO Status is a NEW separate field** (`field_2953`; RENAMED 2026-12-29 to 8 options with one
+  definition each — Draft, With Sub for Pricing, SCW Review, Sent to Client, Approved, Withdrawn,
+  Rejected by SCW, Declined by Client; old names Pending Sub Pricing / Ops Review / Issued /
+  Accepted / Declined / Void are still READ. Names, definitions and the Sub's wording live ONLY in
+  `src/features/co-status.js` (`SCW.coStatus.key/label/def/title/legendHtml`): never compare the
+  status text by hand, always go through it. Only Approved = the Sub may do the work. The
+  STAGE only; there is NO `Applied` — approved IS applied). **Billability /
   signature / the ops reason live on the ACCEPTANCE as flags** (`field_2766`
   signed, `field_3309` approved without signature, `field_3310` not billable +
   a reason field), never on the SOW. Do NOT add options to the existing SOW
@@ -1187,8 +1191,8 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   signed (`canClose`). The window: Withdrawn | Rejected by SCW | Declined by client (Issued defaults to Declined
   and warns the agreement is withdrawn), a required note, "What happens", `Keep it open | Close change order`. ONE
   POST to `MAKE_CO_CLOSE_WEBHOOK` → **Make 13.07** (scenario 5137157): refuses an Accepted CO (409), writes
-  `field_2953` (Withdrawn / Rejected = **Void**, Declined by client = **Declined**: the status options are
-  unchanged) + `field_3331` INPUT_co close reason ("<label>: <note>") / `field_3332` SYS_co closed by /
+  `field_2953` = the page's status (Withdrawn / Rejected by SCW / Declined by Client since the same-day rename;
+  Void / Declined in the first build) + `field_3331` INPUT_co close reason ("<label>: <note>") / `field_3332` SYS_co closed by /
   `field_3333` DATE_co closed (created 2026-12-29), answers `{ ok:true }`, withdraws every unsigned eSignatures
   agreement on the CO's proposals (HTTP + the "Esignatures API key" keychain, verified against a fake id; a failed
   withdraw posts a Slack warning), comments on the SVS task ("CLOSED … do not do this work", only when

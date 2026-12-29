@@ -31,6 +31,7 @@ window.SCW = { CONFIG: {}, debug() {}, onViewRender() {}, onSceneRender() {},
     setTimeout(() => { if (a === 'fail' || a === undefined) o.error({ status: 403 }); else o.success({ records: a ? [{ id: 'r' }] : [], total_records: a }); }, 0);
   } };
 global.SCW = window.SCW;
+require('../_co-status.js')(window);
 const alerts = []; window.alert = global.alert = m => { alerts.push(m); };
 const quiet = console.warn; console.warn = () => {}; console.info = () => {};
 for (const f of ['co-deployment-guard.js', 'co-stage-strip.js']) {
