@@ -973,9 +973,9 @@
       if (SCW.coStatus.isClosed(getStatus())) {
         confirmThen('Reopen this closed change order?',
           'It returns to SCW Review so you can edit the lines, send it back to ' +
-          'the Sub or re-issue it. The Sub is not told automatically: they were ' +
-          'told it was closed, so tell them on their task if they should price ' +
-          'or do it after all.',
+          'the Sub or re-issue it. The project manager is told on the SCW task ' +
+          'and in the Slack thread; if the Sub was told it was closed, their task ' +
+          'gets a note that it is back under review and still not approved.',
           'Reopen for Changes', doReopen);
         return;
       }
@@ -988,10 +988,14 @@
         'Reopen for Changes', doReopen);
     }
     function doReopen() {
+      var prevStatus = getStatus();
+      var wasClosed = SCW.coStatus.isClosed(prevStatus);
+      var prevInfo = wasClosed ? closeInfo() : null;
       setBusy(true);
       putStatus('SCW Review', function (ok) {
         setBusy(false);
         if (!ok) return;
+        if (wasClosed) sendReopenNotice(prevStatus, prevInfo);
         try { localStorage.removeItem(CLOSE.lsPrefix + getCoSowId()); } catch (eLs) { /* optional */ }
         _optimistic = 'SCW Review';
         setPillText('SCW Review');
@@ -999,6 +1003,40 @@
         managePoll();
         refreshLocks();
       });
+    }
+
+    // A reopened CLOSED change order tells people (Make 13.07, stepId
+    // 'reopen-change-order'): the PM on the SCW task + the Slack thread, and
+    // the Sub on their task only when 13.07 finds its own "CLOSED: change
+    // order SW…" comment there. Sent after the status PUT lands; Make checks
+    // the record reads SCW Review before it says anything. Fire-and-forget:
+    // the reopen itself has already happened.
+    function sendReopenNotice(prevStatus, info) {
+      var url = closeHook();
+      if (!url) return;
+      var who = getTriggeredBy();
+      var payload = {
+        stepId: 'reopen-change-order',
+        changeOrderId: getCoSowId(),
+        coNumber: readHeaderValue('field_2123'),
+        coName: readHeaderValue('field_2126'),
+        previousStatus: prevStatus || '',
+        closeLabel: (info && info.label) || '',
+        reopenedBy: { name: who.name || '', email: who.email || '' },
+        source: 'co-stage-strip',
+        sentAt: new Date().toISOString()
+      };
+      try {
+        fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        }).catch(function (e) {
+          console.warn('[scw-co-stage] reopen notice not sent', e);
+        });
+      } catch (e) {
+        console.warn('[scw-co-stage] reopen notice not sent', e);
+      }
     }
 
     // ── ops: "Close change order…" (any stage before Accepted) ────────────
@@ -1105,7 +1143,10 @@
         '<li>The change order is marked <b data-close-status>' +
           esc(issued ? 'Declined by Client' : 'Withdrawn') + '</b> with your reason. Nothing in the install scope changes.</li>' +
         (issued ? '<li>The e-signature request is withdrawn' +
-          (rcp && rcp.name ? ' from ' + esc(rcp.name) : '') + ', so it can no longer be signed.</li>' : '') +
+          (rcp && rcp.name ? ' from ' + esc(rcp.name) : '') + ', so it can no longer be signed.</li>' +
+          '<li>Withdrawn or Rejected by SCW: the client is emailed that they do not need to sign it ' +
+          '(from installservices@getscw.com, your project manager copied; your note is not included). ' +
+          'Declined by Client: no email.</li>' : '') +
         (subSaw ? '<li>The Sub is told on their task: <b>CLOSED, do not do this work</b>, with your note.</li>'
                 : '<li>The Sub never saw this change order, so they are not told.</li>') +
         '<li>The project manager is tagged in the project\u2019s Slack thread.</li>' +

@@ -176,6 +176,37 @@ const ovl = () => document.getElementById('scw-co-skip-ovl');
   check('sub strip on Accepted: Approved — go ahead',
     /Approved — go ahead/.test(document.getElementById('scw-co-stage').textContent), true);
 
+  // 7. Issued close window names the client email; reopening a closed CO sends the reopen notice.
+  setup('Issued'); ops.refresh();
+  closeBtn().click();
+  check('Issued window: the client is emailed on Withdrawn / Rejected (not Declined)',
+    /client is emailed that they do not need to sign it/.test(ovl().textContent) && /Declined by Client: no email/.test(ovl().textContent), true);
+  ovl().querySelector('[data-close="cancel"]').click();
+  setup('Draft'); ops.refresh();
+  check('a Draft window does not mention a client email', (closeBtn().click(), /client is emailed/.test(ovl().textContent)), false);
+  ovl().querySelector('[data-close="cancel"]').click();
+
+  const puts = [];
+  window.SCW.knackRecordUrl = (v, id) => 'https://api.example/' + v + '/' + id;
+  window.SCW.knackAjax = o => { puts.push({ url: o.url, body: JSON.parse(o.data) }); return Promise.resolve({}); };
+  window.confirm = () => true;
+  localStorage.clear();
+  setup('Withdrawn', { field_3331: 'Withdrawn: Not needed per client.', field_3332: 'Jon Carter <jon.carter@getscw.com>' });
+  ops.refresh(); posts = [];
+  strip().querySelector('[data-scw-co-act="reopen"]').click();
+  await tick(); await tick(); await tick();
+  const rp = posts[0] && posts[0].body;
+  check('reopen: status PUT SCW Review, then ONE reopen notice to the close hook',
+    [puts.length && puts[0].body.field_2953, posts.length, posts[0] && posts[0].url, rp && rp.stepId, rp && rp.changeOrderId,
+     rp && rp.coNumber, rp && rp.coName, rp && rp.previousStatus, rp && rp.closeLabel, rp && rp.reopenedBy.email],
+    ['SCW Review', 1, 'https://hook.example/close', 'reopen-change-order', '69f0d4b567a35332e743cc27',
+     '2160CO', 'Inline Fusion Splicing', 'Withdrawn', 'Withdrawn', 'micah.shearer@getscw.com']);
+  puts.length = 0; posts = [];
+  setup('Sent to Client'); ops.refresh();
+  const rb = strip().querySelector('[data-scw-co-act="reopen"]');
+  if (rb) { rb.click(); await tick(); await tick(); await tick(); }
+  check('reopening a Sent to Client CO (not closed) sends no notice', [!!rb, posts.length], [true, 0]);
+
   console.log(fails ? 'RESULT: ' + fails + ' FAILED' : 'RESULT: all passed');
   process.exit(fails ? 1 : 0);
 })();

@@ -271,6 +271,17 @@ loader is re-pinned, Make's writes are switched, the records are re-stamped,
 the view_4111 form rule and the public proposal snippet are updated, and only
 then are the old options removed.
 
+Who is told (13.07, 2026-12-29). **Close**: the page (closed card); the PM on
+the SCW ClickUp task and in the project's Slack thread; the Sub on their task
+only if they had seen the CO; when an unsigned agreement was out, it is
+withdrawn and, for Withdrawn / Rejected by SCW, the signer is emailed from
+installservices@getscw.com ("no signature needed", the PM copied, the closer's
+note never included; Declined by Client sends nothing). **Reopen for Changes on
+a closed CO**: the page posts `stepId: 'reopen-change-order'` after its status
+write; 13.07 tells the PM (task + Slack) and, when it finds its own CLOSED
+comment on the Sub's task, tells the Sub it is back under review and still not
+approved. **A closed CO signed anyway**: the 13.06b guard stops it silently.
+
 - **Flags vs enum**: milestone-event facts stay FLAGS (agreement signed /
   payment received — already on the Acceptance, already what automations
   trigger on). The enum exists because drafting stages are mutually exclusive
