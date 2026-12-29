@@ -1205,6 +1205,16 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   view_4109 / view_4122 (status views) and the CO grids for the reason to show to others; until then the closer's
   browser keeps a marker. **13.06b guard** (filter on [15]: CO status not Void / Declined) proposed, not applied.
   Test: `tests/change-orders/test-co-close.js`.
+- **Open change orders banner on the ops deploy page (2026-12-29, phase 2 of the limbo plan)** — `co-cards.js`
+  `renderLimbo`: on scene_1311 every CO that is neither Approved nor closed (old names read too) is listed above the stage
+  tiles, once each across view_4076 / view_4161, oldest first: status pill (definition on hover), whose move it is
+  (draft / SCW Review = SCW, With Sub for Pricing = the Sub, Sent to Client = the client; a signed one whose status never
+  moved reads "Signed · status not updated"), "open N days" (age off the Knack record id: the first 8 hex digits of an
+  ObjectId are its creation time; the grids do not serve `field_2120`), Open in a new tab. Slate while every one is
+  fresh, amber once one is past `LIMBO_DAYS` (7). Gone when nothing is open; never on the Sub dashboard (its pricing bar
+  stays). **13.06b guard (same day)**: [331] (CO → Approved) filters out a CO whose status is Withdrawn / Rejected /
+  Declined / Void, so a signature on a closed CO is recorded on the acceptance ([15]) but nothing is approved, invoiced
+  or installed. 13.07 switched ON the same day. Test: `tests/deploy-page/test-co-limbo-banner.js`.
 - **Not built yet**: CO add/adopt/remove flows (add CTA is suppressed via
   `noAddItem`), the remaining Builder fields (CO Status, CO Action, Target
   install item, Removed-by-CO, Proposal/Acceptance Type), all Make scenarios,

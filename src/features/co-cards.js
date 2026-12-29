@@ -28,6 +28,15 @@
   var SUB_SCENE  = 'scene_1353';
   var PENDING_RE = /sub pricing|sub for pricing/i;   // "With Sub for Pricing" (old "Pending Sub Pricing") — co-sub-lock's own rule
   var ALERT_ID   = 'scw-co-alert';
+  // "Open change orders" banner (ops deploy page, scene_1311 — 2026-12-29,
+  // Haverstraw: COs sat in Ops Review / Issued for months and nobody saw
+  // them, and an unapproved CO read as permission to do the work). Every CO
+  // that is not Approved and not closed is listed above the stage tiles with
+  // its status, whose move it is and how long it has been open; past
+  // LIMBO_DAYS the row (and the banner) turn amber.
+  var OPS_SCENE  = 'scene_1311';
+  var LIMBO_ID   = 'scw-co-limbo';
+  var LIMBO_DAYS = 7;
 
   // CO (SOW-object) field keys — same on every CO grid. Every entry is
   // fail-open: a card element renders only when the grid actually carries
@@ -242,6 +251,47 @@
       '  font: 700 12.5px/1 system-ui, sans-serif;',
       '}',
       '.scw-co-alert__btn:hover { background: #92400e; }',
+
+      /* Open change orders (ops). Calm slate while everything is fresh,
+         amber once one has sat past LIMBO_DAYS. */
+      '#' + LIMBO_ID + ' {',
+      '  margin: 10px 0 14px; padding: 13px 17px;',
+      '  background: #f8fafc; border: 1px solid #cbd5e1; border-left: 5px solid #64748b;',
+      '  border-radius: 12px; font: 13px/1.45 system-ui, -apple-system, sans-serif; color: #334155;',
+      '}',
+      '#' + LIMBO_ID + '.is-stale { background: #fffbeb; border-color: #fcd34d; border-left-color: #d97706; color: #7c2d12; }',
+      '.scw-co-limbo__head { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }',
+      '.scw-co-limbo__head svg { flex: none; color: #64748b; }',
+      '#' + LIMBO_ID + '.is-stale .scw-co-limbo__head svg { color: #b45309; }',
+      '.scw-co-limbo__title { font: 700 15.5px/1.25 system-ui, sans-serif; color: #0f172a; }',
+      '#' + LIMBO_ID + '.is-stale .scw-co-limbo__title { color: #92400e; }',
+      '.scw-co-limbo__stale { font: 700 12px/1.3 system-ui, sans-serif; color: #b45309; }',
+      '.scw-co-limbo__body { margin: 3px 0 0 27px; }',
+      '.scw-co-limbo__rows { margin: 10px 0 0 27px; display: flex; flex-direction: column; gap: 6px; }',
+      '.scw-co-limbo__row {',
+      '  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;',
+      '  background: #fff; border: 1px solid #e2e8f0; border-radius: 9px; padding: 8px 11px 8px 13px;',
+      '}',
+      '.scw-co-limbo__row.is-stale { border-color: #fcd34d; }',
+      '.scw-co-limbo__id { flex: 1 1 220px; min-width: 0; }',
+      '.scw-co-limbo__name { display: block; font-weight: 700; color: #0f172a; overflow-wrap: anywhere; }',
+      '.scw-co-limbo__num { display: block; color: #64748b; font: 500 11.5px/1.5 ui-monospace, Menlo, Consolas, monospace; }',
+      '.scw-co-limbo__pill {',
+      '  flex: none; display: inline-flex; align-items: center; padding: 2px 10px;',
+      '  border-radius: 999px; border: 1px solid; white-space: nowrap;',
+      '  font: 700 11px/1.6 system-ui, sans-serif;',
+      '}',
+      '.scw-co-limbo__court { flex: 0 1 auto; color: #475569; white-space: nowrap; }',
+      '.scw-co-limbo__court b { color: #0f172a; }',
+      '.scw-co-limbo__age { flex: none; color: #64748b; white-space: nowrap; font-variant-numeric: tabular-nums; }',
+      '.scw-co-limbo__row.is-stale .scw-co-limbo__age { color: #b45309; font-weight: 700; }',
+      '.scw-co-limbo__drift { color: #b45309; font-weight: 700; }',
+      '.scw-co-limbo__btn {',
+      '  flex: none; background: #0f4c75; color: #fff !important; border-radius: 7px;',
+      '  padding: 7px 14px; text-decoration: none !important; white-space: nowrap;',
+      '  font: 600 12px/1 system-ui, sans-serif;',
+      '}',
+      '.scw-co-limbo__btn:hover { background: #0d3f61; }',
 
       '.scw-co-cards { display: flex; flex-direction: column; gap: 8px; }',
       '.scw-co-card {',
@@ -620,11 +670,143 @@
     }
   }
 
+  /** Days since a Knack record was created, read off its id: a Knack id is
+   *  a Mongo ObjectId whose first 8 hex digits are the creation time in
+   *  seconds. null when the id is not one. (The CO grids do not serve
+   *  SYS_create date, field_2120.) */
+  function ageDays(id, now) {
+    var m = String(id || '').match(/^[0-9a-f]{24}$/i);
+    if (!m) return null;
+    var secs = parseInt(id.slice(0, 8), 16);
+    if (!isFinite(secs) || secs <= 0) return null;
+    return Math.max(0, Math.floor(((now || Date.now()) - secs * 1000) / 86400000));
+  }
+
+  var COURT = {
+    draft:   { who: 'SCW',    what: 'finish the draft and send it, or close it' },
+    pricing: { who: 'the Sub', what: 'their pricing' },
+    review:  { who: 'SCW',    what: 'review it and send it to the client, or close it' },
+    sent:    { who: 'the client', what: 'their signature' }
+  };
+
+  /** Every change order on the page that is neither Approved nor closed,
+   *  oldest first. One entry per record even when two grids list it
+   *  (scene_1311 carries the CO grid AND the All Associated SOWs grid). */
+  function openChangeOrders() {
+    var out = [], seen = {}, now = Date.now();
+    var grids = document.querySelectorAll('.kn-table.kn-view');
+    for (var g = 0; g < grids.length; g++) {
+      if (!isCoGrid(grids[g])) continue;
+      var rows = grids[g].querySelectorAll('tbody tr[id]');
+      for (var r = 0; r < rows.length; r++) {
+        var tr = rows[r];
+        if (seen[tr.id]) continue;
+        var status = cellText(tr, F.status);
+        var k = SCW.coStatus.key(status, cellText(tr, F.closeReason));
+        if (!COURT[k]) continue;                    // blank (base SOW), Approved or closed
+        seen[tr.id] = true;
+        var number = cellText(tr, F.number);
+        var link = tr.querySelector('td.kn-table-link a.kn-link-page');
+        out.push({ id: tr.id, key: k, status: status,
+                   name: cellText(tr, F.name), number: number,
+                   href: link ? link.getAttribute('href') : '',
+                   days: ageDays(tr.id, now),
+                   drift: acceptanceDrift(tr, status, number) });
+      }
+    }
+    out.sort(function (a, b) { return (b.days || 0) - (a.days || 0); });
+    return out;
+  }
+
+  var CLOCK_SVG =
+    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" ' +
+      'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>';
+
+  function renderLimbo() {
+    var bar = document.getElementById(LIMBO_ID);
+    function drop() { if (bar && bar.parentNode) bar.parentNode.removeChild(bar); }
+    var scene = document.getElementById('kn-' + OPS_SCENE);
+    if (!scene) { drop(); return; }
+    var list = openChangeOrders();
+    if (!list.length) { drop(); return; }
+
+    injectCss();
+    if (!bar) { bar = document.createElement('div'); bar.id = LIMBO_ID; }
+    var stale = list.filter(function (c) { return c.days != null && c.days > LIMBO_DAYS; }).length;
+    var sig = list.map(function (c) {
+      return [c.id, c.key, c.days, c.href, c.name, c.drift ? 1 : 0].join(':');
+    }).join('|');
+    if (bar.getAttribute('data-scw-sig') !== sig) {
+      bar.setAttribute('data-scw-sig', sig);
+      bar.className = stale ? 'is-stale' : '';
+      var rowsHtml = '';
+      for (var i = 0; i < list.length; i++) {
+        var c = list[i], court = COURT[c.key], col = statusColors(c.status);
+        var isStale = c.days != null && c.days > LIMBO_DAYS;
+        var main = c.name || c.number || 'Change order';
+        var sub  = (c.name && c.number) ? c.number : '';
+        var courtHtml = c.drift
+          ? '<span class="scw-co-limbo__drift" title="' + esc(driftTitle(c.drift)) + '">' +
+              (c.drift.signed ? 'Signed' : 'Approved') + ' \u00b7 status not updated</span>'
+          : 'Waiting on <b>' + esc(court.who) + '</b>: ' + esc(court.what);
+        rowsHtml +=
+          '<div class="scw-co-limbo__row' + (isStale ? ' is-stale' : '') + '" data-scw-co-limbo="' + esc(c.id) + '">' +
+            '<span class="scw-co-limbo__id">' +
+              '<span class="scw-co-limbo__name">' + esc(main) + '</span>' +
+              (sub ? '<span class="scw-co-limbo__num">' + esc(sub) + '</span>' : '') +
+            '</span>' +
+            '<span class="scw-co-limbo__pill" style="background:' + col.bg + ';border-color:' + col.bd +
+              ';color:' + col.fg + ';" title="' + esc(SCW.coStatus.title(c.status)) + '">' +
+              esc(SCW.coStatus.label(c.status)) + '</span>' +
+            '<span class="scw-co-limbo__court">' + courtHtml + '</span>' +
+            (c.days != null
+              ? '<span class="scw-co-limbo__age" title="Days since this change order was created">' +
+                  (c.days === 0 ? 'opened today' : 'open ' + c.days + (c.days === 1 ? ' day' : ' days')) + '</span>'
+              : '') +
+            (c.href
+              ? '<a class="scw-co-limbo__btn" target="_blank" rel="noopener" href="' + esc(c.href) + '">Open</a>'
+              : '') +
+          '</div>';
+      }
+      var n = list.length;
+      bar.innerHTML =
+        '<div class="scw-co-limbo__head">' + (stale ? WARN_SVG : CLOCK_SVG) +
+          '<span class="scw-co-limbo__title">' +
+            (n === 1 ? '1 open change order' : n + ' open change orders') + ' \u2014 not approved' +
+          '</span>' +
+          (stale
+            ? '<span class="scw-co-limbo__stale">' +
+                (stale === n ? (n === 1 ? 'open more than ' : 'all open more than ') : stale + ' open more than ') +
+                LIMBO_DAYS + ' days</span>'
+            : '') +
+        '</div>' +
+        '<div class="scw-co-limbo__body">' +
+          'Nobody may do this work until it reads Approved. Move each one on, or open it and close it.' +
+        '</div>' +
+        '<div class="scw-co-limbo__rows">' + rowsHtml + '</div>';
+    }
+    var nav = document.getElementById('scw-deploy-nav');
+    if (nav && nav.parentNode) {
+      if (bar.nextElementSibling !== nav) nav.parentNode.insertBefore(bar, nav);
+    } else if (bar.parentNode !== scene) {
+      scene.insertBefore(bar, scene.firstChild);
+    }
+  }
+
+  function renderBars() {
+    try { renderAlert(); } catch (e) { /* the bar is chrome — never block the cards */ }
+    try { renderLimbo(); } catch (e2) { /* chrome only */ }
+  }
+
   function scanAll() {
     var views = document.querySelectorAll('.kn-table.kn-view');
     for (var i = 0; i < views.length; i++) transform(views[i]);
-    try { renderAlert(); } catch (e) { /* the bar is chrome — never block the cards */ }
+    renderBars();
   }
+  SCW.coCards = SCW.coCards || {};
+  SCW.coCards._openChangeOrders = openChangeOrders;
+  SCW.coCards._ageDays = ageDays;
 
   $(document)
     .off('knack-view-render.any.scwCoCards')
@@ -634,7 +816,7 @@
       // can say — rebuild every CO list on the page.
       if (ACC_VIEWS.indexOf(view.key) !== -1) { scanAll(); return; }
       transform(document.getElementById(view.key));
-      try { renderAlert(); } catch (e) { /* chrome only */ }
+      renderBars();
     });
   $(document)
     .off('knack-scene-render.any.scwCoCards')
