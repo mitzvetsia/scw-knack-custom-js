@@ -56,8 +56,10 @@
     // the Acceptance flags say which), drafting is over — the document the client sees/signed must not drift. Same lock
     // mechanics, different banner; the stage strip's own action buttons
     // stay live (they're the only legitimate verbs in these states).
-    // Declined / Void stay editable — dead COs, nothing to protect.
-    FINAL_RE:     /^(issued|accepted)\b/i
+    // Declined / Void: CLOSED (2026-12-29, "Close change order…") — locked
+    // too, so a closed CO is never edited and re-issued by accident; the
+    // stage strip's Reopen for Changes is the way back.
+    FINAL_RE:     /^(issued|accepted|declined|void)\b/i
   };
 
   var STYLE_ID  = 'scw-co-ops-lock-css';
@@ -162,12 +164,17 @@
     banner.classList.toggle('scw-co-ops-lock--final', mode === 'final');
     if (mode === 'final') {
       var st = String(status || '').toLowerCase();
+      if (/^(declined|void)/.test(st)) {
+        banner.innerHTML = '🔒 <span>This change order is <b>closed</b> (' + stripHtml(status) +
+          ') and will not go ahead. Use <b>Reopen for Changes</b> below to work on it again.</span>';
+      } else {
       var why = /^issued/.test(st)
         ? 'it is out with the client for signature'
         : 'it has been accepted and applied to the install scope';
       banner.innerHTML = '🔒 <span>This change order is <b>' + stripHtml(status) +
         '</b> — ' + why + ', so editing is closed. Further changes need a ' +
         '<b>new change order</b>.</span>';
+      }
     } else {
       banner.innerHTML = '✉️ <span>With the <b>subcontractor for pricing</b> — ' +
         'editing is locked while they work. Use <b>Recall from Sub</b> below ' +

@@ -40,6 +40,7 @@
     exp:    'field_2135',   // INPUT_expiration date
     name:   'field_2126',   // INPUT: sow friendly name
     notes:  'field_2198',   // INTERNAL notes (the CO header card's "Internal notes")
+    closeReason: 'field_3331', // INPUT_co close reason "<Withdrawn|Rejected by SCW|Declined by client>: <note>" (13.07)
     contract: 'field_1843', // esignatures.com contract id (uuid)
     // ── Acceptance flags (2026-10-01) — live on the ACCEPTANCE object and
     // reach a CO grid as THROUGH-connection columns, whose <td> class is
@@ -306,6 +307,12 @@
       '.scw-co-card__basis-tag--nosig:before { background: #d97706; }',
       '.scw-co-card__basis-tag--drift { color: #b45309; font-weight: 700; }',
       '.scw-co-card__basis-tag--drift:before { background: #d97706; }',
+      '.scw-co-card__go { margin-top: 4px; font: 700 11px/1.35 system-ui, -apple-system, sans-serif;',
+      '  letter-spacing: .02em; }',
+      '.scw-co-card__go--no { color: #be123c; }',
+      '.scw-co-card__go--yes { color: #166534; }',
+      '.scw-co-card__go--closed { color: #6b7280; }',
+      '.scw-co-card__go-why { font-weight: 400; letter-spacing: 0; }',
       '.scw-co-card__reason {',
       '  margin-top: 2px; font: 400 12px/1.4 system-ui, sans-serif; color: #475569;',
       '  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;',
@@ -360,6 +367,12 @@
     var notBill = isYes(cellAny(tr, F.notBill));
     var noSig   = isYes(cellAny(tr, F.noSig)) || notBill;
     var reason  = cellAny(tr, F.reason);
+    var closeReason = cellText(tr, F.closeReason);
+    // Go / no-go, said in words on the Sub's dashboard (2026-12-29,
+    // Haverstraw: an unapproved CO read as permission to do the work).
+    var onSub   = !!document.getElementById('kn-' + SUB_SCENE);
+    var st      = String(status || '').trim().toLowerCase();
+    var go      = /^accepted/.test(st) ? 'yes' : /declined|void/.test(st) ? 'closed' : (st ? 'no' : '');
     // The acceptance says accepted, the status says otherwise (ACC_VIEWS).
     var drift   = acceptanceDrift(tr, status, number);
     // Net: the grand-total column when configured/present, else the sum of
@@ -395,6 +408,15 @@
         (sub ? '<div class="scw-co-card__num">' + esc(sub) + '</div>' : '') +
         (notes ? '<div class="scw-co-card__notes" title="Internal notes: ' + esc(notes) + '">' +
           '<span class="scw-co-card__notes-lbl">Internal</span>' + esc(notes) + '</div>' : '') +
+        (onSub && go === 'no'
+          ? '<div class="scw-co-card__go scw-co-card__go--no">Not approved \u2014 don\u2019t start this work</div>' : '') +
+        (onSub && go === 'yes'
+          ? '<div class="scw-co-card__go scw-co-card__go--yes">Approved \u2014 go ahead</div>' : '') +
+        (go === 'closed'
+          ? '<div class="scw-co-card__go scw-co-card__go--closed">' +
+              (onSub ? 'Closed \u2014 don\u2019t do this work' : 'Closed') +
+              (closeReason ? ' \u00b7 <span class="scw-co-card__go-why">' + esc(closeReason) + '</span>' : '') +
+            '</div>' : '') +
         (reason && (noSig || notBill)
           ? '<div class="scw-co-card__reason" title="' + esc(reason) + '">' +
               '<span class="scw-co-card__reason-lbl">Why</span>' + esc(reason) + '</div>'

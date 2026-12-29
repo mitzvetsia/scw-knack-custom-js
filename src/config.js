@@ -525,6 +525,25 @@ window.SCW.CONFIG = window.SCW.CONFIG || {
   // FULL Issue flow (contract sent) on this payload — so the button refuses
   // to fire while this is false. Flip to true once the route is live.
   CO_AUTHORIZE_NOT_BILLABLE_READY: true,    // flipped 2026-10-01 — 13.03 route 2 exists
+  // "Close change order…" (co-stage-strip.js, ops CO page; 2026-12-29) →
+  // Make 13.07 "CHANGE ORDER | Close (withdrawn / rejected by SCW /
+  // declined by client)" (scenario 5137157). Payload:
+  //   { stepId: 'close-change-order', changeOrderId, coNumber, coName,
+  //     previousStatus, closeAs: 'withdrawn'|'rejected'|'declined',
+  //     closeLabel: 'Withdrawn'|'Rejected by SCW'|'Declined by client',
+  //     status: 'Void'|'Declined', note, withdrawAgreement (was Issued),
+  //     sendToSub (the Sub has seen it), projectId, closedBy {name,email},
+  //     source, sentAt }
+  // Make: refuses an Accepted CO (409 { ok:false, error:'accepted' });
+  // else writes field_2953 + field_3331 reason / field_3332 by / field_3333
+  // date, answers 200 { ok:true, status }, withdraws every unsigned
+  // eSignatures agreement on the CO's proposals, comments on the SVS task
+  // ("CLOSED … do not do this work", only when sendToSub) and the SCW task,
+  // and posts in the project's Slack thread tagging the PM.
+  MAKE_CO_CLOSE_WEBHOOK: "https://hook.us1.make.com/b5ismce7nu55h5h9k8wce5dgma9t96pn",
+  // Logins that see the Close button while 13.07 is being tried. Empty =
+  // every ops login on the CO page.
+  CO_CLOSE_PREVIEW_EMAILS: ['micah.shearer@getscw.com'],
   // "Approve without client signature" (ops-stepper.js, preview page) —
   // stepId 'approve-without-signature', the normal FULL Issue publish
   // payload (html, htmlPdf, jsonString, invoiceItems, totals …) plus

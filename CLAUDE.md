@@ -1180,6 +1180,27 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   order. Those two COs still show the removals on their CO pages (read off their lines); 13.06b sets the flag at
   signature. On Transdev
   SW2162CO (Accepted) the camera RA-E-011 is flagged by the box mount's Remove line: the same accessory-target anomaly.
+- **Close change order… (phase 1 of the "limbo COs" plan, 2026-12-29, Haverstraw SW2160CO)** — nothing ever
+  wrote Declined / Void, so 42 COs sat in Ops Review and 15 in Issued (35 / 10 of them over 30 days), and an
+  unapproved CO read as permission to do the work. `co-stage-strip.js`: a red **Close change order…** (first,
+  destructive) on Draft / Sub Pricing / Ops Review / Issued, never Accepted or a CO whose acceptance already says
+  signed (`canClose`). The window: Withdrawn | Rejected by SCW | Declined by client (Issued defaults to Declined
+  and warns the agreement is withdrawn), a required note, "What happens", `Keep it open | Close change order`. ONE
+  POST to `MAKE_CO_CLOSE_WEBHOOK` → **Make 13.07** (scenario 5137157): refuses an Accepted CO (409), writes
+  `field_2953` (Withdrawn / Rejected = **Void**, Declined by client = **Declined**: the status options are
+  unchanged) + `field_3331` INPUT_co close reason ("<label>: <note>") / `field_3332` SYS_co closed by /
+  `field_3333` DATE_co closed (created 2026-12-29), answers `{ ok:true }`, withdraws every unsigned eSignatures
+  agreement on the CO's proposals (HTTP + the "Esignatures API key" keychain, verified against a fake id; a failed
+  withdraw posts a Slack warning), comments on the SVS task ("CLOSED … do not do this work", only when
+  `sendToSub` = the Sub has seen it) and the SCW task, and posts in the project's Slack thread tagging the PM. The
+  page flips only on Make's own `{ ok:true }`; a bare "Accepted" (scenario off) leaves it open with a message.
+  Void / Declined: a closed card (reason, who, when) + **Reopen for Changes** (status → Ops Review; the Sub is
+  NOT told); `co-ops-lock.js` now locks a closed CO too. Sub wording: "Not approved — don't start this work"
+  before Accepted, "Approved — go ahead", "Closed — don't do this work" (stage strip and `co-cards.js` on the
+  Sub dashboard). Gated by `CO_CLOSE_PREVIEW_EMAILS` (Micah). **Builder**: add field_3331–3333 as columns of
+  view_4109 / view_4122 (status views) and the CO grids for the reason to show to others; until then the closer's
+  browser keeps a marker. **13.06b guard** (filter on [15]: CO status not Void / Declined) proposed, not applied.
+  Test: `tests/change-orders/test-co-close.js`.
 - **Not built yet**: CO add/adopt/remove flows (add CTA is suppressed via
   `noAddItem`), the remaining Builder fields (CO Status, CO Action, Target
   install item, Removed-by-CO, Proposal/Acceptance Type), all Make scenarios,

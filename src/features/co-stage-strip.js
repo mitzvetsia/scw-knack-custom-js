@@ -95,6 +95,29 @@
   // "no equipment order" (13.06b then skips 11.06).
   var NO_EQUIP_SUFFIX = ' \u00b7 No equipment order';
   var NB_LS_PREFIX = 'scw-co-not-billable:';
+  // "Close change order…" (2026-12-29, Haverstraw): a CO that will not go
+  // ahead is CLOSED, never left in limbo. Make 13.07 (MAKE_CO_CLOSE_WEBHOOK)
+  // is the writer: status Void / Declined + the three fields below; it also
+  // withdraws an unsigned e-signature request and tells the Sub's task.
+  // The status options are unchanged: Withdrawn and Rejected by SCW are
+  // stored as Void, Declined by client as Declined; the reason field says
+  // which. The fields reach the page through the STATUS_VIEW columns
+  // (view_4109 / view_4122 — Builder: add them); until then the closer's
+  // own browser keeps a marker.
+  var CLOSE = {
+    reason: 'field_3331',   // INPUT_co close reason  "<label>: <note>"
+    by:     'field_3332',   // SYS_co closed by       "Name <email>"
+    at:     'field_3333',   // DATE_co closed
+    lsPrefix: 'scw-co-closed:'
+  };
+  var CLOSE_REASONS = [
+    { key: 'withdrawn', label: 'Withdrawn', status: 'Void',
+      hint: 'SCW pulled it: not needed, replaced, or entered by mistake.' },
+    { key: 'rejected', label: 'Rejected by SCW', status: 'Void',
+      hint: 'SCW did not accept the Sub\u2019s pricing or the scope.' },
+    { key: 'declined', label: 'Declined by client', status: 'Declined',
+      hint: 'The client said no.' }
+  ];
   var POLL_MS        = 30 * 1000;
 
   var DEPLOYMENTS = [
@@ -208,6 +231,34 @@
       'background:#fff1f2;border:1px solid #fecdd3;border-radius:7px;padding:7px 10px;',
       'margin-bottom:12px;}',
       '.scw-co-skip-btns{display:flex;justify-content:flex-end;gap:10px;margin-top:4px;}',
+      // ── Close change order (2026-12-29) ──
+      '.scw-co-stage-btn--danger{background:#fff;border:1px solid #fecdd3;color:#be123c;}',
+      '.scw-co-stage-btn--danger:hover{background:#fff1f2;}',
+      '.scw-co-close-card{width:500px;}',
+      '.scw-co-close-sub{font:400 12px/1.4 system-ui,sans-serif;color:#64748b;margin:-6px 0 10px;}',
+      '.scw-co-close-warn{font:400 12.5px/1.5 system-ui,sans-serif;color:#92400e;',
+      'background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:9px 12px;margin:0 0 12px;}',
+      '.scw-co-close-opts{display:flex;flex-direction:column;gap:6px;margin:4px 0 12px;}',
+      '.scw-co-close-opt{display:flex;gap:9px;align-items:flex-start;cursor:pointer;',
+      'border:1px solid #e2e8f0;border-radius:8px;padding:8px 10px;',
+      'font:400 12.5px/1.4 system-ui,sans-serif;color:#334155;}',
+      '.scw-co-close-opt input{margin:2px 0 0;flex:0 0 auto;}',
+      '.scw-co-close-opt b{display:block;color:#1e293b;}',
+      '.scw-co-close-opt.is-on{border-color:#0f4c75;background:#f8fafc;}',
+      '.scw-co-close-list{margin:0 0 12px;padding:0 0 0 18px;',
+      'font:400 12px/1.55 system-ui,sans-serif;color:#475569;}',
+      '.scw-co-close-btn{background:#be123c !important;border-color:#be123c !important;color:#fff !important;}',
+      '.scw-co-closed{flex:1 1 100%;border:1px solid #e5e7eb;border-left:4px solid #6b7280;',
+      'border-radius:8px;background:#f9fafb;padding:9px 12px;',
+      'font:400 12.5px/1.45 system-ui,sans-serif;color:#334155;}',
+      '.scw-co-closed--declined{border-left-color:#be123c;background:#fff1f2;border-color:#fecdd3;}',
+      '.scw-co-closed-title{font-weight:700;color:#1e293b;}',
+      '.scw-co-closed-meta{color:#64748b;margin-left:6px;}',
+      '.scw-co-closed-note{margin-top:3px;white-space:pre-wrap;}',
+      '.scw-co-go{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;',
+      'font:700 11px/1.2 system-ui,sans-serif;letter-spacing:.03em;text-transform:uppercase;}',
+      '.scw-co-go--no{background:#fff1f2;border:1px solid #fecdd3;color:#be123c;}',
+      '.scw-co-go--yes{background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;}',
       // ── Not billable ──
       // Header tag next to the status pill (slate — a state, not a warning)
       '.scw-co-hdr-nb{display:inline-flex;align-items:center;margin-left:8px;',
@@ -916,25 +967,277 @@
     // (If/when Make grows a mode:'reopen' branch that voids the contract
     // automatically, fire it here the way recallFromSub does.)
     function reopenForChanges() {
+      if (/void|declined/i.test(getStatus() || '')) {
+        confirmThen('Reopen this closed change order?',
+          'It returns to Ops Review so you can edit the lines, send it back to ' +
+          'the Sub or re-issue it. The Sub is not told automatically: they were ' +
+          'told it was closed, so tell them on their task if they should price ' +
+          'or do it after all.',
+          'Reopen for Changes', doReopen);
+        return;
+      }
       confirmThen('Reopen this change order?',
         'Reopen for changes? The CO returns to Ops Review so you can edit ' +
         'the lines and re-issue.\n\nHeads up: the e-signature request ' +
         'already sent to the client stays active until you re-issue — ' +
         'withdraw it from the esignatures.com dashboard if it should not ' +
         'be signable in the meantime. Re-issuing sends a fresh agreement.',
-        'Reopen for Changes',
-        function () {
-          setBusy(true);
-          putStatus('Ops Review', function (ok) {
-            setBusy(false);
-            if (!ok) return;
-            _optimistic = 'Ops Review';
-            setPillText('Ops Review');
+        'Reopen for Changes', doReopen);
+    }
+    function doReopen() {
+      setBusy(true);
+      putStatus('Ops Review', function (ok) {
+        setBusy(false);
+        if (!ok) return;
+        try { localStorage.removeItem(CLOSE.lsPrefix + getCoSowId()); } catch (eLs) { /* optional */ }
+        _optimistic = 'Ops Review';
+        setPillText('Ops Review');
+        render();
+        managePoll();
+        refreshLocks();
+      });
+    }
+
+    // ── ops: "Close change order…" (any stage before Accepted) ────────────
+    function closeHook() {
+      var url = (window.SCW && SCW.CONFIG && SCW.CONFIG.MAKE_CO_CLOSE_WEBHOOK) || '';
+      return (url && !/PLACEHOLDER/.test(url)) ? url : '';
+    }
+    function closeAllowed() {
+      if (!IS_OPS || !closeHook()) return false;
+      var list = (window.SCW && SCW.CONFIG && SCW.CONFIG.CO_CLOSE_PREVIEW_EMAILS) || [];
+      if (!list.length) return true;
+      var em = String(getTriggeredBy().email || '').toLowerCase();
+      for (var i = 0; i < list.length; i++) {
+        if (String(list[i]).toLowerCase() === em) return true;
+      }
+      return false;
+    }
+    // Draft, Sub Pricing, Ops Review, Issued — never Accepted, never a CO
+    // whose acceptance already says signed / approved (that one is applied
+    // or about to be), never one we cannot tell.
+    function canClose(cur) {
+      return cur >= 0 && cur <= 3 && closeAllowed() && !acceptanceDrift();
+    }
+
+    function parseCloseText(text, by, at) {
+      var t = String(text || '').trim();
+      var label = '', note = t;
+      for (var i = 0; i < CLOSE_REASONS.length; i++) {
+        var lbl = CLOSE_REASONS[i].label;
+        if (t.toLowerCase().indexOf(lbl.toLowerCase() + ':') === 0) {
+          label = lbl; note = t.slice(lbl.length + 1).trim(); break;
+        }
+      }
+      var who = String(by || '').replace(/\s*<[^>]*>\s*$/, '').trim();
+      return { label: label, note: note, by: who, at: String(at || '').trim() };
+    }
+    function closeInfo() {
+      var rec = statusViewRecord();
+      if (rec) {
+        var r = readTxt(rec, CLOSE.reason);
+        if (r) return parseCloseText(r, readTxt(rec, CLOSE.by), readTxt(rec, CLOSE.at));
+      }
+      try {
+        var raw = localStorage.getItem(CLOSE.lsPrefix + getCoSowId());
+        if (raw) return JSON.parse(raw);
+      } catch (e) { /* none */ }
+      return null;
+    }
+    function fmtCloseDate(at) {
+      if (!at) return '';
+      var d = new Date(at);
+      if (isNaN(+d)) return String(at).split(' ')[0];
+      return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+    }
+
+    function closedCardHtml(status, info, forSub) {
+      var declined = /declined/i.test(status || '');
+      var label = (info && info.label) || (declined ? 'Declined by client' : 'Closed');
+      var meta = '';
+      if (info && (info.by || info.at)) {
+        meta = (info.by ? 'by ' + esc(info.by) : '') +
+          (info.by && info.at ? ' \u00b7 ' : '') + esc(fmtCloseDate(info.at));
+      }
+      var title = forSub
+        ? 'Closed \u2014 this change order will not go ahead. Don\u2019t do this work.'
+        : 'Closed \u00b7 ' + label;
+      return '<div class="scw-co-closed' + (declined ? ' scw-co-closed--declined' : '') + '">' +
+        '<span class="scw-co-closed-title">' + esc(title) + '</span>' +
+        (!forSub && meta ? '<span class="scw-co-closed-meta">' + meta + '</span>' : '') +
+        (forSub && info && info.label ? '<span class="scw-co-closed-meta">' + esc(info.label) + '</span>' : '') +
+        (info && info.note ? '<div class="scw-co-closed-note">' + esc(info.note) + '</div>' : '') +
+        (forSub ? '<div class="scw-co-closed-note">If any of it was already done, tell SCW on your task.</div>' : '') +
+      '</div>';
+    }
+
+    function closeChangeOrder() {
+      var status = getStatus();
+      var cur = stageIndex(status);
+      if (!canClose(cur)) return;
+      var coId = getCoSowId();
+      if (!coId) { alert('Could not determine the change order record id from the URL.'); return; }
+      var coNumber = readHeaderValue('field_2123');
+      var coName = readHeaderValue('field_2126');
+      var issued = cur === 3;
+      var subSaw = cur >= 1;
+      var rcp = issued ? readIssuedRecipient() : null;
+      var def = issued ? 'declined' : 'withdrawn';
+
+      var old = document.getElementById('scw-co-skip-ovl');
+      if (old) old.remove();
+      var ovl = document.createElement('div');
+      ovl.id = 'scw-co-skip-ovl';
+      ovl.className = 'scw-co-skip-ovl';
+      var opts = '';
+      for (var i = 0; i < CLOSE_REASONS.length; i++) {
+        var o = CLOSE_REASONS[i];
+        opts += '<label class="scw-co-close-opt' + (o.key === def ? ' is-on' : '') + '">' +
+          '<input type="radio" name="scw-co-close-why" value="' + o.key + '"' +
+          (o.key === def ? ' checked' : '') + '>' +
+          '<span><b>' + esc(o.label) + '</b>' + esc(o.hint) + '</span></label>';
+      }
+      var happens =
+        '<li>The change order is marked <b data-close-status>' +
+          esc(issued ? 'Declined' : 'Void') + '</b> with your reason. Nothing in the install scope changes.</li>' +
+        (issued ? '<li>The e-signature request is withdrawn' +
+          (rcp && rcp.name ? ' from ' + esc(rcp.name) : '') + ', so it can no longer be signed.</li>' : '') +
+        (subSaw ? '<li>The Sub is told on their task: <b>CLOSED, do not do this work</b>, with your note.</li>'
+                : '<li>The Sub never saw this change order, so they are not told.</li>') +
+        '<li>The project manager is tagged in the project\u2019s Slack thread.</li>' +
+        '<li>You can reopen it later (Reopen for Changes).</li>';
+      ovl.innerHTML =
+        '<div class="scw-co-skip-card scw-co-close-card" role="dialog" aria-modal="true">' +
+          '<div class="scw-co-skip-title">Close change order' +
+            (coNumber ? ' SW' + esc(String(coNumber).replace(/^SW/i, '')) : '') + '?</div>' +
+          (coName ? '<div class="scw-co-close-sub">' + esc(coName) + '</div>' : '') +
+          (issued ? '<div class="scw-co-close-warn"><b>This change order was issued to the client.</b> ' +
+            'Closing it withdraws the unsigned agreement in eSignatures.</div>' : '') +
+          '<div class="scw-co-skip-lbl">Why is it closing?</div>' +
+          '<div class="scw-co-close-opts">' + opts + '</div>' +
+          '<label class="scw-co-skip-lbl">Note (required: the Sub and the PM read it)' +
+            '<textarea class="scw-co-skip-note" rows="3" placeholder=' +
+              '"e.g. Client confirmed the splicing is not needed."></textarea></label>' +
+          '<div class="scw-co-skip-lbl">What happens</div>' +
+          '<ul class="scw-co-close-list">' + happens + '</ul>' +
+          '<div class="scw-co-skip-err" hidden></div>' +
+          '<div class="scw-co-skip-btns">' +
+            '<button type="button" class="scw-co-stage-btn scw-co-stage-btn--secondary" ' +
+              'data-close="cancel">Keep it open</button>' +
+            '<button type="button" class="scw-co-stage-btn scw-co-stage-btn--primary scw-co-close-btn" ' +
+              'data-close="go">' + (issued ? 'Withdraw agreement &amp; close' : 'Close change order') + '</button>' +
+          '</div>' +
+        '</div>';
+      document.body.appendChild(ovl);
+
+      var noteIn = ovl.querySelector('.scw-co-skip-note');
+      var errEl  = ovl.querySelector('.scw-co-skip-err');
+      var goBtn  = ovl.querySelector('[data-close="go"]');
+      var sending = false;
+      function err(msg) { errEl.hidden = !msg; errEl.textContent = msg || ''; }
+      function close() { if (!sending) ovl.remove(); }
+      function picked() {
+        var r = ovl.querySelector('input[name="scw-co-close-why"]:checked');
+        var k = r ? r.value : def;
+        for (var j = 0; j < CLOSE_REASONS.length; j++) {
+          if (CLOSE_REASONS[j].key === k) return CLOSE_REASONS[j];
+        }
+        return CLOSE_REASONS[0];
+      }
+      ovl.addEventListener('change', function (e) {
+        if (!e.target || e.target.name !== 'scw-co-close-why') return;
+        var lbls = ovl.querySelectorAll('.scw-co-close-opt');
+        for (var j = 0; j < lbls.length; j++) {
+          var inp = lbls[j].querySelector('input');
+          lbls[j].classList.toggle('is-on', !!(inp && inp.checked));
+        }
+        var st = ovl.querySelector('[data-close-status]');
+        if (st) st.textContent = picked().status;
+      });
+      setTimeout(function () { try { noteIn.focus(); } catch (eF) { /* jsdom */ } }, 0);
+
+      ovl.addEventListener('click', function (e) {
+        if (sending) return;
+        if (e.target === ovl) { close(); return; }
+        var b = e.target.closest && e.target.closest('[data-close]');
+        if (!b) return;
+        if (b.getAttribute('data-close') === 'cancel') { close(); return; }
+        var why = picked();
+        var note = (noteIn.value || '').trim();
+        if (!note) { err('Add a note: the Sub and the project manager read it.'); return; }
+        err('');
+        sending = true;
+        goBtn.setAttribute('disabled', 'disabled');
+        goBtn.textContent = 'Closing\u2026';
+        var who = getTriggeredBy();
+        var payload = {
+          stepId: 'close-change-order',
+          changeOrderId: coId,
+          coNumber: coNumber,
+          coName: coName,
+          previousStatus: status,
+          closeAs: why.key,
+          closeLabel: why.label,
+          status: why.status,
+          note: note,
+          withdrawAgreement: issued,
+          sendToSub: subSaw,
+          projectId: '',
+          closedBy: { name: who.name || '', email: who.email || '' },
+          source: 'co-stage-strip',
+          sentAt: new Date().toISOString()
+        };
+        postClose(payload).then(function (r) {
+          sending = false;
+          if (r.ok) {
+            var info = { label: why.label, note: note, by: who.name || '', at: new Date().toISOString() };
+            try { localStorage.setItem(CLOSE.lsPrefix + coId, JSON.stringify(info)); } catch (eLs) { /* optional */ }
+            ovl.remove();
+            _optimistic = why.status;
+            setPillText(why.status);
             render();
             managePoll();
             refreshLocks();
-          });
+            return;
+          }
+          goBtn.removeAttribute('disabled');
+          goBtn.innerHTML = issued ? 'Withdraw agreement &amp; close' : 'Close change order';
+          err(r.message);
+          if (r.refresh) refreshLocks();
         });
+      });
+    }
+
+    // POST to 13.07 and read its answer. { ok } only on Make's own JSON
+    // { ok: true }: a bare "Accepted" means the scenario is off or never
+    // answered, and the CO is NOT closed yet.
+    function postClose(payload) {
+      return fetch(closeHook(), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }).then(function (resp) {
+        return resp.text().then(function (txt) {
+          var body = null;
+          try { body = txt ? JSON.parse(txt) : null; } catch (e) { body = null; }
+          if (resp.ok && body && body.ok === true) return { ok: true };
+          if (body && body.error === 'accepted') {
+            return { ok: false, refresh: true, message: 'This change order is already Accepted, so it cannot be closed. ' +
+              'Changes to it need a new change order.' };
+          }
+          if (body && body.ok === false) {
+            return { ok: false, refresh: true, message: 'Make refused to close it (status: ' +
+              (body.status || 'unknown') + ').' };
+          }
+          if (resp.ok) {
+            return { ok: false, refresh: true, message: 'Sent, but Make did not confirm the close. ' +
+              'Reload the page in a minute to see whether it went through before trying again.' };
+          }
+          return { ok: false, message: 'Could not close the change order (HTTP ' + resp.status + '). Try again.' };
+        });
+      }, function (e) {
+        return { ok: false, message: 'Could not reach Make: ' + (e && e.message ? e.message : e) + '. Try again.' };
+      });
     }
 
     // ── ops: "Skip Sub Pricing" (Draft → Ops Review, no sub round-trip) ──
@@ -1852,41 +2155,42 @@
         return acceptedCard('signed', 'Accepted · signed by the client', null,
           ['Agreement signed', 'Client invoiced', 'Install scope applied']);
       }
-      if (/declined/.test(s)) {
-        return '<span class="scw-co-stage-note"><b>Declined.</b> Revise the lines and re-issue.</span>' +
+      if (/declined|void/.test(s)) {
+        return closedCardHtml(status, closeInfo(), false) +
           '<button type="button" class="scw-co-stage-btn scw-co-stage-btn--secondary" ' +
           'data-scw-co-act="reopen">Reopen for Changes</button>';
       }
-      if (/void/.test(s))     return '<span class="scw-co-stage-note"><b>Void.</b></span>';
       return '<span class="scw-co-stage-note">Status: ' + esc(status || 'unknown') + '</span>';
     }
 
     // Sub-facing copy: same stepper, no verbs — the sub's only actions are
     // editing the worksheet while their window is open (co-sub-lock handles
     // the lock/unlock) and, later, the hand-back submit verb.
+    var NOT_APPROVED_HTML = '<span class="scw-co-go scw-co-go--no" title="Nothing on this change ' +
+      'order is approved until SCW marks it Accepted.">Not approved — don’t start this work</span>';
     function subActionsHtml(status, cur, nb) {
       var s = String(status || '').toLowerCase();
       if (nb && cur === 4) {
-        return '<span class="scw-co-stage-note"><b>Approved by SCW.</b> ' +
-          'Your pricing stands; the changes are being applied.</span>';
+        return '<span class="scw-co-go scw-co-go--yes">Approved — go ahead</span>' +
+          '<span class="scw-co-stage-note">Your pricing stands; the changes are being applied.</span>';
       }
       if (cur === 0) {
-        return '<span class="scw-co-stage-note">SCW is drafting this change order — ' +
+        return NOT_APPROVED_HTML + '<span class="scw-co-stage-note">SCW is drafting this change order — ' +
           'you’ll be notified when it’s ready to price.</span>';
       }
       if (cur === 1) {
-        return '<span class="scw-co-stage-wait scw-co-stage-wait--open">' +
+        return NOT_APPROVED_HTML + '<span class="scw-co-stage-wait scw-co-stage-wait--open">' +
           '<span class="scw-co-stage-pulse"></span>' +
           'Your pricing window is open — price the items below.</span>' +
           '<button type="button" class="scw-co-stage-btn scw-co-stage-btn--primary" ' +
           'data-scw-co-act="sub-submit">Submit Pricing to SCW</button>' +
           '<span class="scw-co-stage-note">Submitting closes your pricing window and sends it to SCW for review.</span>';
       }
-      if (cur === 2) return '<span class="scw-co-stage-note">Pricing submitted — SCW is reviewing.</span>';
-      if (cur === 3) return '<span class="scw-co-stage-note">Issued — awaiting client signature.</span>';
-      if (cur === 4) return '<span class="scw-co-stage-note"><b>Accepted</b> — signed by the client; SCW is applying the changes.</span>';
-      if (/declined/.test(s)) return '<span class="scw-co-stage-note"><b>Declined</b> by the client.</span>';
-      if (/void/.test(s))     return '<span class="scw-co-stage-note"><b>Void.</b></span>';
+      if (cur === 2) return NOT_APPROVED_HTML + '<span class="scw-co-stage-note">Pricing submitted — SCW is reviewing.</span>';
+      if (cur === 3) return NOT_APPROVED_HTML + '<span class="scw-co-stage-note">Issued — awaiting client signature.</span>';
+      if (cur === 4) return '<span class="scw-co-go scw-co-go--yes">Approved — go ahead</span>' +
+        '<span class="scw-co-stage-note">Signed by the client; SCW is applying the changes.</span>';
+      if (/declined|void/.test(s)) return closedCardHtml(status, closeInfo(), true);
       return '<span class="scw-co-stage-note">Status: ' + esc(status || 'unknown') + '</span>';
     }
 
@@ -1921,6 +2225,7 @@
           if (act === 'sendback')      sendBackToSub();
           if (act === 'preview-issue') previewIssue();
           if (act === 'reopen')        reopenForChanges();
+          if (act === 'close')         closeChangeOrder();
           if (act === 'nb-authorize')  authorizeNotBillable();
         });
       }
@@ -1938,6 +2243,11 @@
       el.className = offPath ? 'scw-co-stage--offpath' : '';
       el.innerHTML = '<div class="scw-co-stage-main">' + stepsHtml(cur, nb) +
         '<div class="scw-co-stage-actions">' +
+        (IS_OPS && !nb && canClose(cur)
+          ? '<button type="button" class="scw-co-stage-btn scw-co-stage-btn--danger" ' +
+            'data-scw-co-act="close" title="This change order will not go ahead: withdraw, ' +
+            'reject or record the client\u2019s decline">Close change order\u2026</button>'
+          : '') +
         (IS_OPS ? opsActionsHtml(status, cur, nb) : subActionsHtml(status, cur, nb)) +
         '</div></div>';
       renderHeaderTag(form, nb);
@@ -2094,8 +2404,12 @@
       // true when the project has no deployment records (ops only) — the
       // forward verbs are replaced by the notice.
       hasNoDeployment: noDeployment,
-      // test seam — opens the "Authorize as not billable" window.
-      _authorizeNotBillable: authorizeNotBillable
+      // { label, note, by, at } or null — why a Void / Declined CO closed.
+      getCloseInfo: closeInfo,
+      // test seams — open the "Authorize as not billable" / "Close" windows.
+      _authorizeNotBillable: authorizeNotBillable,
+      _closeChangeOrder: closeChangeOrder,
+      _setOptimistic: function (v) { _optimistic = v || ''; }
     };
   }
 
