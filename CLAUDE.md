@@ -1201,7 +1201,7 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   Void / Declined: a closed card (reason, who, when) + **Reopen for Changes** (status → Ops Review; the Sub is
   NOT told); `co-ops-lock.js` now locks a closed CO too. Sub wording: "Not approved — don't start this work"
   before Accepted, "Approved — go ahead", "Closed — don't do this work" (stage strip and `co-cards.js` on the
-  Sub dashboard). Gated by `CO_CLOSE_PREVIEW_EMAILS` (Micah). **Builder**: add field_3331–3333 as columns of
+  Sub dashboard). Gated by `CO_CLOSE_PREVIEW_EMAILS` (Micah, Jon Carter). **Builder**: add field_3331–3333 as columns of
   view_4109 / view_4122 (status views) and the CO grids for the reason to show to others; until then the closer's
   browser keeps a marker. **13.06b guard** (filter on [15]: CO status not Void / Declined) proposed, not applied.
   Test: `tests/change-orders/test-co-close.js`.

@@ -543,7 +543,7 @@ window.SCW.CONFIG = window.SCW.CONFIG || {
   MAKE_CO_CLOSE_WEBHOOK: "https://hook.us1.make.com/b5ismce7nu55h5h9k8wce5dgma9t96pn",
   // Logins that see the Close button while 13.07 is being tried. Empty =
   // every ops login on the CO page.
-  CO_CLOSE_PREVIEW_EMAILS: ['micah.shearer@getscw.com'],
+  CO_CLOSE_PREVIEW_EMAILS: ['micah.shearer@getscw.com', 'jon.carter@getscw.com'],
   // "Approve without client signature" (ops-stepper.js, preview page) —
   // stepId 'approve-without-signature', the normal FULL Issue publish
   // payload (html, htmlPdf, jsonString, invoiceItems, totals …) plus
