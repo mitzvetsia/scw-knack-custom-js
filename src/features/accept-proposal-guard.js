@@ -12,12 +12,24 @@
  *      (SCW.proposalAccept.markAcceptedHere): from then on THIS browser
  *      treats it as accepted, on the proposal page (CTA gone, accepted
  *      banner) and here (form replaced), before field_2990 moves.
- *   3. Record check — on render, GET the proposal through the proposal
- *      page's detail view (scene_1279 / view_3813, the session token
- *      works from any page) and read field_2990 with the same rule the
- *      CTA uses; accepted → the form is replaced by a notice with a link
- *      back to the proposal. Fails open (network / field missing) — the
- *      other two layers still hold.
+ *   3. Record check — on render AND again at submit, GET the proposal and
+ *      read field_2990 with the same rule the CTA uses; accepted → the form
+ *      is replaced by a notice with a link back to the proposal. Read first
+ *      through the PUBLIC proposal page's list view (scene_1321 / view_3952:
+ *      no login, serves field_2990, answers a GET by record id), then — for a
+ *      logged-in user only — through the staff proposal page's detail view
+ *      (scene_1279 / view_3813, behind the published-proposals login).
+ *      Fails open (network / field missing / both refused).
+ *
+ * 2026-12-30 (project 65428215720, proposal 20261217-12854, accepted twice
+ * 86 s apart by a logged-out customer): the record check read ONLY
+ * view_3813, which answers a logged-out visitor 401 "Unauthorized user
+ * access" (checked against the live API), so the guard failed open for every
+ * customer on the public link; and it ran on render only, so a form already
+ * open in a second tab or device was never checked again. Now the public view
+ * is read first, a logged-out visitor never asks view_3813 (a 401 there also
+ * raised the bundle's "session expired" toast), and a submit is held until a
+ * fresh read says the proposal is not accepted yet (SUBMIT_PASS_MS window).
  * Keyed on the URL slug, not a scene id: the child page's ids are Builder
  * facts this repo never needed before.
  *
@@ -38,6 +50,13 @@
   var NOTICE_ID = 'scw-accept-guard-notice';
   var EVENT_NS  = '.scwAcceptGuard';
   var LOCK_MS   = 6000;   // a second click inside this window is the double
+  // The public proposal page's list of published proposals: readable with no
+  // login, serves field_2990, answers a GET by record id (Published + not
+  // expired only — a superseded one falls through to the staff view).
+  var PUBLIC_SOURCE = { sceneId: 'scene_1321', viewId: 'view_3952' };
+  var READ_TIMEOUT_MS = 8000;
+  var SUBMIT_PASS_MS  = 4000;  // a fresh "not accepted" lets the submit through this long
+  var BUSY_CLS = 'scw-accept-guard-busy';
   var ZIP_NOTICE_ID = 'scw-accept-zip-notice';
   var ZIP_HIDE_CLS  = 'scw-accept-zip-hidden';
   var ZIP_SRC_CLS   = 'scw-accept-zip-src';
@@ -69,6 +88,7 @@
       '#' + NOTICE_ID + ' b { display: block; font-size: 16px; font-weight: 800; margin-bottom: 4px; }',
       '#' + NOTICE_ID + ' a { display: inline-block; margin-top: 10px; font-weight: 700; color: #163c6e; }',
       '.scw-accept-guard-hidden { display: none !important; }',
+      '.' + BUSY_CLS + ' { opacity: .6; cursor: progress !important; }',
       '#' + ZIP_NOTICE_ID + ' { display: flex; gap: 12px; margin: 16px 0 24px; padding: 16px 20px;',
       '  border-radius: 10px; background: #fffbeb; border: 1px solid #fcd34d; color: #78350f;',
       '  font: 500 14px/1.5 system-ui, -apple-system, sans-serif; }',
@@ -180,21 +200,50 @@
     return r;
   }
 
-  /** GET the proposal through the proposal page's detail view and read the
-   *  acceptance count. done(true | false | null when unknown). */
-  function fetchAccepted(id, done) {
+  function loggedIn() {
+    try { return !!(window.Knack && typeof Knack.getUserToken === 'function' && Knack.getUserToken()); }
+    catch (e) { return false; }
+  }
+  /** Where the acceptance count can be read: the public view always, the
+   *  staff detail view only with a login (a logged-out read there is a 401). */
+  function sources() {
     var a = api();
-    if (!a || typeof Knack === 'undefined' || !Knack.api_url ||
-        !window.SCW || typeof SCW.knackAjax !== 'function') { done(null); return; }
+    var list = [PUBLIC_SOURCE];
+    if (a && a.sceneId && a.viewId && loggedIn()) list.push({ sceneId: a.sceneId, viewId: a.viewId });
+    return list;
+  }
+  function readFrom(src, id, done) {
+    var a = api();
     SCW.knackAjax({
-      url:  Knack.api_url + '/v1/pages/' + a.sceneId + '/views/' + a.viewId + '/records/' + id,
+      url:  Knack.api_url + '/v1/pages/' + src.sceneId + '/views/' + src.viewId + '/records/' + id,
       type: 'GET',
+      cache: false,
+      timeout: READ_TIMEOUT_MS,
       success: function (rec) {
-        var n = a.readAcceptCount(rec || null);
+        if (rec && rec.record) rec = rec.record;
+        // A record that does not serve the count says nothing (the shared
+        // reader turns a missing field into 0, i.e. "not accepted").
+        var f = a.countField || 'field_2990';
+        if (!rec || (rec[f] == null && rec[f + '_raw'] == null)) { done(null); return; }
+        var n = a.readAcceptCount(rec);
         done(isNaN(n) ? null : a.isAcceptedCount(n));
       },
       error: function () { done(null); }
     });
+  }
+  /** Read the acceptance count, first answer wins. done(true | false | null
+   *  when no source could say). */
+  function fetchAccepted(id, done) {
+    var a = api();
+    if (!a || typeof Knack === 'undefined' || !Knack.api_url ||
+        !window.SCW || typeof SCW.knackAjax !== 'function') { done(null); return; }
+    var list = sources(), i = 0;
+    (function next() {
+      if (i >= list.length) { done(null); return; }
+      readFrom(list[i++], id, function (r) {
+        if (r === true || r === false) done(r); else next();
+      });
+    })();
   }
 
   /** Submit once: the first click locks the button for LOCK_MS. */
@@ -214,6 +263,7 @@
     }
   }
 
+  var _renderRead = { id: '', at: 0 };   // one render-time read per burst of renders
   function guard() {
     var id = proposalIdFromHash();
     if (!id) return;
@@ -224,6 +274,8 @@
     var here = a ? a.acceptedHereAt(id) : '';
     if (here) { block(scene, here); zipGate(scene); return; }
     zipGate(scene);
+    if (_renderRead.id === id && Date.now() - _renderRead.at < 1500) return;
+    _renderRead = { id: id, at: Date.now() };
     fetchAccepted(id, function (accepted) {
       if (accepted !== true) return;
       var sc = sceneEl();
@@ -251,7 +303,57 @@
   document.addEventListener('click', refuseWithoutZip, true);
   document.addEventListener('submit', refuseWithoutZip, true);
 
-  $(document).on('knack-scene-render.any' + EVENT_NS, function () { setTimeout(guard, 60); });
+  // Check again at submit: a form open in another tab or device since before
+  // the other acceptance landed is caught here. The click is held, the record
+  // read fresh; not accepted (or unknown) → the same click goes through.
+  var _pass = null;      // { id, until }: a fresh "not accepted" for this proposal
+  var _checking = false;
+  function isSubmitGesture(e) {
+    var t = e.target;
+    return e.type === 'submit'
+      ? !!(t && t.closest && t.closest('.kn-form'))
+      : !!(t && t.closest && t.closest('.kn-form .kn-submit button, .kn-form .kn-submit input[type="submit"], ' +
+                                       '.kn-form button[type="submit"]'));
+  }
+  function submitButton(scene) {
+    return scene && scene.querySelector('.kn-form .kn-submit button, .kn-form .kn-submit input[type="submit"], ' +
+                                        '.kn-form button[type="submit"]');
+  }
+  function checkBeforeSubmit(e) {
+    var id = proposalIdFromHash();
+    if (!id || e.defaultPrevented || !isSubmitGesture(e)) return;
+    if (_pass && _pass.id === id && Date.now() < _pass.until) {
+      if (e.type === 'submit') _pass = null;   // spent by the submit it let through
+      return;
+    }
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    var scene = sceneEl();
+    if (!scene || _checking) return;
+    var a = api();
+    var here = a ? a.acceptedHereAt(id) : '';
+    if (here) { block(scene, here); zipGate(scene); return; }
+    _checking = true;
+    var btn = submitButton(scene);
+    if (btn) { btn.classList.add(BUSY_CLS); btn.setAttribute('aria-busy', 'true'); }
+    fetchAccepted(id, function (accepted) {
+      _checking = false;
+      if (btn) { btn.classList.remove(BUSY_CLS); btn.removeAttribute('aria-busy'); }
+      if (proposalIdFromHash() !== id) return;
+      var sc = sceneEl();
+      if (accepted === true) { if (sc) { block(sc, ''); zipGate(sc); } return; }
+      _pass = { id: id, until: Date.now() + SUBMIT_PASS_MS };
+      var b = submitButton(sc) || btn;
+      if (b) b.click();
+    });
+  }
+  document.addEventListener('click', checkBeforeSubmit, true);
+  document.addEventListener('submit', checkBeforeSubmit, true);
+
+  $(document).on('knack-scene-render.any' + EVENT_NS, function () {
+    _pass = null; _renderRead = { id: '', at: 0 };   // a new visit of the page checks afresh
+    setTimeout(guard, 60);
+  });
   $(document).on('knack-view-render.any' + EVENT_NS, function () { if (proposalIdFromHash()) setTimeout(guard, 60); });
   // The acceptance just went in: trip the wire so Back / a second tab / the
   // proposal page all read it as accepted before field_2990 moves.
@@ -261,5 +363,7 @@
     if (id && a) a.markAcceptedHere(id);
   });
   if (proposalIdFromHash()) setTimeout(guard, 0);
+  window.SCW = window.SCW || {};
+  SCW.acceptGuard = { fetchAccepted: fetchAccepted, sources: sources };
 })();
 /*** END ACCEPT PROPOSAL GUARD **********************************************/

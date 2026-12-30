@@ -55,7 +55,18 @@ function page(addr) {
 }
 const form = () => document.getElementById('view_4043');
 const notice = () => document.getElementById('scw-accept-zip-notice');
-const submitClick = () => { const b = form().querySelector('button[type="submit"]'); const e = new window.MouseEvent('click', { bubbles: true, cancelable: true }); b.dispatchEvent(e); return e.defaultPrevented; };
+// Refused = the click never reaches the form. Since 2026-12-30 the guard holds a first submit click
+// while it re-reads the acceptance count and then lets the same click through, so "reached" is
+// checked after that round trip, not off defaultPrevented.
+const submitClick = async () => {
+  const f = form(); const b = f.querySelector('button[type="submit"]');
+  let reached = 0; const h = (ev) => { if (ev.target.closest('button[type="submit"]')) reached++; };
+  f.addEventListener('click', h);
+  b.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await new Promise(r => setTimeout(r, 30));
+  f.removeEventListener('click', h);
+  return reached === 0;
+};
 const NO_ZIP = { html: '756 Fairview Rd<br />Asheville, NC', raw: { street: '756 Fairview Rd', city: 'Asheville', state: 'NC', zip: '' } };
 const WITH_ZIP = { html: '756 Fairview Rd<br />Asheville, NC 28803', raw: { street: '756 Fairview Rd', city: 'Asheville', state: 'NC', zip: '28803' } };
 
@@ -81,7 +92,7 @@ const WITH_ZIP = { html: '756 Fairview Rd<br />Asheville, NC 28803', raw: { stre
   page(undefined);
   await sleep(120);
   check('no project view on the page: the form stands, no notice, the console names the Builder step once',
-    [form().classList.contains('scw-accept-zip-hidden'), !!notice(), warns.filter(w => /no project address \(field_22\)/.test(w)).length, submitClick()],
+    [form().classList.contains('scw-accept-zip-hidden'), !!notice(), warns.filter(w => /no project address \(field_22\)/.test(w)).length, await submitClick()],
     [false, false, 1, false]);
   page(undefined);
   await sleep(120);
@@ -100,7 +111,7 @@ const WITH_ZIP = { html: '756 Fairview Rd<br />Asheville, NC 28803', raw: { stre
      notice().getAttribute('role')],
     [true, true, true, 'Address on file: 756 Fairview Rd, Asheville, NC', '#project-proposal/view-proposal/' + ID + '/', false, 'alert']);
   form().classList.remove('scw-accept-zip-hidden');            // even if the form were showing…
-  check('…a submit is refused at capture', submitClick(), true);
+  check('…a submit is refused at capture', await submitClick(), true);
 
   user = { id: 'u1', email: 'ops@getscw.com' };
   page(NO_ZIP);
