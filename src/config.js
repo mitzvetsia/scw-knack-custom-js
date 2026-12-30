@@ -549,10 +549,11 @@ window.SCW.CONFIG = window.SCW.CONFIG || {
   // record, withdraws the eSignatures request, voids the UNPAID Xero
   // invoices, writes field_3334 FLAG_withdrawn / field_3335 reason /
   // field_3336 date / field_3337 by, moves a CO back to SCW Review only when
-  // it was its newest acceptance, and posts in the project's Slack thread.
+  // it was the CO's current issue, and posts in the project's Slack thread.
+  // Make 13.08 (scenario 5139664).
   // Never emails the client or tells the Sub. Payload + reply: see the
   // module header. PLACEHOLDER = no button anywhere.
-  MAKE_ACCEPTANCE_WITHDRAW_WEBHOOK: "PLACEHOLDER",
+  MAKE_ACCEPTANCE_WITHDRAW_WEBHOOK: "https://hook.us1.make.com/ejb2hknoowo6u7z9secpso2gtzx8wyss",
   // Logins that see the button while it is tried. Empty = every ops login.
   ACCEPTANCE_WITHDRAW_PREVIEW_EMAILS: ['micah.shearer@getscw.com'],
   // "Approve without client signature" (ops-stepper.js, preview page) —

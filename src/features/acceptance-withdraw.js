@@ -135,7 +135,7 @@
       paid: 'An invoice on this acceptance has a payment on it. Nothing was withdrawn; sort the payment out in Xero first.',
       approved: 'This acceptance was approved without a signature, so it stands.',
       withdrawn: 'This acceptance is already withdrawn.',
-      'ambiguous-invoice': 'Make found more than one possible installation invoice and did not guess. Nothing was withdrawn.'
+      'ambiguous-invoice': 'This acceptance stores no invoice id, but Xero has an invoice for this quote. Make did not guess whose it is. Nothing was withdrawn; sort it out in Xero by hand.'
     }[body.error];
     return why || (body.message ? String(body.message) : 'Make refused the withdraw (' + (body.error || 'no reason given') + ').');
   }
@@ -157,7 +157,7 @@
         : '<li>There is no e-signature request on record to withdraw.</li>') +
       (info.hasInvoice
         ? '<li>Its unpaid Xero invoices (equipment and installation) are voided. If either has a payment, nothing happens and you are told.</li>'
-        : '<li>No Xero invoice is linked; Make still checks for an installation invoice and voids it if unpaid.</li>') +
+        : '<li>No Xero invoice is linked. If Xero still has an invoice for this quote, Make stops and nothing is withdrawn (sort it out in Xero by hand).</li>') +
       (info.changeOrder
         ? '<li>If this was the change order\u2019s current agreement, the change order goes back to <b>SCW Review</b>.</li>'
         : '<li>Nothing else on the project changes.</li>') +
