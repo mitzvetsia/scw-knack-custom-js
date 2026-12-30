@@ -1009,10 +1009,10 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   ("all signed" otherwise), and only a genuinely unsigned row waits. A thin sub grid without the flag columns
   falls back to the signature alone. Test: `tests/deploy-page/test-acceptance-rollup.js` (the first test to
   drive the real acceptance-card.js: a `setTimeout` that runs at once + `SCW.onViewRender` captured per view).
-- **Withdraw an acceptance (2026-12-30, bundle + Make 13.08 built, 13.08 switched OFF, NOT run live) — `acceptance-withdraw.js`**: "we need a
+- **Withdraw an acceptance (2026-12-30, bundle + Make 13.08 built and switched ON the same day; first live run = Toyota 801 #1641) — `acceptance-withdraw.js`**: "we need a
   withdraw function and status for these acceptances" (65428215720 accepted twice; a re-issued CO leaving its first agreement
   unsigned). Fields on INSTALL_acceptance (object_62), created 2026-12-30: `field_3334` FLAG_withdrawn, `field_3335` INPUT_withdrawn
-  reason, `field_3336` DATE_withdrawn, `field_3337` SYS_withdrawn by ("Name <email>"), `field_3338` SYS_xero install invoice ID (the
+  reason, `field_3336` DATE_withdrawn, `field_3337` SYS_withdrawn by ("Name (email)": Knack strips "<email>" as a tag), `field_3338` SYS_xero install invoice ID (the
   INSTALLATION invoice 10.01 [163] makes on the two-invoice route; `field_2758` holds only the equipment / combined one).
   Card (`acceptance-card.js`, view_3914 on DEPLOY): a red-outlined **Withdraw acceptance…** on a row that is not signed, not paid,
   not approved without a signature, not not-billable and not withdrawn, for `ACCEPTANCE_WITHDRAW_PREVIEW_EMAILS` (Micah) once
@@ -1040,7 +1040,7 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   → [24] CO `field_2953` = SCW Review only when `changeOrder`, the proposal reads Published (the current issue; older issues are
   Superseded) and the CO reads Sent to Client / Issued → [30] post in the project's Slack thread tagging the PM. Never emails the
   client or notifies the Sub. A two-invoice acceptance made before 12/30 has no `field_3338`: the Slack post says to void its
-  installation invoice by hand. While 13.08 is OFF a click is QUEUED by Make (the page reads the bare "Accepted" as not
+  installation invoice by hand. First live run fixes (2026-12-30): the Xero `where` needs `Reference!=null&&` before `Reference.Contains` (Xero refuses the query otherwise); [19] writes the date as `formatDate(now; "MM/DD/YYYY h:mm A"; "America/New_York")` (a bare `{{now}}` left it blank) and the author as "Name (email)". Change order invoices in Xero name the BASE quote in their Reference ("CO SW2292CO modifying SW2109 20261120-12591"), so the no-stored-id search by the CO's own quote cannot find them. While 13.08 is OFF a click is QUEUED by Make (the page reads the bare "Accepted" as not
   confirmed) and runs when it is switched on: check its queue before activating. Still to do: 11.01 / 13.06b skip withdrawn acceptances; 13.03 auto-withdraw on re-issue LATER (SW2204CO in flight). Decisions (Micah, all
   defaults): CO → SCW Review, ops only, stops counting, no client / Sub notice, Sub sees it greyed, base-scope withdraw changes
   nothing else, test on a test project. Test: `tests/deploy-page/test-acceptance-withdraw.js`.

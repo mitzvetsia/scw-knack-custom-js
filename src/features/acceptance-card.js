@@ -112,7 +112,7 @@
     withdrawn: 'field_3334',   // FLAG_withdrawn (Yes/No)
     wdReason:  'field_3335',   // INPUT_withdrawn reason
     wdAt:      'field_3336',   // DATE_withdrawn
-    wdBy:      'field_3337',   // SYS_withdrawn by ("Name <email>")
+    wdBy:      'field_3337',   // SYS_withdrawn by ("Name (email)" — Knack strips "<email>" as a tag)
     // ── Sub card only ────────────────────────────────────────────
     // Bid total on the acceptance record. Optional: a currency field, so
     // the card doesn't have to total the snapshot itself. Blank = derive
@@ -1840,7 +1840,7 @@
         kill[i].parentNode.removeChild(kill[i]);
       }
     }
-    var by = cellText(row, F.wdBy).replace(/\s*<[^>]*>\s*$/, '').trim();
+    var by = cellText(row, F.wdBy).replace(/\s*(<[^>]*>|\([^()]*@[^()]*\))\s*$/, '').trim();
     var at = cellText(row, F.wdAt).split(/\s+/)[0] || '';
     var reason = cellText(row, F.wdReason);
     var st = el.querySelector('.scw-acpt-status');
