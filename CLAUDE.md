@@ -1034,7 +1034,7 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   acceptance → 409 `withdrawn` / `signed` / `paid` / `approved` when any flag reads Yes → [5] the stored ids (`field_2758`,
   `field_3338`) → [6] Xero GET by those ids, or with none by Reference containing the quote number off `proposalLabel` → 409
   `paid` on any AmountPaid / AmountCredited, 409 `ambiguous-invoice` when no id is stored but Xero has an invoice for the quote
-  (it does not guess: a double-accepted quote's invoices share the reference) → [11] eSignatures withdraw (only with a contract
+  (it does not guess: a double-accepted quote's invoices share the reference) → [32] read the agreement's status → [11] eSignatures withdraw (only with a contract, and skipped when the agreement is already withdrawn — eSignatures answers 400 `contract-status-error` to a second withdraw, which used to roll the whole run back
   id; a refusal answers 502 `esign-failed` and Rollback, so nothing is voided or written) → [15]/[16] void each AUTHORISED invoice
   (DELETE a DRAFT / SUBMITTED one; a failed void posts a Slack warning and carries on) → [19] the four fields → [20] `{ ok: true }`
   → [24] CO `field_2953` = SCW Review only when `changeOrder`, the proposal reads Published (the current issue; older issues are
