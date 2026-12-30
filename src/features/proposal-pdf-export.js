@@ -5103,6 +5103,31 @@
   // an HTML→PDF step and stamps the file wherever the CO's sub agreement
   // should live. NOT spliced into the client html/htmlPdf — sub cost
   // never reaches the customer document.
+  /** What a CO sub-pricing row is called. Devices carry a label
+   *  (field_1958 / field_1963); service, assumption and fee lines usually
+   *  have NONE — their text lives in the labor description (field_2020,
+   *  rich text) — so read on: the product, then the description, then the
+   *  bucket. SW2204CO (2026-12-30) printed every row as "Line item". */
+  function coSubLineLabel(row, bucket) {
+    function plain(v) {
+      var s = String(v == null ? '' : v)
+        .replace(/<br\s*\/?>/gi, ' ').replace(/<\/p>\s*<p[^>]*>/gi, ' ')
+        .replace(/<[^>]*>/g, '')
+        .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+        .replace(/\s+/g, ' ').trim();
+      return s;
+    }
+    var lbl = plain(row.field_1958_raw) || plain(row.field_1963_raw);
+    if (lbl) return lbl;
+    var prod = row.field_1949_raw;
+    var prodName = plain(Array.isArray(prod) && prod[0] ? prod[0].identifier : '');
+    var desc = plain(row.field_2020_raw);
+    if (desc.length > 110) desc = desc.slice(0, 107).replace(/\s+\S*$/, '') + '…';
+    if (prodName && desc) return prodName + ' — ' + desc;
+    return prodName || desc || plain(bucket) || 'Line item';
+  }
+
   function buildCoSubBidDoc(jsonSnapshot, sowId) {
     if (!jsonSnapshot || typeof jsonSnapshot !== 'object') return '';
     var lineItems = [];
@@ -5140,7 +5165,7 @@
       var mdf = (mdfArr && mdfArr[0] && mdfArr[0].identifier) || NO_MDF;
       var bucketArr = row.field_2219_raw;
       var bucket = (bucketArr && bucketArr[0] && bucketArr[0].identifier) || '';
-      var label = (row.field_1958_raw || row.field_1963_raw || '').toString().trim() || 'Line item';
+      var label = coSubLineLabel(row, bucket);
       if (/^remove$/i.test((row.field_2965_raw || '').toString())) label += ' — removal';
       var l1 = l1ByLabel[mdf];
       if (!l1) {
@@ -5726,6 +5751,7 @@
     buildSowDocumentElements: buildSowDocumentElements,
     applyTbdToPublishPayload: applyTbdToPublishPayload,
     buildInvoiceItems: buildInvoiceItems,
+    buildCoSubBidDoc: buildCoSubBidDoc,
     // Render just the appended image sections (Site Maps / Additional
     // Photos) for a scene as an HTML string — the exact same markup the
     // published PDF/HTML appends at the end. proposal-preview-images.js

@@ -1089,8 +1089,18 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   file")**: since 2026-10-28 the frozen bid document (`field_2944`, built by sub-bid-document.js) prints its total as
   `.bid-grand-total` → "Bid total" | "$12,450.00"; `totalFromBidDoc` knew only the old `.pt-value` total, so every
   proposal published on a line-item bid showed no sub bid. It now reads both, and the "Bid total" label off the text.
-  A change order SCW priced itself (never sent to the Sub: no `field_2972` snapshot, no basis) still reads "no sub bid
-  on file" — SW2204CO. Test: `tests/deploy-page/test-acceptance-bid-doc-total.js`.
+  A change order that skipped the Sub round-trip still reads "no sub bid on file" — SW2204CO: the Sub priced it by email
+  (SVS estimate 2611177, $27,200 at 96 + 96 hours), Lee used **Skip Sub Pricing** with that PDF (`field_2981`), then
+  re-issued at 72 + 72 hours ($24,320 sub cost; SVS's estimate was not revised). Make 13.03 [230]–[232] turns the page's
+  `coSubBidHtml` into the proposal's "CO Sub Pricing" PDF (`field_2945`) but stores no HTML in `field_2944`, so the card
+  has no total to read; proposed, NOT done: [232] also writes `field_2944 = {{1.coSubBidHtml}}` (the doc's `.pt-value`
+  "CO Sub Total" is what `totalFromBidDoc` reads). The Skip modal also leaves its "$0 labor change" note seeded after the
+  box is unticked (SW2204CO's audit note says $0 labor with a real estimate attached). Test:
+  `tests/deploy-page/test-acceptance-bid-doc-total.js`.
+  **The CO sub-pricing PDF names every row (same day)**: `buildCoSubBidDoc` labelled a row off `field_1958` /
+  `field_1963` only, so every service / fee / assumption line printed as "Line item". `coSubLineLabel`: label, else
+  product (+ the labor description `field_2020`, tags stripped, 110 chars), else the description, else the bucket. Applies
+  to CO proposals published from now on. Test: `tests/proposal/test-co-sub-pricing-labels.js`.
 - **Accessory edit modal on the CO worksheet (2026-10-30) — `worksheet-v2/accessory-edit.js`**: "need to be
   able to edit the custom discount % and custom discount $ on child / accessory records — right now it's
   opening a knack native form. Can we just do a custom modal that pushes inline edits?" + "I also need to be
