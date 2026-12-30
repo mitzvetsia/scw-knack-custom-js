@@ -565,7 +565,18 @@
       var all = cell.querySelectorAll('.project-totals .pt-value, .pt-value');
       el = all.length ? all[all.length - 1] : null;
     }
-    return el ? numFromText(el.textContent) : null;
+    if (el) return numFromText(el.textContent);
+    // The line-item bid document (sub-bid-document.js, since 2026-10-28)
+    // prints its total as `.bid-grand-total` → "Bid total" | "$12,450.00".
+    var gt = cell.querySelector('.bid-grand-total');
+    if (gt) {
+      var spans = gt.querySelectorAll('span');
+      var v = numFromText((spans.length ? spans[spans.length - 1] : gt).textContent);
+      if (v != null) return v;
+    }
+    // Class stripped somewhere on the way: read the label off the text.
+    var m = (cell.textContent || '').match(/Bid total\s*\$\s*(-?[\d,]+(?:\.\d+)?)/i);
+    return m ? numFromText(m[1]) : null;
   }
 
   /** OPS ONLY — the bid-vs-SOW diff the proposal stored (F.bidDiff), as a
