@@ -1093,8 +1093,11 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   (SVS estimate 2611177, $27,200 at 96 + 96 hours), Lee used **Skip Sub Pricing** with that PDF (`field_2981`), then
   re-issued at 72 + 72 hours ($24,320 sub cost; SVS's estimate was not revised). Make 13.03 [230]–[232] turns the page's
   `coSubBidHtml` into the proposal's "CO Sub Pricing" PDF (`field_2945`) but stores no HTML in `field_2944`, so the card
-  has no total to read; proposed, NOT done: [232] also writes `field_2944 = {{1.coSubBidHtml}}` (the doc's `.pt-value`
-  "CO Sub Total" is what `totalFromBidDoc` reads). The Skip modal also leaves its "$0 labor change" note seeded after the
+  has no total to read. **Patched live the same day**: [232] also writes `field_2944 = {{1.coSubBidHtml}}` (the doc's
+  `.pt-value` "CO Sub Total" is what `totalFromBidDoc` reads; Knack strips the stylesheet, the rows and totals stay), for
+  every CO issue / preview from now on; not run live yet. SW2204CO's proposal 20261230-12937 was backfilled by hand (the
+  doc built from its own `field_2671` snapshot with the fixed labels, PUT to `field_2944`; it now reads $24,320). Earlier
+  CO proposals still have no `field_2944`. The Skip modal also leaves its "$0 labor change" note seeded after the
   box is unticked (SW2204CO's audit note says $0 labor with a real estimate attached). Test:
   `tests/deploy-page/test-acceptance-bid-doc-total.js`.
   **The CO sub-pricing PDF names every row (same day)**: `buildCoSubBidDoc` labelled a row off `field_1958` /
