@@ -3563,6 +3563,20 @@
           return;
         }
 
+        // Sub bid: never submit a document built from part of the bid (bid 498
+        // went out with 100 of its 227 items: no cameras, $12,450 of $113,215).
+        if (cfg.payloadType === 'subcontractor bid' && window.SCW && window.SCW.bidDocument &&
+            typeof window.SCW.bidDocument.completeness === 'function') {
+          var bdc = window.SCW.bidDocument.completeness();
+          if (!bdc.complete) {
+            try { if (window.SCW.recordLimit) window.SCW.recordLimit.forceFullLoad(window.SCW.bidDocument.CONFIG.hostView); } catch (eRl) {}
+            console.warn('[SCW PDF Webhook] bid document holds ' + bdc.loaded + ' of ' + bdc.total + ' items -- submit refused');
+            alert('This bid is still loading: ' + bdc.loaded + ' of ' + bdc.total + ' items are on the page. ' +
+              'Wait a few seconds for the rest, then click Submit again. If the count does not change, reload the page.');
+            return;
+          }
+        }
+
         var extra = {};
         if (cfg.trigger.recordIdInput) {
           var idInput = formEl.querySelector('input[name="' + cfg.trigger.recordIdInput + '"]');

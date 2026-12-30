@@ -1834,6 +1834,18 @@ the Claude Design mockup "Sub Bid PDF — Line-Item Mockup" built from survey SR
   it uploads the CSV to the asset store with the session token and PUTs the asset onto the bid
   (`qboInvoiceCsvAssetId` then rides the payload); unset, it resolves at once. Bounded by
   `attachTimeoutMs`; never blocks the submit.
+- **A bid document built from part of the bid (found 2026-12-30)**: view_3550 loads Knack's Builder page size (100)
+  and change-record-limit.js pages the rest in. Nothing checked the document was complete before submit, so two bids went
+  out built from their first 100 rows: **B498** (Toyota 801 SW2109, 227 items, submitted 11/20: every camera and switch
+  missing, document $12,450 vs Knack's Total Bid `field_2407` $113,215) and **B487** (WestRock SW2059, 271 items, 11/05:
+  $56,545 vs $89,665). The PDF (`field_2626`), the stored document (`field_2703`) and the proposal's copy (`field_2944`)
+  carry the short version; the bid records and the SOW are complete. Why the page-through did not finish for them is not
+  known. Now `SCW.bidDocument.completeness()` (`{ loaded, total, complete }`, the total off the model or "of N"),
+  `ensureFullPage` asks `SCW.recordLimit.forceFullLoad` (exported by change-record-limit.js) instead of re-fetching (a
+  fetch brings back page 1 only), the page shows a red "Still loading this bid: N of M items" note, and the submit
+  (`proposal-pdf-export.js` captureHandler) refuses while it is short. Scan of all 577 bids: 141 carry the new document;
+  those two are short, four more differ by $270–$1,300 (edits after submit). Test:
+  `tests/bid-document/test-bid-document-partial.js`.
 - Test: `tests/bid-document/test-bid-document.js` over `fixtures/sr20-bid-items.json` (the SR20 dump's rows
   in model shape: B465 with four brackets under their cameras, B24 with the closing list, the priced
   no-sub-bid items, project-wide services; the submit payload end to end; the edge cases; the CSV header

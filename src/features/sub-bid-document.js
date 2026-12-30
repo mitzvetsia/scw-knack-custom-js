@@ -878,26 +878,35 @@
       return m && m.attributes ? m.attributes : m;
     });
   }
-  var _truncTries = {};
-  function ensureFullPage(viewKey) {          // the grid must hold EVERY item (change-record-limit.js sets 1000/page too)
+  /** How much of the bid the grid holds: { loaded, total, complete }.
+   *  view_3550 loads Knack's Builder page size (100); change-record-limit.js
+   *  pages the rest in. Bid 498 (Toyota 801, 227 items) and B487 (WestRock,
+   *  271) were submitted with only the first 100 rows: every camera missing,
+   *  the PDF and the proposal's sub figure short by tens of thousands. A
+   *  total that cannot be read counts as complete (nothing to compare). */
+  function completeness(viewKey) {
+    viewKey = viewKey || CONFIG.hostView;
+    var v = typeof Knack !== 'undefined' && Knack.views && Knack.views[viewKey];
+    var data = v && v.model && v.model.data;
+    var loaded = data && data.models ? data.models.length : 0;
+    var total = null;
+    var rl = window.SCW && window.SCW.recordLimit;
+    if (rl && typeof rl.totalOf === 'function') { try { total = rl.totalOf(viewKey, data); } catch (e) { total = null; } }
+    if (total == null && data) {
+      total = data.total_records != null ? data.total_records
+        : (data.pagination_meta && data.pagination_meta.total_records);
+    }
+    if (typeof total !== 'number' || isNaN(total)) total = null;
+    return { loaded: loaded, total: total, complete: total == null || loaded >= total };
+  }
+  function ensureFullPage(viewKey) {          // the grid must hold EVERY item
     try {
-      var v = Knack.views && Knack.views[viewKey];
-      var mv = v && v.model && v.model.view;
-      if (mv && mv.rows_per_page !== 1000 && mv.rows_per_page !== '1000') {
-        mv.rows_per_page = 1000;
-        if (mv.source) mv.source.limit = 1000;
-      }
-      var data = v && v.model && v.model.data;
-      var loaded = data && data.models ? data.models.length : 0;
-      var total = data && (data.total_records != null ? data.total_records
-        : (data.pagination_meta && data.pagination_meta.total_records));
-      if (total != null && loaded < total && loaded > 0) {
-        var tries = _truncTries[viewKey] || 0;
-        if (tries < 2 && document.getElementById(viewKey)) {
-          _truncTries[viewKey] = tries + 1;
-          console.warn(NS + ' ' + viewKey + ' holds ' + loaded + ' of ' + total + ' items — refetching');
-          v.model.fetch();
-          return false;
+      var c = completeness(viewKey);
+      if (!c.complete && c.loaded > 0) {
+        var rl = window.SCW && window.SCW.recordLimit;
+        if (rl && typeof rl.forceFullLoad === 'function') {
+          console.warn(NS + ' ' + viewKey + ' holds ' + c.loaded + ' of ' + c.total + ' items — paging in the rest');
+          rl.forceFullLoad(viewKey);       // re-fires this view's render when it lands
         }
       }
     } catch (e) { /* best effort */ }
@@ -934,6 +943,7 @@
       '.' + ROOT_CLASS + ' { margin: 0 0 24px; }',
       '.' + ROOT_CLASS + ' .scw-bid-doc-body { box-shadow: 0 1px 3px rgba(15, 23, 42, .12), 0 0 0 1px #e2e8f0; border-radius: 4px; }',
       '.' + ROOT_CLASS + ' .scw-bid-doc-note { margin: 0 0 10px; padding: 8px 12px; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 4px; font: 12px/1.45 ' + FONT + '; color: #92400e; }',
+      '.' + ROOT_CLASS + ' .scw-bid-doc-note--partial { background: #fef2f2; border-color: #fca5a5; color: #991b1b; }',
       '.' + ROOT_CLASS + ' .scw-bid-doc-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 0 0 12px; font: 12px/1.45 ' + FONT + '; color: #475569; }',
       '.' + ROOT_CLASS + ' .scw-bid-doc-csv { appearance: none; background: #fff; border: 1px solid #cbd5e1; border-radius: 4px; padding: 7px 12px; font: 600 12px/1.2 ' + FONT + '; color: #07467c; cursor: pointer; }',
       '.' + ROOT_CLASS + ' .scw-bid-doc-csv:hover { border-color: #07467c; background: #eef6ff; }',
@@ -964,6 +974,11 @@
       root.appendChild(el);
     }
     var note = '';
+    var cmp = completeness(viewKey);
+    if (!cmp.complete) {
+      note += '<div class="scw-bid-doc-note scw-bid-doc-note--partial"><b>Still loading this bid:</b> ' + cmp.loaded + ' of ' + cmp.total +
+        ' items so far. The totals below are incomplete. Submit is held until every item is on the page; if this note does not clear in a few seconds, reload the page.</div>';
+    }
     var missing = missingColumns(records);
     if (missing.length) {
       if (!_warned[viewKey]) {
@@ -971,7 +986,7 @@
         console.warn(NS + ' ' + viewKey + ' is missing columns the bid document reads — add them to the view in Builder (hidden is fine): ' + missing.join(', '));
       }
       if (window.SCW && typeof window.SCW.isInternalUser === 'function' && window.SCW.isInternalUser()) {
-        note = '<div class="scw-bid-doc-note"><b>Builder:</b> ' + esc(viewKey) + ' is missing columns the bid document reads — ' +
+        note += '<div class="scw-bid-doc-note"><b>Builder:</b> ' + esc(viewKey) + ' is missing columns the bid document reads — ' +
           esc(missing.join(', ')) + '. Those details are left off the page and the PDF until the columns exist. (Shown to SCW staff only.)</div>';
       }
     }
@@ -1009,6 +1024,7 @@
   window.SCW.bidDocument = {
     CONFIG: CONFIG,
     owns: function (viewKey) { return viewKey === CONFIG.hostView; },
+    completeness: completeness,
     build: build,
     bodyHtml: bodyHtml,
     documentHtmlOf: documentHtml,

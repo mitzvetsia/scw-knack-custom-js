@@ -357,6 +357,10 @@
     }
     next();
   }
+  // Other modules (sub-bid-document.js) page a short grid through here
+  // instead of re-fetching it: a fetch brings back page 1 only.
+  window.SCW = window.SCW || {};
+  window.SCW.recordLimit = { forceFullLoad: forceFullLoad, totalOf: totalOf };
 })();
 
 
