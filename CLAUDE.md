@@ -1844,7 +1844,7 @@ the Claude Design mockup "Sub Bid PDF — Line-Item Mockup" built from survey SR
   `ensureFullPage` asks `SCW.recordLimit.forceFullLoad` (exported by change-record-limit.js) instead of re-fetching (a
   fetch brings back page 1 only), the page shows a red "Still loading this bid: N of M items" note, and the submit
   (`proposal-pdf-export.js` captureHandler) refuses while it is short. Scan of all 577 bids: 141 carry the new document;
-  those two are short, four more differ by $270–$1,300 (edits after submit). Test:
+  those two are short, four more differ by $270–$1,300 (edits after submit). **Backfilled 2026-12-30**: both SW2109 proposals (20261120-12591 published / accepted, and the superseded one) got `field_2944` rebuilt from all 227 bid items by the module's own `build` ($113,215, a fact line saying it was rebuilt); SW2059's eight proposals never stored a bid document, so nothing to fix there. The Sub's PDFs (`field_2626`) and the bids' `field_2703` stay short until the Sub resubmits. Test:
   `tests/bid-document/test-bid-document-partial.js`.
 - Test: `tests/bid-document/test-bid-document.js` over `fixtures/sr20-bid-items.json` (the SR20 dump's rows
   in model shape: B465 with four brackets under their cameras, B24 with the closing list, the priced
