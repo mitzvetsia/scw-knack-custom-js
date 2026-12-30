@@ -288,6 +288,7 @@ cat \
   src/features/co-header-card.js \
   src/features/co-stage-strip.js \
   src/features/questionnaire-deployment-audit.js \
+  src/features/acceptance-withdraw.js \
   src/features/acceptance-card.js \
   src/features/questionnaire-card.js \
   src/features/co-cards.js \

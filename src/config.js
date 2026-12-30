@@ -544,6 +544,17 @@ window.SCW.CONFIG = window.SCW.CONFIG || {
   // Logins that see the Close button while 13.07 is being tried. Empty =
   // every ops login on the CO page.
   CO_CLOSE_PREVIEW_EMAILS: ['micah.shearer@getscw.com', 'jon.carter@getscw.com'],
+  // "Withdraw acceptance…" (acceptance-withdraw.js, the acceptances card on
+  // DEPLOY, view_3914; 2026-12-30). One POST per click; Make re-checks the
+  // record, withdraws the eSignatures request, voids the UNPAID Xero
+  // invoices, writes field_3334 FLAG_withdrawn / field_3335 reason /
+  // field_3336 date / field_3337 by, moves a CO back to SCW Review only when
+  // it was its newest acceptance, and posts in the project's Slack thread.
+  // Never emails the client or tells the Sub. Payload + reply: see the
+  // module header. PLACEHOLDER = no button anywhere.
+  MAKE_ACCEPTANCE_WITHDRAW_WEBHOOK: "PLACEHOLDER",
+  // Logins that see the button while it is tried. Empty = every ops login.
+  ACCEPTANCE_WITHDRAW_PREVIEW_EMAILS: ['micah.shearer@getscw.com'],
   // "Approve without client signature" (ops-stepper.js, preview page) —
   // stepId 'approve-without-signature', the normal FULL Issue publish
   // payload (html, htmlPdf, jsonString, invoiceItems, totals …) plus

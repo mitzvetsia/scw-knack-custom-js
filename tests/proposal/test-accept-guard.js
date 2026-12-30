@@ -80,6 +80,13 @@ function reset(b, tok) { behave = b; token = tok; gets.length = 0; reached = 0; 
   scene(); await wait(120);
   check('re-rendered with the wire tripped: form replaced by the notice, link back to the proposal', [form().classList.contains('scw-accept-guard-hidden'), !!notice(), notice() && notice().querySelector('a').getAttribute('href')], [true, true, '#project-proposal/view-proposal/' + ID + '/']);
 
+  // 1b. The wire expires (2026-12-30: an acceptance can be withdrawn): a marker older than
+  //     10 minutes no longer counts, and is removed; the record decides.
+  window.localStorage.setItem('scw:proposal-accepted:' + ID, new Date(Date.now() - 11 * 60 * 1000).toISOString());
+  check('an 11-minute-old wire no longer counts and is cleared', [A.acceptedHereAt(ID), window.localStorage.getItem('scw:proposal-accepted:' + ID)], ['', null]);
+  window.localStorage.setItem('scw:proposal-accepted:' + ID, new Date(Date.now() - 60 * 1000).toISOString());
+  check('a 1-minute-old wire still counts', !!A.acceptedHereAt(ID), true);
+
   // 2. Logged-out customer: the staff view would answer 401 — never asked.
   reset({ pub: 2, staff: 'deny' }, ''); scene(); await wait(120);
   check('logged out, already accepted: blocked off the public view, the staff view never asked', [form().classList.contains('scw-accept-guard-hidden'), !!notice(), gets], [true, true, [PUB]]);

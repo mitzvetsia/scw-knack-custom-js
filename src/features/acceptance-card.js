@@ -107,6 +107,12 @@
     bidPdfProp:'field_2945',   // read-only: lives on the proposal
     xeroEst:   'field_2948',   // SYS_xero estimate link (URL)
     contract:  'field_1843',   // esignatures.com contract id (uuid)
+    // 2026-12-30: a withdrawn acceptance (acceptance-withdraw.js → Make).
+    // Kept for history, counted nowhere. Blank when the grid lacks them.
+    withdrawn: 'field_3334',   // FLAG_withdrawn (Yes/No)
+    wdReason:  'field_3335',   // INPUT_withdrawn reason
+    wdAt:      'field_3336',   // DATE_withdrawn
+    wdBy:      'field_3337',   // SYS_withdrawn by ("Name <email>")
     // ── Sub card only ────────────────────────────────────────────
     // Bid total on the acceptance record. Optional: a currency field, so
     // the card doesn't have to total the snapshot itself. Blank = derive
@@ -1235,6 +1241,12 @@
       '.scw-acpt-pill.is-no  { background: #fef3c7; border-color: #fde68a; color: #92400e; }',
       '.scw-acpt-pill.is-dup { background: #fee2e2; border-color: #fca5a5; color: #b91c1c; }',
       '.scw-acpt-pill.is-nb  { background: #f1f5f9; border-color: #cbd5e1; color: #475569; }',
+      '.scw-acpt-pill.is-wd  { background: #f1f5f9; border-color: #94a3b8; color: #334155; }',
+      '.scw-acpt-row--withdrawn { opacity: .62; }',
+      '.scw-acpt-row--withdrawn .scw-acpt-title { text-decoration: line-through; }',
+      '.scw-acpt-row--withdrawn .scw-acpt-col { text-decoration: line-through; }',
+      '.scw-acpt-btn--withdraw { background: #fff; border: 1px solid #fca5a5; color: #b91c1c; }',
+      '.scw-acpt-btn--withdraw:hover { background: #fef2f2; }',
       '.scw-acpt-reason { margin-top: 6px; font: 400 12.5px/1.45 system-ui, sans-serif; color: #475569;',
       '  max-width: 520px; }',
       '.scw-acpt-reason__lbl { font: 700 10px/1 system-ui, sans-serif; letter-spacing: .08em;',
@@ -1802,7 +1814,48 @@
    *  tallies count these as settled, never as "awaiting signature":
    *  2026-10-30, two not-billable COs kept the Paperwork tile on "Waiting"
    *  with "2 change orders awaiting signature". */
+  function isWithdrawnRow(row) {
+    return !!F.withdrawn && isYes(cellText(row, F.withdrawn));
+  }
+  /** A withdrawn row keeps its documents readable but loses everything
+   *  that acts on it: the status pills become one "Withdrawn" pill, the
+   *  money is struck through, and the editors / greenlight / questionnaire
+   *  buttons go. Ops sees who, when and why; the Sub sees the pill only. */
+  function markWithdrawn(el, row, forSub) {
+    if (!el) return;
+    el.classList.add('scw-acpt-row--withdrawn');
+    var kill = el.querySelectorAll('[data-edit-field], [data-remove-field], [data-greenlight], ' +
+      '[data-proxy="action"], [data-withdraw], .scw-acpt-doc__edit');
+    for (var i = 0; i < kill.length; i++) {
+      if (kill[i].classList.contains('scw-acpt-doc--missing')) {
+        kill[i].parentNode && kill[i].parentNode.removeChild(kill[i]);
+      } else if (kill[i].parentNode) {
+        kill[i].parentNode.removeChild(kill[i]);
+      }
+    }
+    var by = cellText(row, F.wdBy).replace(/\s*<[^>]*>\s*$/, '').trim();
+    var at = cellText(row, F.wdAt).split(/\s+/)[0] || '';
+    var reason = cellText(row, F.wdReason);
+    var st = el.querySelector('.scw-acpt-status');
+    if (st) {
+      st.innerHTML = '<span class="scw-acpt-pill is-wd" title="Withdrawn' +
+        (forSub ? '' : (by ? ' by ' + esc(by) : '') + (at ? ' on ' + esc(at) : '')) +
+        '. It is kept for history and counts nowhere.">' +
+        '<span>Withdrawn' + (at ? ' \u00b7 ' + esc(at) : '') + '</span></span>';
+    }
+    if (!forSub && reason && st && st.parentNode) {
+      var why = document.createElement('div');
+      why.className = 'scw-acpt-reason';
+      why.title = reason;
+      why.innerHTML = '<span class="scw-acpt-reason__lbl">Why</span>' + esc(reason) +
+        (by ? ' \u00b7 ' + esc(by) : '');
+      var oldWhy = st.parentNode.querySelector('.scw-acpt-reason');
+      if (oldWhy) oldWhy.parentNode.removeChild(oldWhy);
+      st.parentNode.insertBefore(why, st.nextSibling);
+    }
+  }
   function isAcceptedRow(row) {
+    if (isWithdrawnRow(row)) return false;
     return isYes(cellText(row, F.signed)) ||
            isYes(cellText(row, F.noSig)) || isYes(cellText(row, F.notBill));
   }
@@ -2562,6 +2615,37 @@
     var actBtn = card.querySelector('[data-proxy="action"]');
     if (actBtn && actionA) actBtn.addEventListener('click', function () { actionA.click(); });
 
+    // "Withdraw acceptance…" — ops only, and only on an acceptance nothing
+    // has happened on yet (acceptance-withdraw.js decides both).
+    var WD = window.SCW && SCW.acceptanceWithdraw;
+    if (WD && !SUB_VIEWS[viewKey] && WD.allowed() &&
+        WD.eligible({ signed: signed, noSig: noSig, notBill: notBill, paid: paid,
+                      withdrawn: isWithdrawnRow(row) })) {
+      var acts = card.querySelector('.scw-acpt-actions');
+      if (acts) {
+        var wdBtn = document.createElement('button');
+        wdBtn.type = 'button';
+        wdBtn.className = 'scw-acpt-btn scw-acpt-btn--withdraw';
+        wdBtn.setAttribute('data-withdraw', '1');
+        wdBtn.title = 'Withdraw this unsigned, unpaid acceptance: the e-signature request and the unpaid invoices go with it';
+        wdBtn.textContent = 'Withdraw acceptance\u2026';
+        acts.appendChild(wdBtn);
+        wdBtn.addEventListener('click', function () {
+          WD.open({
+            acceptanceId: recId,
+            proposalId: propId,
+            proposalLabel: propTxt,
+            changeOrder: isCo,
+            contractId: contractId,
+            hasInvoice: !!xeroA
+          }, function () {
+            toast('Acceptance withdrawn.');
+            refreshAcptView(viewKey);
+          }, function () { refreshAcptView(viewKey); });
+        });
+      }
+    }
+
     // Row state the greenlight payload carries, snapshotted at build time.
     var glInfo = {
       proposalId:    propId,
@@ -2890,6 +2974,7 @@
   function buildProjectMoney(entries, forSub) {
     var acc = [], pend = [], i;
     for (i = 0; i < entries.length; i++) {
+      if (entries[i].withdrawn) continue;   // withdrawn: in no total
       (entries[i].accepted === false ? pend : acc).push(entries[i]);
     }
     var ps = sumEntries(pend);
@@ -2993,10 +3078,14 @@
     var dups = dupTokensFor(VIEW, rows);
     _dupTokens = dups.byToken;
     var ordered = orderRows(VIEW, rows);   // base scope first, then COs oldest → newest
+    var pendingN = 0;
     for (var ri = 0; ri < ordered.length; ri++) {
-      if (isAcceptedRow(ordered[ri])) { signedCount++; if (isNoSigRow(ordered[ri])) noSigCount++; }
-      else if (isCoRow(VIEW, ordered[ri])) pendingCo++;
+      var wdRow = isWithdrawnRow(ordered[ri]);
+      if (wdRow) { /* counted nowhere */ }
+      else if (isAcceptedRow(ordered[ri])) { signedCount++; if (isNoSigRow(ordered[ri])) noSigCount++; }
+      else { pendingN++; if (isCoRow(VIEW, ordered[ri])) pendingCo++; }
       var entry = buildSubRow(VIEW, ordered[ri], bySow);
+      if (wdRow) { entry.withdrawn = true; markWithdrawn(entry.el, ordered[ri], true); }
       entries.push(entry);
       card.appendChild(entry.el);
     }
@@ -3005,7 +3094,7 @@
     var foot = buildProjectMoney(entries, true);
     if (foot) card.appendChild(foot);
     viewEl.appendChild(card);
-    rollup(viewEl, rows.length - signedCount, pendingCo, dups.rows, noSigCount);
+    rollup(viewEl, pendingN, pendingCo, dups.rows, noSigCount);
   }
 
   /** A change-order acceptance: the SOW number's CO suffix (SW1418CO) when
@@ -3033,9 +3122,11 @@
   function orderRows(viewKey, rows) {
     var list = [], i;
     for (i = 0; i < rows.length; i++) {
-      list.push({ row: rows[i], co: isCoRow(viewKey, rows[i]) ? 1 : 0, key: chronoKey(rows[i], i) });
+      list.push({ row: rows[i], wd: isWithdrawnRow(rows[i]) ? 1 : 0,
+                  co: isCoRow(viewKey, rows[i]) ? 1 : 0, key: chronoKey(rows[i], i) });
     }
     list.sort(function (a, b) {
+      if (a.wd !== b.wd) return a.wd - b.wd;   // withdrawn ones sink to the bottom
       if (a.co !== b.co) return a.co - b.co;
       for (var k = 0; k < 4; k++) if (a.key[k] !== b.key[k]) return a.key[k] - b.key[k];
       return 0;
@@ -3051,7 +3142,7 @@
   function dupTokensFor(viewKey, rows) {
     var counts = {}, dups = {}, n = 0;
     for (var i = 0; i < rows.length; i++) {
-      if (isCoRow(viewKey, rows[i])) continue;
+      if (isCoRow(viewKey, rows[i]) || isWithdrawnRow(rows[i])) continue;
       var t = sowTokenOf(rows[i]);
       if (!t) continue;
       counts[t] = (counts[t] || 0) + 1;
@@ -3060,7 +3151,7 @@
     return { byToken: dups, rows: n };
   }
   function isDupRow(viewKey, row) {
-    return !isCoRow(viewKey, row) && !!_dupTokens[sowTokenOf(row)];
+    return !isCoRow(viewKey, row) && !isWithdrawnRow(row) && !!_dupTokens[sowTokenOf(row)];
   }
   /** Accordion-header tally: "N awaiting signature" (amber) / "all signed"
    *  (green), plus the attention flag the deploy nav's amber dot reads.
@@ -3164,15 +3255,17 @@
     // change orders oldest → newest. The tally below still counts what
     // waits (the pill + the amber dot say so); it no longer reorders.
     var entries = [];
-    var signedCount = 0, pendingCo = 0, noSigCount = 0;
+    var signedCount = 0, pendingCo = 0, noSigCount = 0, pendingN = 0;
     var dups = dupTokensFor(VIEW, rows);
     _dupTokens = dups.byToken;
     var ordered = orderRows(VIEW, rows);
     for (var ri = 0; ri < ordered.length; ri++) {
       var r = ordered[ri];
-      // Settled = e-signed OR approved without a signature (isAcceptedRow).
-      if (isAcceptedRow(r)) { signedCount++; if (isNoSigRow(r)) noSigCount++; }
-      else if (isCoRow(VIEW, r)) pendingCo++;
+      // Settled = e-signed OR approved without a signature (isAcceptedRow);
+      // a withdrawn acceptance is neither settled nor waiting.
+      if (isWithdrawnRow(r)) { /* counted nowhere */ }
+      else if (isAcceptedRow(r)) { signedCount++; if (isNoSigRow(r)) noSigCount++; }
+      else { pendingN++; if (isCoRow(VIEW, r)) pendingCo++; }
       entries.push({ row: r });
     }
 
@@ -3193,6 +3286,7 @@
     var built = [];
     for (var ei = 0; ei < entries.length; ei++) {
       var made = buildCard(VIEW, entries[ei].row, bySow, moneyCols, survey);
+      if (isWithdrawnRow(entries[ei].row)) { made.withdrawn = true; markWithdrawn(made.el, entries[ei].row, false); }
       built.push(made);
       card.appendChild(made.el);
     }
@@ -3232,7 +3326,7 @@
 
     // Rollup badge in the accordion header bar — visible without
     // expanding; the attention attribute feeds the deploy nav's amber dot.
-    rollup(viewEl, rows.length - signedCount, pendingCo, dups.rows, noSigCount);
+    rollup(viewEl, pendingN, pendingCo, dups.rows, noSigCount);
   }
 
   if (window.SCW && typeof SCW.onViewRender === 'function') {

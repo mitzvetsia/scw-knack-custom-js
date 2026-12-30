@@ -1009,6 +1009,31 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   ("all signed" otherwise), and only a genuinely unsigned row waits. A thin sub grid without the flag columns
   falls back to the signature alone. Test: `tests/deploy-page/test-acceptance-rollup.js` (the first test to
   drive the real acceptance-card.js: a `setTimeout` that runs at once + `SCW.onViewRender` captured per view).
+- **Withdraw an acceptance (2026-12-30, bundle built, Make scenario NOT built yet) — `acceptance-withdraw.js`**: "we need a
+  withdraw function and status for these acceptances" (65428215720 accepted twice; a re-issued CO leaving its first agreement
+  unsigned). Fields on INSTALL_acceptance (object_62), created 2026-12-30: `field_3334` FLAG_withdrawn, `field_3335` INPUT_withdrawn
+  reason, `field_3336` DATE_withdrawn, `field_3337` SYS_withdrawn by ("Name <email>"), `field_3338` SYS_xero install invoice ID (the
+  INSTALLATION invoice 10.01 [163] makes on the two-invoice route; `field_2758` holds only the equipment / combined one).
+  Card (`acceptance-card.js`, view_3914 on DEPLOY): a red-outlined **Withdraw acceptance…** on a row that is not signed, not paid,
+  not approved without a signature, not not-billable and not withdrawn, for `ACCEPTANCE_WITHDRAW_PREVIEW_EMAILS` (Micah) once
+  `MAKE_ACCEPTANCE_WITHDRAW_WEBHOOK` is set (PLACEHOLDER = no button). Window: required reason, what happens, `Keep it | Withdraw
+  acceptance`; one POST `{ stepId: 'withdraw-acceptance', acceptanceId, proposalId, proposalLabel, changeOrder, contractId, reason,
+  withdrawnBy }`; the row flips only on Make's `{ ok: true }` (refusals `signed` / `paid` / `approved` / `withdrawn` /
+  `ambiguous-invoice` are worded). A withdrawn row (both ops and the Sub's view_4066) sinks to the bottom, greyed and struck
+  through, one "Withdrawn · date" pill; ops also sees the reason and who; no editors, greenlight, questionnaire or withdraw; it is
+  in no total, no "awaiting signature" count and never a duplicate. Other acceptance readers (co-cards, co-stage-strip,
+  install-as-quoted, shipments) key on SIGNED, which a withdrawn acceptance never is, so they need nothing. The accept tripwire
+  (`published-proposal-render.js acceptedHereAt`) now expires after 10 minutes so a withdrawn proposal's Accept button can come
+  back. **Builder, still to do**: the count filter on SYS_acceptances count `field_2990` (object_125) "FLAG_withdrawn is not Yes"
+  (the Knack MCP cannot set count filters; until then a withdrawn acceptance still counts as accepted and the Accept button stays
+  hidden — the safe direction); `field_3334`–`field_3337` as columns on view_3914, `field_3334` on view_4066 and view_4164.
+  **Make, still to do**: 10.01 save `{{163.InvoiceID}}` into `field_3338` after [163] (needs approval); the withdraw scenario
+  (re-read → refuse if signed / paid / approved / withdrawn → Xero invoices by `field_2758` + `field_3338`, else by reference,
+  exactly one, refuse on any payment → eSignatures withdraw `field_1843` (keychain 18629, the 13.07 [11] request) → void → write the
+  four fields → CO back to SCW Review only when it was the CO's newest acceptance → Slack thread; never the client, never the Sub);
+  11.01 / 13.06b skip withdrawn acceptances; 13.03 auto-withdraw on re-issue LATER (SW2204CO in flight). Decisions (Micah, all
+  defaults): CO → SCW Review, ops only, stops counting, no client / Sub notice, Sub sees it greyed, base-scope withdraw changes
+  nothing else, test on a test project. Test: `tests/deploy-page/test-acceptance-withdraw.js`.
 - **Remove (or replace) a signed PDF on an acceptance (2026-10-30)**: "I need the ability to remove a signed
   PDF document from an acceptance record." The acceptance card's uploader modal had carried a "Remove file"
   button since 2026-10-02, but `fileSlot`'s proposal-sourced guard read `fk !== F.bidPdf`, which sent a

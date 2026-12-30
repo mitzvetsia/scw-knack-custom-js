@@ -637,9 +637,24 @@
     if (!id) return;
     try { window.localStorage.setItem(TRIPWIRE_PREFIX + id, new Date().toISOString()); } catch (e) { /* optional */ }
   }
+  // The tripwire only has to bridge the seconds until field_2990 catches
+  // up. After TRIPWIRE_TTL_MS the record decides alone (2026-12-30: an
+  // acceptance can now be WITHDRAWN, which drops the count back to 0, and a
+  // marker that never expired would hide the Accept button in that browser
+  // for good). An expired marker is removed.
+  var TRIPWIRE_TTL_MS = 10 * 60 * 1000;
   function acceptedHereAt(id) {
     if (!id) return '';
-    try { return window.localStorage.getItem(TRIPWIRE_PREFIX + id) || ''; } catch (e) { return ''; }
+    try {
+      var v = window.localStorage.getItem(TRIPWIRE_PREFIX + id) || '';
+      if (!v) return '';
+      var t = Date.parse(v);
+      if (!isNaN(t) && Date.now() - t > TRIPWIRE_TTL_MS) {
+        window.localStorage.removeItem(TRIPWIRE_PREFIX + id);
+        return '';
+      }
+      return v;
+    } catch (e) { return ''; }
   }
   function isProposalAccepted() {
     var attrs = readPublishedProposalAttrs();
