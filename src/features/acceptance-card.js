@@ -1242,11 +1242,18 @@
       '.scw-acpt-pill.is-dup { background: #fee2e2; border-color: #fca5a5; color: #b91c1c; }',
       '.scw-acpt-pill.is-nb  { background: #f1f5f9; border-color: #cbd5e1; color: #475569; }',
       '.scw-acpt-pill.is-wd  { background: #f1f5f9; border-color: #94a3b8; color: #334155; }',
+      '.scw-acpt-wdfold { margin-top: 10px; border-top: 1px dashed #e2e8f0; padding-top: 8px; }',
+      '.scw-acpt-wdfold > summary { cursor: pointer; font: 600 12px/1.4 system-ui, sans-serif; color: #64748b;',
+      '  list-style: revert; padding: 2px 0; }',
+      '.scw-acpt-wdfold > summary:hover { color: #334155; }',
+      '.scw-acpt-wdfold[open] > summary { margin-bottom: 6px; }',
       '.scw-acpt-row--withdrawn { opacity: .62; }',
       '.scw-acpt-row--withdrawn .scw-acpt-title { text-decoration: line-through; }',
       '.scw-acpt-row--withdrawn .scw-acpt-col { text-decoration: line-through; }',
-      '.scw-acpt-btn--withdraw { background: #fff; border: 1px solid #fca5a5; color: #b91c1c; }',
-      '.scw-acpt-btn--withdraw:hover { background: #fef2f2; }',
+      '.scw-acpt-wdlink { align-self: center; background: none; border: 0; padding: 0 2px; cursor: pointer;',
+      '  font: 600 12px/1.4 system-ui, sans-serif; color: #b91c1c; text-decoration: underline;',
+      '  text-decoration-color: #fca5a5; text-underline-offset: 2px; }',
+      '.scw-acpt-wdlink:hover { color: #991b1b; text-decoration-color: currentColor; }',
       '.scw-acpt-reason { margin-top: 6px; font: 400 12.5px/1.45 system-ui, sans-serif; color: #475569;',
       '  max-width: 520px; }',
       '.scw-acpt-reason__lbl { font: 700 10px/1 system-ui, sans-serif; letter-spacing: .08em;',
@@ -2621,14 +2628,16 @@
     if (WD && !SUB_VIEWS[viewKey] && WD.allowed() &&
         WD.eligible({ signed: signed, noSig: noSig, notBill: notBill, paid: paid,
                       withdrawn: isWithdrawnRow(row) })) {
-      var acts = card.querySelector('.scw-acpt-actions');
+      // A quiet text link beside the status pills ("Agreement not signed ·
+      // Withdraw…"), not a button among the document tiles.
+      var acts = card.querySelector('.scw-acpt-status');
       if (acts) {
         var wdBtn = document.createElement('button');
         wdBtn.type = 'button';
-        wdBtn.className = 'scw-acpt-btn scw-acpt-btn--withdraw';
+        wdBtn.className = 'scw-acpt-wdlink';
         wdBtn.setAttribute('data-withdraw', '1');
         wdBtn.title = 'Withdraw this unsigned, unpaid acceptance: the e-signature request and the unpaid invoices go with it';
-        wdBtn.textContent = 'Withdraw acceptance\u2026';
+        wdBtn.textContent = 'Withdraw\u2026';
         acts.appendChild(wdBtn);
         wdBtn.addEventListener('click', function () {
           WD.open({
@@ -3087,7 +3096,13 @@
       var entry = buildSubRow(VIEW, ordered[ri], bySow);
       if (wdRow) { entry.withdrawn = true; markWithdrawn(entry.el, ordered[ri], true); }
       entries.push(entry);
-      card.appendChild(entry.el);
+      if (!wdRow) card.appendChild(entry.el);
+    }
+    var subWd = entries.filter(function (e) { return e.withdrawn; });
+    var subFold = withdrawnFold(viewEl, ordered.length, subWd.length);
+    if (subFold) {
+      subWd.forEach(function (e) { subFold.appendChild(e.el); });
+      card.appendChild(subFold);
     }
     // The SAME footer element the ops card uses, so the running total
     // lands in the same column on both pages.
@@ -3119,6 +3134,28 @@
     var sw = txt.match(/\bSW\s*-?\s*(\d+)/i);
     return [q ? +q[1] : 0, q ? +q[2] : 0, sw ? +sw[1] : 0, order];
   }
+  /** Withdrawn acceptances fold into one closed "N withdrawn" disclosure at
+   *  the bottom of the card (2026-12-30: "withdrawn acceptances should
+   *  collapse and be tucked away"), and the accordion count that the DEPLOY
+   *  Paperwork tile reads leaves them out (data-scw-acc-count, honoured by
+   *  ktl-accordion.js computeCount). Returns the element to hold them, or
+   *  null when there are none. */
+  function withdrawnFold(viewEl, rowCount, wdCount) {
+    var live = String(Math.max(0, rowCount - wdCount));
+    if (wdCount) {
+      if (viewEl.getAttribute('data-scw-acc-count') !== live) viewEl.setAttribute('data-scw-acc-count', live);
+    } else if (viewEl.hasAttribute('data-scw-acc-count')) {
+      viewEl.removeAttribute('data-scw-acc-count');
+    }
+    if (!wdCount) return null;
+    var fold = document.createElement('details');
+    fold.className = 'scw-acpt-wdfold';
+    var sum = document.createElement('summary');
+    sum.textContent = wdCount + ' withdrawn ' + (wdCount === 1 ? 'agreement' : 'agreements');
+    fold.appendChild(sum);
+    return fold;
+  }
+
   function orderRows(viewKey, rows) {
     var list = [], i;
     for (i = 0; i < rows.length; i++) {
@@ -3288,8 +3325,10 @@
       var made = buildCard(VIEW, entries[ei].row, bySow, moneyCols, survey);
       if (isWithdrawnRow(entries[ei].row)) { made.withdrawn = true; markWithdrawn(made.el, entries[ei].row, false); }
       built.push(made);
-      card.appendChild(made.el);
+      if (!made.withdrawn) card.appendChild(made.el);
     }
+    var opsWd = built.filter(function (b) { return b.withdrawn; });
+    var opsFold = withdrawnFold(viewEl, built.length, opsWd.length);
     // Column header, once, and only when a row actually rendered billed
     // money — the keys in F are always set, so THEY can't answer whether
     // the columns are on this view; the built rows can. EQUIPMENT / LABOR
@@ -3313,7 +3352,13 @@
         '<span class="scw-acpt-col scw-acpt-col--labor">' +
           '<span class="scw-acpt-colhead__lbl">Labor margin</span>' +
           '<span class="scw-acpt-colhead__lbl"></span></span>';
-      card.insertBefore(head, built[0].el);
+      var firstLive = null;
+      for (var fl = 0; fl < built.length; fl++) { if (!built[fl].withdrawn) { firstLive = built[fl].el; break; } }
+      if (firstLive) card.insertBefore(head, firstLive);
+    }
+    if (opsFold) {
+      opsWd.forEach(function (b) { opsFold.appendChild(b.el); });
+      card.appendChild(opsFold);
     }
 
     // Project footer: the same two columns summed, with the bid +

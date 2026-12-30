@@ -259,12 +259,12 @@
       '  background: #f8fafc; border: 1px solid #cbd5e1; border-left: 5px solid #64748b;',
       '  border-radius: 12px; font: 13px/1.45 system-ui, -apple-system, sans-serif; color: #334155;',
       '}',
-      '#' + LIMBO_ID + '.is-stale { background: #fffbeb; border-color: #fcd34d; border-left-color: #d97706; color: #7c2d12; }',
+      '#' + LIMBO_ID + '.is-stale, #' + LIMBO_ID + '.is-sub { background: #fffbeb; border-color: #fcd34d; border-left-color: #d97706; color: #7c2d12; }',
       '.scw-co-limbo__head { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }',
       '.scw-co-limbo__head svg { flex: none; color: #64748b; }',
-      '#' + LIMBO_ID + '.is-stale .scw-co-limbo__head svg { color: #b45309; }',
+      '#' + LIMBO_ID + '.is-stale .scw-co-limbo__head svg, #' + LIMBO_ID + '.is-sub .scw-co-limbo__head svg { color: #b45309; }',
       '.scw-co-limbo__title { font: 700 15.5px/1.25 system-ui, sans-serif; color: #0f172a; }',
-      '#' + LIMBO_ID + '.is-stale .scw-co-limbo__title { color: #92400e; }',
+      '#' + LIMBO_ID + '.is-stale .scw-co-limbo__title, #' + LIMBO_ID + '.is-sub .scw-co-limbo__title { color: #92400e; }',
       '.scw-co-limbo__stale { font: 700 12px/1.3 system-ui, sans-serif; color: #b45309; }',
       '.scw-co-limbo__body { margin: 3px 0 0 27px; }',
       '.scw-co-limbo__rows { margin: 10px 0 0 27px; display: flex; flex-direction: column; gap: 6px; }',
@@ -723,13 +723,25 @@
       'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
       '<circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>';
 
+  // On the Sub's deployment dashboard (2026-12-30: "this should be on the sub
+  // dashboard now") the banner lists the COs past their pricing that are not
+  // approved — SCW Review and Sent to Client — in the Sub's own words
+  // (SCW.coStatus sub line: "Not approved … Don't start this work."). Drafts
+  // and "With Sub for Pricing" are left out: a draft is not theirs, and the
+  // pricing bar above already asks for those. No age, no amber, no "whose
+  // move": those nudge SCW, not the Sub.
+  var SUB_LIMBO = { review: true, sent: true };
   function renderLimbo() {
     var bar = document.getElementById(LIMBO_ID);
     function drop() { if (bar && bar.parentNode) bar.parentNode.removeChild(bar); }
     var scene = document.getElementById('kn-' + OPS_SCENE);
+    var forSub = false;
+    if (!scene) { scene = document.getElementById('kn-' + SUB_SCENE); forSub = !!scene; }
     if (!scene) { drop(); return; }
     var list = openChangeOrders();
+    if (forSub) list = list.filter(function (c) { return SUB_LIMBO[c.key]; });
     if (!list.length) { drop(); return; }
+    if (forSub) { renderSubLimbo(bar, scene, list); return; }
 
     injectCss();
     if (!bar) { bar = document.createElement('div'); bar.id = LIMBO_ID; }
@@ -794,6 +806,61 @@
     }
   }
 
+  function renderSubLimbo(bar, scene, list) {
+    injectCss();
+    if (!bar) { bar = document.createElement('div'); bar.id = LIMBO_ID; }
+    var sig = 'sub|' + list.map(function (c) { return [c.id, c.key, c.href, c.name, c.drift ? 1 : 0].join(':'); }).join('|');
+    if (bar.getAttribute('data-scw-sig') !== sig) {
+      bar.setAttribute('data-scw-sig', sig);
+      bar.className = 'is-sub';
+      var rowsHtml = '';
+      for (var i = 0; i < list.length; i++) {
+        var c = list[i], col = statusColors(c.status);
+        var main = c.name || c.number || 'Change order';
+        var sub  = (c.name && c.number) ? c.number : '';
+        var line = c.drift
+          ? 'Signed by the client · SCW is finishing the approval. Wait for Approved before you start.'
+          : (SCW.coStatus.subLine(c.status) || 'Not approved — don’t start this work.');
+        rowsHtml +=
+          '<div class="scw-co-limbo__row" data-scw-co-limbo="' + esc(c.id) + '">' +
+            '<span class="scw-co-limbo__id">' +
+              '<span class="scw-co-limbo__name">' + esc(main) + '</span>' +
+              (sub ? '<span class="scw-co-limbo__num">' + esc(sub) + '</span>' : '') +
+            '</span>' +
+            '<span class="scw-co-limbo__pill" style="background:' + col.bg + ';border-color:' + col.bd +
+              ';color:' + col.fg + ';">' + esc(SCW.coStatus.label(c.status)) + '</span>' +
+            '<span class="scw-co-limbo__court">' + esc(line) + '</span>' +
+            (c.href
+              ? '<a class="scw-co-limbo__btn" target="_blank" rel="noopener" href="' + esc(c.href) + '">View</a>'
+              : '') +
+          '</div>';
+      }
+      var n = list.length;
+      bar.innerHTML =
+        '<div class="scw-co-limbo__head">' + WARN_SVG +
+          '<span class="scw-co-limbo__title">' +
+            (n === 1 ? 'A change order is not approved yet' : n + ' change orders are not approved yet') +
+            ' — don’t start ' + (n === 1 ? 'this work' : 'this work') +
+          '</span>' +
+        '</div>' +
+        '<div class="scw-co-limbo__body">' +
+          'You have priced ' + (n === 1 ? 'it' : 'them') + ', but ' + (n === 1 ? 'it is' : 'they are') +
+          ' not approved. Only start change order work once it reads <b>Approved</b>.' +
+        '</div>' +
+        '<div class="scw-co-limbo__rows">' + rowsHtml + '</div>';
+    }
+    // Under the pricing bar when there is one, else above the stage tiles.
+    var alert = document.getElementById(ALERT_ID);
+    var nav = document.getElementById('scw-deploy-nav');
+    if (alert && alert.parentNode) {
+      if (alert.nextElementSibling !== bar) alert.parentNode.insertBefore(bar, alert.nextSibling);
+    } else if (nav && nav.parentNode) {
+      if (bar.nextElementSibling !== nav) nav.parentNode.insertBefore(bar, nav);
+    } else if (bar.parentNode !== scene) {
+      scene.insertBefore(bar, scene.firstChild);
+    }
+  }
+
   function renderBars() {
     try { renderAlert(); } catch (e) { /* the bar is chrome — never block the cards */ }
     try { renderLimbo(); } catch (e2) { /* chrome only */ }
@@ -807,6 +874,7 @@
   SCW.coCards = SCW.coCards || {};
   SCW.coCards._openChangeOrders = openChangeOrders;
   SCW.coCards._ageDays = ageDays;
+  SCW.coCards._renderBars = renderBars;
 
   $(document)
     .off('knack-view-render.any.scwCoCards')

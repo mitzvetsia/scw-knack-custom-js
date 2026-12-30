@@ -114,10 +114,25 @@ scene('scene_1311', [grid('view_4076', [row(credit, 'Done', 'P-SW2246CO', 'Appro
 fire();
 check('nothing open → the banner is removed', bar(), null);
 
-// ── Sub dashboard never gets it (it has its own pricing bar) ──
-scene('scene_1353', [grid('view_4123', [row(splice, 'Inline Fusion Splicing', 'P-SW2160CO', 'SCW Review')])]);
+// ── Sub dashboard (2026-12-30): the Sub's version — SCW Review / Sent to Client only, in the
+//    Sub's words, no age; pricing (own bar) and drafts are left out ──
+scene('scene_1353', [grid('view_4123', [
+  row(splice, 'Inline Fusion Splicing', 'P-SW2160CO', 'SCW Review'),
+  row(sentCo, 'Plastic Sheeting', 'P-SW2300CO', 'Sent to Client'),
+  row(fresh, 'Being priced', 'P-SW2301CO', 'With Sub for Pricing'),
+  row(travel, 'A draft', 'P-SW2302CO', 'Draft'),
+  row(closed, 'Done', 'P-SW2246CO', 'Approved')])]);
 fire('view_4123');
-check('sub dashboard: no ops banner', bar(), null);
+check('sub: banner lists only SCW Review + Sent to Client', names().sort(), ['Inline Fusion Splicing', 'Plastic Sheeting']);
+check('sub: amber, "don\u2019t start this work"', [bar().className, /not approved yet \u2014 don\u2019t start this work/.test(bar().querySelector('.scw-co-limbo__title').textContent)], ['is-sub', true]);
+check('sub: the Sub\u2019s own status line', [...bar().querySelectorAll('.scw-co-limbo__court')].map(e => e.textContent).sort(),
+  [SCW.coStatus.subLine('SCW Review'), SCW.coStatus.subLine('Sent to Client')].sort());
+check('sub: no age, no ops nudge', [bar().querySelectorAll('.scw-co-limbo__age').length, /Waiting on/.test(bar().textContent)], [0, false]);
+check('sub: the pricing bar still asks for the one being priced', !!document.getElementById('scw-co-alert'), true);
+check('sub: the banner sits under the pricing bar', document.getElementById('scw-co-alert').nextElementSibling === bar(), true);
+scene('scene_1353', [grid('view_4123', [row(fresh, 'Being priced', 'P-SW2301CO', 'With Sub for Pricing')])]);
+fire('view_4123');
+check('sub: only pricing open → no banner (the pricing bar covers it)', bar(), null);
 
 check('ageDays reads a Knack id; junk → null',
   [SCW.coCards._ageDays(idDaysAgo(10, '0000000000000000')), SCW.coCards._ageDays('nope')], [10, null]);

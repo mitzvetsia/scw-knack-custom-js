@@ -1020,7 +1020,9 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   acceptance`; one POST `{ stepId: 'withdraw-acceptance', acceptanceId, proposalId, proposalLabel, changeOrder, contractId, reason,
   withdrawnBy }`; the row flips only on Make's `{ ok: true }` (refusals `signed` / `paid` / `approved` / `withdrawn` /
   `ambiguous-invoice` are worded). A withdrawn row (both ops and the Sub's view_4066) sinks to the bottom, greyed and struck
-  through, one "Withdrawn · date" pill; ops also sees the reason and who; no editors, greenlight, questionnaire or withdraw; it is
+  through, one "Withdrawn · date" pill, folded into a closed "N withdrawn agreements" disclosure at the bottom of the card, and
+  left out of the accordion count the DEPLOY Paperwork tile reads (`data-scw-acc-count`); the control is a small red "Withdraw…"
+  link beside the status pills; ops also sees the reason and who; no editors, greenlight, questionnaire or withdraw; it is
   in no total, no "awaiting signature" count and never a duplicate. Other acceptance readers (co-cards, co-stage-strip,
   install-as-quoted, shipments) key on SIGNED, which a withdrawn acceptance never is, so they need nothing. The accept tripwire
   (`published-proposal-render.js acceptedHereAt`) now expires after 10 minutes so a withdrawn proposal's Accept button can come
@@ -1244,8 +1246,10 @@ the changes. **Read `docs/change-orders.md` before touching anything CO-related*
   (draft / SCW Review = SCW, With Sub for Pricing = the Sub, Sent to Client = the client; a signed one whose status never
   moved reads "Signed · status not updated"), "open N days" (age off the Knack record id: the first 8 hex digits of an
   ObjectId are its creation time; the grids do not serve `field_2120`), Open in a new tab. Slate while every one is
-  fresh, amber once one is past `LIMBO_DAYS` (7). Gone when nothing is open; never on the Sub dashboard (its pricing bar
-  stays). **13.06b guard (same day)**: [331] (CO → Approved) filters out a CO whose status is Withdrawn / Rejected /
+  fresh, amber once one is past `LIMBO_DAYS` (7). Gone when nothing is open. **On the Sub dashboard too (2026-12-30 — "this should
+  be on the sub dashboard now")**: `renderSubLimbo` lists only SCW Review / Sent to Client COs (pricing has its own bar, drafts are
+  not theirs), amber, "N change orders are not approved yet — don't start this work", each row with the Sub's `coStatus.subLine`
+  and View; no age, no whose-move; it sits under the pricing bar. **13.06b guard (same day)**: [331] (CO → Approved) filters out a CO whose status is Withdrawn / Rejected /
   Declined / Void, so a signature on a closed CO is recorded on the acceptance ([15]) but nothing is approved, invoiced
   or installed. 13.07 switched ON the same day. Test: `tests/deploy-page/test-co-limbo-banner.js`. **Reopen notice (same day, 13.07 patched live, NOT run live yet)**: the client is NEVER emailed
   by us when a CO is closed (Micah: "we do not want to email the client if we withdraw or reject"; a client-email

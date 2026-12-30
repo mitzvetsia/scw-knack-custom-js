@@ -79,6 +79,10 @@ const wdEl = document.querySelector('.scw-acpt-row--withdrawn');
 check('no "accepted twice" pill anywhere', !!document.querySelector('.is-dup'), false);
 check('withdrawn pill + date', wdEl.querySelector('.scw-acpt-status').textContent, 'Withdrawn · 12/30/2026');
 check('ops sees the reason and who', /Accepted twice by mistake · Micah S/.test(wdEl.querySelector('.scw-acpt-reason').textContent), true);
+const fold = document.querySelector('details.scw-acpt-wdfold');
+check('withdrawn rows are folded away, closed', [!!fold, fold && fold.open, fold && fold.contains(wdEl), fold && fold.querySelector('summary').textContent],
+  [true, false, true, '1 withdrawn agreement']);
+check('the accordion count leaves the withdrawn row out', document.getElementById('view_3914').getAttribute('data-scw-acc-count'), '1');
 check('withdrawn row has no editors / greenlight / withdraw', wdEl.querySelectorAll('[data-edit-field],[data-greenlight],[data-withdraw]').length, 0);
 
 // 2. The button: only on an unsigned, unpaid, not-approved, not-withdrawn row, for a preview login.
@@ -92,6 +96,10 @@ render('view_3914', [
 const withBtn = () => [...document.querySelectorAll('.scw-acpt-row')].filter(el => el.querySelector('[data-withdraw]'))
   .map(el => (/SW\d+(CO)?/.exec(el.textContent) || ['?'])[0]);
 check('button only on unsigned + unpaid + not approved rows', withBtn(), ['SW1', 'SW5CO']);
+check('withdraw is a link in the status line, not among the document tiles',
+  [!!document.querySelector('.scw-acpt-status [data-withdraw].scw-acpt-wdlink'), !!document.querySelector('.scw-acpt-actions [data-withdraw]')], [true, false]);
+check('no withdrawn rows → no fold, no count override',
+  [!!document.querySelector('.scw-acpt-wdfold'), document.getElementById('view_3914').hasAttribute('data-scw-acc-count')], [false, false]);
 userEmail = 'someone@getscw.com';
 render('view_3914', [row('b1', 'X-SW1 | 20261201-1', {})]);
 check('not on the preview list → no button', withBtn(), []);
